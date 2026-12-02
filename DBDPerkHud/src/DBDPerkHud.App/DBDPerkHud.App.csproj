@@ -16,7 +16,6 @@
   <ItemGroup>
     <ProjectReference Include="..\DBDPerkHud.Core\DBDPerkHud.Core.csproj" />
     <ProjectReference Include="..\DBDPerkHud.Overlay\DBDPerkHud.Overlay.csproj" />
-    <ProjectReference Include="..\DBDPerkHud.Icons\DBDPerkHud.Icons.csproj" />
   </ItemGroup>
 
 </Project>

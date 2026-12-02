@@ -2,18 +2,6 @@
   <Folder Name="/src/">
     <Project Path="src/DBDPerkHud.App/DBDPerkHud.App.csproj" />
     <Project Path="src/DBDPerkHud.Core/DBDPerkHud.Core.csproj" />
-    <Project Path="src/DBDPerkHud.Icons/DBDPerkHud.Icons.csproj" />
     <Project Path="src/DBDPerkHud.Overlay/DBDPerkHud.Overlay.csproj" />
   </Folder>
-  <Folder Name="/tools/">
-    <Project Path="tools/EvalHarness/EvalHarness.csproj">
-      <Platform Project="x64" />
-    </Project>
-    <Project Path="tools/IconPackBuilder/IconPackBuilder.csproj">
-      <Platform Project="x64" />
-    </Project>
-  </Folder>
-  <Project Path="../DBDColor/DBDColor.csproj">
-    <Platform Project="x64" />
-  </Project>
 </Solution>

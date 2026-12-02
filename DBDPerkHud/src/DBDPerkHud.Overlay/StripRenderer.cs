@@ -1,0 +1,127 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using DBDPerkHud.Core.Template;
+
+namespace DBDPerkHud.Overlay;
+
+/// <summary>Результат сборки панели: пиксели BGRA + позиция на экране.</summary>
+public sealed record StripFrame(byte[] Bgra, int Width, int Height, int X, int Y);
+
+/// <summary>
+/// Собирает из вырезанных строк scoreboard панель: строки склеиваются вертикально
+/// одна под другой без отрисовки с нуля (используем сырые кропы), с полупрозрачным
+/// фоном-подложкой и тонкой рамкой. Пиксели — PARGB (премультиплицированные) для UpdateLayeredWindow.
+/// </summary>
+public static class StripRenderer
+{
+    public const int DefaultGap = 4;
+
+    /// <summary>Собирает панель из строк. Возвращает кадр для оверлея или null.</summary>
+    public static StripFrame? Compose(
+        IReadOnlyList<TabStripCut.RowCut> rows,
+        int screenX, int screenY,
+        float opacity = 1f, float scale = 1f, bool withBackdrop = true)
+    {
+        if (rows.Count == 0)
+            return null;
+
+        int gap = Math.Max(1, (int)(DefaultGap * scale));
+        int pad = (int)(6 * scale);
+        int w = rows.Max(r => r.W);
+        int h = pad * 2 + rows.Sum(r => r.H) + gap * (rows.Count - 1);
+        if (w <= 0 || h <= 0)
+            return null;
+
+        using var canvas = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(canvas))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.Clear(Color.Transparent);
+
+            if (withBackdrop)
+            {
+                using var bg = new SolidBrush(Color.FromArgb(150, 8, 6, 10));
+                using var path = RoundedRect(new Rectangle(0, 0, w, h), (int)(6 * scale));
+                g.FillPath(bg, path);
+            }
+
+            int y = pad;
+            foreach (var row in rows)
+            {
+                if (row.W <= 0 || row.H <= 0)
+                    continue;
+                using var bmp = ByteArrayToBitmap(row.Bgra, row.W, row.H);
+                if (bmp != null)
+                {
+                    using (bmp)
+                    using (var imgAttr = new ImageAttributes())
+                    {
+                        imgAttr.SetWrapMode(WrapMode.TileFlipXY);
+                        g.DrawImage(bmp,
+                            new Rectangle(0, y, row.W, row.H),
+                            0, 0, row.W, row.H, GraphicsUnit.Pixel, imgAttr);
+                    }
+                }
+                y += row.H + gap;
+            }
+        }
+
+        // PARGB: GDI+ сам премультиплицирует альфу.
+        var outBmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        using (var g = Graphics.FromImage(outBmp))
+        {
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImage(canvas, 0, 0);
+        }
+        var data = outBmp.LockBits(new Rectangle(0, 0, w, h),
+            ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            int stride = Math.Abs(data.Stride);
+            byte[] pixels = new byte[stride * h];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+            return new StripFrame(pixels, stride / 4, h, screenX, screenY);
+        }
+        finally
+        {
+            outBmp.UnlockBits(data);
+        }
+    }
+
+    private static Bitmap? ByteArrayToBitmap(byte[] bgra, int w, int h)
+    {
+        if (bgra.Length < w * h * 4 || w <= 0 || h <= 0)
+            return null;
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.Copy(bgra, 0, data.Scan0, w * h * 4);
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+        return bmp;
+    }
+
+    private static GraphicsPath RoundedRect(Rectangle r, int radius)
+    {
+        var path = new GraphicsPath();
+        if (radius <= 0)
+        {
+            path.AddRectangle(r);
+            return path;
+        }
+        int d = radius * 2;
+        path.AddArc(r.X, r.Y, d, d, 180, 90);
+        path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
+        return path;
+    }
+}
