@@ -6,6 +6,7 @@ namespace DBDPerkHud.App;
 public sealed class AppSettings
 {
     public string HotkeyShow { get; set; } = "f2";
+    public string HotkeyCapture { get; set; } = "f4";
     public bool HideFromCapture { get; set; }
     public float Opacity { get; set; } = 1f;
     public float Scale { get; set; } = 1f;

@@ -6,20 +6,29 @@ using DBDPerkHud.Overlay;
 namespace DBDPerkHud.App;
 
 /// <summary>
-/// Главное окно приложения. Живёт в трее. По нажатию F2:
-/// снимает текущий экран, вырезает по шаблону полосы scoreboard (портрет + ник +
-/// имя персонажа + 4 перка + подношение + предмет + 2 аддона) и показывает их
-/// сверху экрана на заданное время (по умолчанию 5 с), затем прячет.
+/// Главное окно приложения. Живёт в трее. Режим ручной фиксации:
+///  - F4 (фиксация): игрок открывает Tab, жмёт F4 — снимаем экран, вырезаем по шаблону
+///    полосы scoreboard (портрет + ник + имя персонажа + 4 перка + подношение + предмет +
+///    2 аддона) и запоминаем как текущий снапшот;
+///  - F2 (показ): показывает запомненный снапшот сверху экрана на заданное время
+///    (по умолчанию 5 с), затем прячет.
 /// Никакого распознавания, OCR, паков иконок и калибровки — только вырезка кадра.
 /// </summary>
 public partial class MainForm : Form
 {
+    private const int HotkeyIdCapture = 3;
+    private const int HotkeyIdShow = 4;
+
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
     private readonly OverlayWindow _overlay = new();
     private readonly System.Windows.Forms.Timer _showTimeout = new();
     private readonly AppSettings _settings = AppSettings.Load();
+
+    private byte[]? _snapshotBgra;
+    private int _snapshotW, _snapshotH;
+    private bool _hasSnapshot;
 
     public MainForm()
     {
@@ -43,7 +52,8 @@ public partial class MainForm : Form
         var about = new Label
         {
             Text = "DBD Perk HUD\nОверлей строки scoreboard для Dead by Daylight.\n"
-                 + "F2 — снять Tab и показать сверху на 5 секунд.\n"
+                 + "F4 — открыть Tab и зафиксировать (запомнить).\n"
+                 + "F2 — показать запомненное сверху на 5 секунд.\n"
                  + "Не инжектится, не читает память, не трогает файлы игры.\n"
                  + "Использование — на ваш риск; не affiliated with Behaviour Interactive.",
             AutoSize = true,
@@ -73,7 +83,8 @@ public partial class MainForm : Form
     private void BuildTray()
     {
         _trayMenu.Items.Add("Показать", null, (_, _) => { Show(); Activate(); });
-        _trayMenu.Items.Add("Показать панель (F2)", null, (_, _) => ShowPanelFromScreen());
+        _trayMenu.Items.Add("Зафиксировать Tab (F4)", null, (_, _) => CaptureSnapshot());
+        _trayMenu.Items.Add("Показать панель (F2)", null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add("Скрыть панель", null, (_, _) => _overlay.SetVisible(false));
         _trayMenu.Items.Add("Настройки", null, (_, _) => OpenSettings());
         _trayMenu.Items.Add(new ToolStripSeparator());
@@ -84,7 +95,8 @@ public partial class MainForm : Form
         _tray.Icon = SystemIcons.Application;
         _tray.Visible = true;
         _tray.DoubleClick += (_, _) => { Show(); Activate(); };
-        _tray.ShowBalloonTip(2000, "DBD Perk HUD", "F2 в игре — показать строки scoreboard сверху.", ToolTipIcon.Info);
+        _tray.ShowBalloonTip(2000, "DBD Perk HUD",
+            "Откройте Tab и нажмите F4 — зафиксировать. F2 — показать.", ToolTipIcon.Info);
     }
 
     private void SetupOverlay()
@@ -96,8 +108,10 @@ public partial class MainForm : Form
     private void RegisterAllHotKeys()
     {
         var results = new List<string>();
+        AppendHotKeyResult(results, "Фиксация (F4)", _settings.HotkeyCapture,
+            _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
         AppendHotKeyResult(results, "Показать (F2)", _settings.HotkeyShow,
-            _hotKeys.TryRegister("show", 4, _settings.HotkeyShow));
+            _hotKeys.TryRegister("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
             _tray.ShowBalloonTip(4000, "DBD Perk HUD", string.Join("\n", results), ToolTipIcon.Warning);
     }
@@ -117,16 +131,19 @@ public partial class MainForm : Form
         if (m.Msg == WM_HOTKEY)
         {
             int id = m.WParam.ToInt32();
-            if (id == 4)
-                ShowPanelFromScreen();
+            if (id == HotkeyIdCapture)
+                CaptureSnapshot();
+            else if (id == HotkeyIdShow)
+                ShowSnapshot();
         }
         base.WndProc(ref m);
     }
 
     /// <summary>
-    /// F2: снимает текущий экран, вырезает полосы по шаблону и показывает панель сверху.
+    /// F4: снимает текущий экран (игрок сам открыл Tab), вырезает полосы по шаблону
+    /// и запоминает их для последующего показа.
     /// </summary>
-    private void ShowPanelFromScreen()
+    private void CaptureSnapshot()
     {
         try
         {
@@ -145,27 +162,65 @@ public partial class MainForm : Form
             var rows = cutter.Cut(frame, w, h);
             if (rows == null)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Не удалось вырезать строки по шаблону.", ToolTipIcon.Warning);
+                _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                    "Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4.",
+                    ToolTipIcon.Warning);
                 return;
             }
 
-            // Панель — сверху по центру.
-            int x = (int)((w * 0.5f) - (rows.Max(r => r.W) * 0.5f));
-            int y = 8;
-            var composed = StripRenderer.Compose(rows, x, y, _settings.Opacity, _settings.Scale, withBackdrop: true);
+            // Собираем панель заранее и запоминаем pixels — F2 будет лишь показывать их.
+            var composed = ComposePanel(rows, w);
             if (composed is null)
                 return;
 
-            _overlay.UpdateContent(composed.Bgra, composed.Width, composed.Height,
-                composed.X, composed.Y, _settings.Opacity);
-            _overlay.SetVisible(true);
-            ScheduleAutoHide();
+            lock (this)
+            {
+                _snapshotBgra = composed.Bgra;
+                _snapshotW = composed.Width;
+                _snapshotH = composed.Height;
+                _hasSnapshot = true;
+            }
+            _tray.ShowBalloonTip(1500, "DBD Perk HUD", "Tab зафиксирован (F4). F2 — показать.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("ShowPanelFromScreen: " + ex);
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Ошибка: " + ex.Message, ToolTipIcon.Warning);
+            Console.Error.WriteLine("CaptureSnapshot: " + ex);
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Ошибка фиксации: " + ex.Message, ToolTipIcon.Warning);
         }
+    }
+
+    /// <summary>F2: показывает запомненный снапшот сверху на заданное время.</summary>
+    private void ShowSnapshot()
+    {
+        byte[]? bgra;
+        int w, h;
+        lock (this)
+        {
+            if (!_hasSnapshot || _snapshotBgra == null)
+            {
+                _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                    "Сначала зафиксируйте Tab (F4) с открытым Tab в игре.", ToolTipIcon.Warning);
+                return;
+            }
+            bgra = _snapshotBgra;
+            w = _snapshotW;
+            h = _snapshotH;
+        }
+
+        int screenW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
+        int x = (int)((screenW * 0.5f) - (w * 0.5f));
+        int y = 8;
+        _overlay.UpdateContent(bgra, w, h, x, y, _settings.Opacity);
+        _overlay.SetVisible(true);
+        ScheduleAutoHide();
+    }
+
+    private StripFrame? ComposePanel(IReadOnlyList<TabStripCut.RowCut> rows, int screenW)
+    {
+        int x = (int)((screenW * 0.5f) - (rows.Max(r => r.W) * 0.5f));
+        int y = 8;
+        var composed = StripRenderer.Compose(rows, x, y, _settings.Opacity, _settings.Scale, withBackdrop: true);
+        return composed;
     }
 
     private void ScheduleAutoHide()

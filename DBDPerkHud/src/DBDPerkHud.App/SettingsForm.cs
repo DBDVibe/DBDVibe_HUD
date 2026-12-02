@@ -10,6 +10,7 @@ public sealed class SettingsForm : Form
     private readonly Action _apply;
 
     private TextBox _hotkeyShow = new();
+    private TextBox _hotkeyCapture = new();
     private NumericUpDown _opacity = new();
     private NumericUpDown _scale = new();
     private NumericUpDown _showDuration = new();
@@ -42,7 +43,8 @@ public sealed class SettingsForm : Form
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
         int r = 0;
-        AddLabel(grid, r, "Хоткей показа:"); _hotkeyShow.Text = _settings.HotkeyShow; grid.Controls.Add(_hotkeyShow, 1, r); r++;
+        AddLabel(grid, r, "Хоткей фиксации (F4):"); _hotkeyCapture.Text = _settings.HotkeyCapture; grid.Controls.Add(_hotkeyCapture, 1, r); r++;
+        AddLabel(grid, r, "Хоткей показа (F2):"); _hotkeyShow.Text = _settings.HotkeyShow; grid.Controls.Add(_hotkeyShow, 1, r); r++;
         AddLabel(grid, r, "Прозрачность, %:"); _opacity.Minimum = 20; _opacity.Maximum = 100; _opacity.Value = (int)(_settings.Opacity * 100); grid.Controls.Add(_opacity, 1, r); r++;
         AddLabel(grid, r, "Масштаб, ×0.75..1.5:"); _scale.DecimalPlaces = 1; _scale.Increment = 0.05m; _scale.Minimum = 0.75m; _scale.Maximum = 1.5m; _scale.Value = (decimal)_settings.Scale; grid.Controls.Add(_scale, 1, r); r++;
         AddLabel(grid, r, "Длит. показа, сек (0=всё время):"); _showDuration.Minimum = 0; _showDuration.Maximum = 120; _showDuration.Value = Math.Clamp((_settings.ShowDurationMs + 999) / 1000, 0, 120); grid.Controls.Add(_showDuration, 1, r); r++;
@@ -51,6 +53,7 @@ public sealed class SettingsForm : Form
         var btnSave = new Button { Text = "Сохранить", Dock = DockStyle.Bottom, Height = 40 };
         btnSave.Click += (_, _) =>
         {
+            _settings.HotkeyCapture = _hotkeyCapture.Text.Trim();
             _settings.HotkeyShow = _hotkeyShow.Text.Trim();
             _settings.Opacity = (float)_opacity.Value / 100f;
             _settings.Scale = (float)_scale.Value;
