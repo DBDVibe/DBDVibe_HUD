@@ -20,6 +20,9 @@ public sealed class AppSettings
     /// <summary>Раскладка: регион вырезки строк + позиции трёх панелей (игроки 2..4).</summary>
     public LayoutSettings Layout { get; set; } = new();
 
+    /// <summary>Последний выбранный PNG для редактора раскладки (чтобы не выбирать заново).</summary>
+    public string LastLayoutPng { get; set; } = "";
+
     private static string ConfigPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBDPerkHud", "config.json");
 

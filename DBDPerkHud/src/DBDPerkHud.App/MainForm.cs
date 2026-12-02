@@ -69,19 +69,6 @@ public partial class MainForm : Form
 
         _animTimer.Interval = 16; // ~60 FPS
         _animTimer.Tick += (_, _) => AnimTimerTick();
-
-        var about = new Label
-        {
-            Text = "DBD Perk HUD\nОверлей строки scoreboard для Dead by Daylight.\n"
-                 + "F4 — захват: открыть Tab и запомнить (вырезается 3 панели игроков 2..4).\n"
-                 + "F2 — показать запомненное сверху на 5 секунд.\n"
-                 + "Не инжектится, не читает память, не трогает файлы игры.\n"
-                 + "Использование — на ваш риск; не affiliated with Behaviour Interactive.",
-            AutoSize = true,
-            Padding = new Padding(12),
-            Font = new Font("Segoe UI", 9),
-        };
-        Controls.Add(about);
     }
 
     protected override void OnShown(EventArgs e)
@@ -103,7 +90,6 @@ public partial class MainForm : Form
 
     private void BuildTray()
     {
-        _trayMenu.Items.Add("Показать", null, (_, _) => { Show(); Activate(); });
         _trayMenu.Items.Add("Захват Tab (F4)", null, (_, _) => CaptureSnapshot());
         _trayMenu.Items.Add("Показать панель (F2)", null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add("Скрыть панель", null, (_, _) => _overlay.SetVisible(false));
@@ -116,7 +102,12 @@ public partial class MainForm : Form
         _tray.ContextMenuStrip = _trayMenu;
         _tray.Icon = SystemIcons.Application;
         _tray.Visible = true;
-        _tray.DoubleClick += (_, _) => { Show(); Activate(); };
+        // Клик по иконке — сразу Настройки (раньше открывалось пустое окно без функций).
+        _tray.MouseClick += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                OpenSettings();
+        };
         _tray.ShowBalloonTip(2000, "DBD Perk HUD",
             "Откройте Tab и нажмите F4 — захват. F2 — показать.", ToolTipIcon.Info);
     }
@@ -314,8 +305,14 @@ public partial class MainForm : Form
         float progress, bool hidePhase)
     {
         float t = Math.Clamp(progress, 0f, 1f);
+        // Плавное (ease-out) значение: быстрый старт, мягкое завершение — без рывков.
+        float et = 1f - (1f - t) * (1f - t);
         if (hidePhase)
-            t = 1f - t; // при скрытии идём от 1 к 0
+        {
+            // При скрытии анимация «обратная»: от 1 к 0, но тоже плавная.
+            t = 1f - t;
+            et = 1f - (1f - t) * (1f - t);
+        }
 
         var layers = new List<OverlayWindow.PanelLayer>();
         for (int i = 0; i < panels.Count; i++)
@@ -324,46 +321,39 @@ public partial class MainForm : Form
             var cfg = _settings.Layout.Panels[i];
             var rect = rects[i];
 
+            // По умолчанию всё открыто; для скрытия alpha/offset считаем от (1 - t).
             float alpha = 1f;
             float scale = 1f;
             float dx = 0f, dy = 0f;
 
-            // Fade
-            if (cfg.Animation == 0)
-                alpha = t;
-
-            // Slide
-            if (cfg.Animation == 1)
+            if (cfg.Animation == 0) // Fade
             {
-                alpha = t;
-                dx = cfg.SlideFrom switch
-                {
-                    "left" => -rect.W * (1f - t),
-                    "right" => rect.W * (1f - t),
-                    "bottom" => 0f,
-                    _ => 0f,
-                };
-                dy = cfg.SlideFrom switch
-                {
-                    "top" => -rect.H * (1f - t),
-                    "bottom" => rect.H * (1f - t),
-                    _ => 0f,
-                };
+                alpha = et;
             }
-
-            // Pop
-            if (cfg.Animation == 2)
+            else if (cfg.Animation == 1) // Slide: выезд из-за края в позицию (или обратно при скрытии)
             {
-                alpha = t;
-                scale = 0.8f + 0.2f * t;
-                if (t > 0.6f) // лёгкий отскок после 60%
+                alpha = et;
+                float off = 1f - et; // 1 в начале, 0 в конце
+                switch (cfg.SlideFrom)
                 {
-                    float over = (t - 0.6f) / 0.4f;
-                    scale += (float)(0.06 * Math.Sin(over * Math.PI));
+                    case "left": dx = -rect.W * off; break;
+                    case "right": dx = rect.W * off; break;
+                    case "bottom": dy = rect.H * off; break;
+                    default: dy = -rect.H * off; break; // top
+                }
+            }
+            else if (cfg.Animation == 2) // Pop: масштаб 0.8→1.0 с лёгким отскоком
+            {
+                alpha = et;
+                scale = 0.8f + 0.2f * et;
+                if (et > 0.75f)
+                {
+                    float over = (et - 0.75f) / 0.25f;
+                    scale += (float)(0.05 * Math.Sin(over * Math.PI));
                 }
             }
 
-            // Применяем масштаб к позиции (центр).
+            // Применяем масштаб к позиции (центр панели сохраняется).
             int w = Math.Max(1, (int)(p.W * scale));
             int h = Math.Max(1, (int)(p.H * scale));
             int cx = rect.X + rect.W / 2;
@@ -500,6 +490,10 @@ public partial class MainForm : Form
             _showTimeout.Interval = _settings.ShowDurationMs;
         else
             _showTimeout.Stop();
+
+        // Перерегистрация хоткеев: старые снимаем, новые пытаемся занять.
+        _hotKeys.UnregisterAll();
+        RegisterAllHotKeys();
     }
 
     protected override void Dispose(bool disposing)

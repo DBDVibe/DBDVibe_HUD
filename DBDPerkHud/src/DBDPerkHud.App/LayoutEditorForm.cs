@@ -80,17 +80,29 @@ public sealed class LayoutEditorForm : Form
             });
         _numRows.Value = Math.Clamp(settings.Layout.Rows, 1, 8);
 
+        // Восстанавливаем сохранённый регион захвата (в долях → в пикселях после загрузки изображения).
+        _savedCapture = new RectangleF(settings.Layout.CaptLeft, settings.Layout.CaptTop,
+            settings.Layout.CaptWidth, settings.Layout.CaptHeight);
+
         Build();
-        LoadScreenImage();
+        if (!string.IsNullOrEmpty(settings.LastLayoutPng) && File.Exists(settings.LastLayoutPng))
+            LoadPngPath(settings.LastLayoutPng);
+        else
+            LoadScreenImage();
     }
+
+    /// <summary>Сохранённый регион захвата в долях экрана (для восстановления после загрузки картинки).</summary>
+    private readonly RectangleF _savedCapture;
 
     private void Build()
     {
         var top = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 52,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
             Padding = new Padding(12, 10, 12, 6),
             BackColor = Theme.Bg,
         };
@@ -278,7 +290,7 @@ public sealed class LayoutEditorForm : Form
 
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 60, BackColor = Theme.Bg };
         _btnSave.Text = "Сохранить";
-        _btnSave.BackColor = Theme.Ok;
+        _btnSave.BackColor = Theme.Accent;
         _btnSave.ForeColor = Color.White;
         _btnSave.FlatStyle = FlatStyle.Flat;
         _btnSave.Height = 38;
@@ -292,12 +304,18 @@ public sealed class LayoutEditorForm : Form
         _btnCancel.Width = 120;
         _btnCancel.Click += (_, _) => Close();
 
-        bottom.Controls.Add(_btnCancel);
-        bottom.Controls.Add(_btnSave);
-        _btnSave.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        _btnCancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-        _btnSave.Left = ClientSize.Width - 160;
-        _btnCancel.Left = ClientSize.Width - 160 - 130;
+        var footerFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            FlowDirection = FlowDirection.LeftToRight,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Theme.Bg,
+            Padding = new Padding(0, 10, 14, 0),
+        };
+        footerFlow.Controls.Add(_btnCancel);
+        footerFlow.Controls.Add(_btnSave);
+        bottom.Controls.Add(footerFlow);
 
         _canvas.Dock = DockStyle.Fill;
         _canvas.BackColor = Color.FromArgb(10, 10, 16);
@@ -338,19 +356,38 @@ public sealed class LayoutEditorForm : Form
 
     private void LoadPng()
     {
-        using var ofd = new OpenFileDialog
+        var ofd = new OpenFileDialog
         {
             Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|Все файлы|*.*",
             Title = "Открыть скриншот с открытым Tab",
+            InitialDirectory = Path.GetDirectoryName(_settings.LastLayoutPng) ?? ""
         };
-        if (ofd.ShowDialog(this) != DialogResult.OK)
-            return;
         try
         {
-            using var bmp = new Bitmap(ofd.FileName);
+            if (!string.IsNullOrEmpty(_settings.LastLayoutPng) && File.Exists(_settings.LastLayoutPng))
+                ofd.FileName = _settings.LastLayoutPng;
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+        if (ofd.ShowDialog(this) != DialogResult.OK)
+            return;
+        LoadPngPath(ofd.FileName);
+    }
+
+    private void LoadPngPath(string path)
+    {
+        try
+        {
+            using var bmp = new Bitmap(path);
             int w = bmp.Width, h = bmp.Height;
             byte[] f = BitsFromBitmap(bmp);
             SetImage(f, w, h);
+
+            // Запоминаем путь, чтобы при следующем открытии редактора не выбирать заново.
+            _settings.LastLayoutPng = path;
+            _settings.Save();
         }
         catch (Exception ex)
         {
@@ -376,6 +413,16 @@ public sealed class LayoutEditorForm : Form
         }
         _imgW = w;
         _imgH = h;
+
+        // Если есть сохранённый регион — восстанавливаем его в пикселях (в долях → px).
+        if (_savedCapture.Width > 0.001f && _savedCapture.Height > 0.001f)
+        {
+            var rx = (int)(_savedCapture.X * w);
+            var ry = (int)(_savedCapture.Y * h);
+            var rw = Math.Max(1, (int)(_savedCapture.Width * w));
+            var rh = Math.Max(1, (int)(_savedCapture.Height * h));
+            _captureRect = new Rectangle(rx, ry, rw, rh);
+        }
 
         // Подгоняем zoom под размер PictureBox.
         FitZoom();
