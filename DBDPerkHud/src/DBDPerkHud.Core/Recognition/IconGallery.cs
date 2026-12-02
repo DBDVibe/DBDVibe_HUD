@@ -139,8 +139,8 @@ public sealed class IconGallery
         if (blurSigma > 0)
             fitted = BoxBlur(fitted, ts, ts, (int)Math.Max(1, blurSigma));
         var norm = ImageOps.NormalizeContrast(fitted, ts, ts);
-        // Бинарная маска силуэта в 64×64 (letterbox по осям).
-        byte[] sil64 = LetterboxBinary(sil, w, h, ts, ts);
+        // Бинарная маска силуэта в 64×64 (letterbox по осям), сглаженная так же, как ячейка.
+        byte[] sil64 = PerkRecognizer.Smooth(LetterboxBinary(sil, w, h, ts, ts), ts, PerkRecognizer.SmoothRadius);
         _templates.Add(new PerkTemplate
         {
             Id = id,

@@ -192,7 +192,7 @@ static class Program
     private static Options ParseArgs(string[] args)
     {
         string? dir = null, icons = null;
-        float threshold = 0.60f, margin = 0.10f;
+        float threshold = 0.70f, margin = 0.03f;
         bool debug = false;
         for (int i = 0; i < args.Length; i++)
         {

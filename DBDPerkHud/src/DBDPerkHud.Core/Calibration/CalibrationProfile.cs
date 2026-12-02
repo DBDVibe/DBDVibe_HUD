@@ -71,7 +71,7 @@ public sealed class CalibrationProfile
             // 4 слота перков, затем подношение, предмет и 2 аддона — строгий порядок.
             Anchor = new RectPx((int)(screenW * 0.0738), (int)(screenH * 0.0354), (int)(screenW * 0.1770), (int)(screenH * 0.0410)),
             Portraits = new RectPx((int)(screenW * 0.3406), (int)(screenH * 0.2556), (int)(screenW * 0.0461), (int)(screenH * 0.3611)),
-            Grid = new RectPx((int)(screenW * 0.3930), (int)(screenH * 0.2556), (int)(screenW * 0.1016), (int)(screenH * 0.3611)),
+            Grid = new RectPx((int)(screenW * 0.3930), (int)(screenH * 0.2556), (int)(screenW * 0.0969), (int)(screenH * 0.3611)),
             OfferingBox = new RectPx((int)(screenW * 0.4922), (int)(screenH * 0.2556), (int)(screenW * 0.0223), (int)(screenH * 0.0396)),
             ItemBox = new RectPx((int)(screenW * 0.5180), (int)(screenH * 0.2556), (int)(screenW * 0.0223), (int)(screenH * 0.0396)),
             AddonBox = new RectPx((int)(screenW * 0.5477), (int)(screenH * 0.2556), (int)(screenW * 0.0445), (int)(screenH * 0.0396)),

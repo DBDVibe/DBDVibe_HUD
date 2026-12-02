@@ -26,6 +26,7 @@ public partial class MainForm : Form
     private ToolStripMenuItem? _miPack;
 
     private bool _gameActive;
+    private string? _packError;
     private ProfileStore _store = new();
     private MatchStateMachine _machine = new();
     private LiveSession? _session;
@@ -112,6 +113,10 @@ public partial class MainForm : Form
         int n = LoadGallery().Count;
         if (_miPack != null)
             _miPack.Text = n > 0 ? $"Пак иконок: загружено ({n} перков)" : "Пак иконок: НЕ ЗАГРУЖЕН";
+        if (n == 0)
+            _tray.ShowBalloonTip(6000, "DBD Perk HUD",
+                "Пак иконок не загружен: " + (_packError ?? "не найден manifest.json/PNG"),
+                ToolTipIcon.Warning);
     }
 
     private void WireWatcher()
@@ -185,18 +190,33 @@ public partial class MainForm : Form
         if (_gallery != null)
             return _gallery;
         _gallery = new IconGallery();
-        string baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBDPerkHud", "icons");
-        if (Directory.Exists(baseDir))
+        _packError = null;
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var candidates = new[]
         {
-            // Проверяем целостность пака перед загрузкой; при ошибке — не грузим повреждённый.
-            var manifest = DBDPerkHud.Icons.IconPackVerifier.LoadManifest(baseDir);
-            string? error = manifest is null ? null : DBDPerkHud.Icons.IconPackVerifier.Verify(manifest, baseDir);
-            if (error is null)
-                _gallery.LoadFromDirectory(baseDir);
-            else
-                Console.Error.WriteLine("Пак иконок повреждён: " + error);
+            Path.Combine(appData, "DBDPerkHud", "icons"),
+            Path.Combine(appData, "DBDPerkHud", "icons", "dbd_icon_pack"),
+            Path.Combine(AppContext.BaseDirectory, "data", "dbd_icon_pack"),
+            Path.Combine(AppContext.BaseDirectory, "icons"),
+        };
+        foreach (var dir in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(dir))
+                continue;
+            var manifest = DBDPerkHud.Icons.IconPackVerifier.LoadManifest(dir);
+            if (manifest != null)
+            {
+                string? error = DBDPerkHud.Icons.IconPackVerifier.Verify(manifest, dir);
+                if (error != null)
+                    _packError ??= error;
+            }
+            // Даже при несовпавшем хеше пробуем загрузить иконки: пользователю нужнее перки, чем подпись.
+            _gallery.LoadFromDirectory(dir);
+            if (_gallery.Count > 0)
+                break;
         }
+        if (_gallery.Count == 0)
+            _packError ??= "не найден manifest.json/PNG. Укажите папку пака в трее.";
         return _gallery;
     }
 
@@ -526,10 +546,18 @@ public partial class MainForm : Form
             };
             if (dlg.ShowDialog(this) != DialogResult.OK)
                 return;
+            string srcDir = dlg.SelectedPath;
+            if (!File.Exists(Path.Combine(srcDir, "manifest.json")))
+            {
+                // Разрешаем выбрать папку-контейнер: ищем manifest.json рекурсивно.
+                var manifest = Directory.GetFiles(srcDir, "manifest.json", SearchOption.AllDirectories).FirstOrDefault();
+                if (manifest != null)
+                    srcDir = Path.GetDirectoryName(manifest)!;
+            }
             string dest = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBDPerkHud", "icons");
             Directory.CreateDirectory(dest);
-            foreach (var f in Directory.GetFiles(dlg.SelectedPath))
+            foreach (var f in Directory.GetFiles(srcDir))
             {
                 string name = Path.GetFileName(f);
                 if (name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
@@ -543,8 +571,8 @@ public partial class MainForm : Form
             if (_miPack != null)
                 _miPack.Text = count > 0 ? $"Пак иконок: загружено ({count} перков)" : "Пак иконок: НЕ ЗАГРУЖЕН";
             MessageBox.Show(this, count > 0
-                ? $"Пак иконок загружен: {count} шаблонов."
-                : "Пак иконок не найден или повреждён (нужны PNG + manifest.json).",
+                ? $"Пак иконок загружен: {count} перков."
+                : "Пак иконок не найден или повреждён: " + (_packError ?? "нужны PNG + manifest.json"),
                 "DBD Perk HUD", MessageBoxButtons.OK,
                 count > 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }

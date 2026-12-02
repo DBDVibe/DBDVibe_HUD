@@ -3,6 +3,9 @@ bin/
 obj/
 dist/
 
+# Портативный .NET SDK (локальная установка, не в репозиторий)
+.dotnet/
+
 # Rider / VS / IDE
 .vs/
 .idea/

@@ -15,7 +15,10 @@ public sealed class PerkRecognizer
     private readonly float _emptyStd;
     private readonly int _size;
 
-    public PerkRecognizer(IconGallery gallery, float threshold = 0.60f, float margin = 0.10f,
+    /// <summary>Радиус сглаживания бинарной маски перед NCC (в пикселях 64×64).</summary>
+    public const int SmoothRadius = 2;
+
+    public PerkRecognizer(IconGallery gallery, float threshold = 0.70f, float margin = 0.03f,
         float emptyStd = 6f, int size = 64)
     {
         _gallery = gallery;
@@ -35,7 +38,7 @@ public sealed class PerkRecognizer
         if (std < _emptyStd)
             return PerkCell.EmptyCell;
 
-        byte[] img = Letterbox(silhouette, w, h, _size, _size);
+        byte[] img = Smooth(Letterbox(silhouette, w, h, _size, _size), _size, SmoothRadius);
 
         var bestByPerk = new Dictionary<PerkId, float>();
         foreach (var t in _gallery.Templates)
@@ -118,6 +121,39 @@ public sealed class PerkRecognizer
         for (int i = 0; i < n; i++)
             if (label[i] > 0 && areas[label[i] - 1] >= keep)
                 outMask[i] = 255;
+        return outMask;
+    }
+
+    /// <summary>
+    /// Сглаживание бинарной маски усреднением в окне (2r+1)². Иконка в игре — 45–57 px,
+    /// шаблон — 256 px: мелкие детали теряются, и жёсткое NCC по бинарной маске занижает
+    /// совпадение. Сглаживание обеих сторон делает сравнение устойчивым к этому разрыву.
+    /// </summary>
+    public static byte[] Smooth(byte[] mask, int size, int radius)
+    {
+        if (radius <= 0 || mask.Length < size * size)
+            return mask;
+        byte[] outMask = new byte[size * size];
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                int sum = 0, n = 0;
+                for (int dy = -radius; dy <= radius; dy++)
+                {
+                    int yy = y + dy;
+                    if (yy < 0 || yy >= size) continue;
+                    for (int dx = -radius; dx <= radius; dx++)
+                    {
+                        int xx = x + dx;
+                        if (xx < 0 || xx >= size) continue;
+                        sum += mask[yy * size + xx];
+                        n++;
+                    }
+                }
+                outMask[y * size + x] = (byte)(sum / n);
+            }
+        }
         return outMask;
     }
 
