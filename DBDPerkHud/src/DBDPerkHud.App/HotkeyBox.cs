@@ -16,6 +16,7 @@ public sealed class HotkeyBox : TextBox
     public HotkeyBox()
     {
         ReadOnly = true;
+        AutoSize = false;
         BackColor = Color.FromArgb(38, 38, 52);
         ForeColor = Color.FromArgb(236, 236, 244);
         BorderStyle = BorderStyle.FixedSingle;

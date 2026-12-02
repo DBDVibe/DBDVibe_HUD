@@ -4,19 +4,20 @@ using System.Windows.Forms;
 namespace DBDPerkHud.App;
 
 /// <summary>
-/// Окно настроек: хоткеи, непрозрачность, масштаб, длительность показа, скорость анимации,
-/// скрытие от записи, автоочистка буфера. Сохранение — кнопкой «Сохранить».
+/// Настройки: хоткеи, отображение, запись и память.
+/// Вёрстка — жёсткий TableLayoutPanel с фиксированными высотами строк,
+/// чтобы все поля гарантированно были видны (без схлопывания AutoSize-панелей).
 /// </summary>
 public sealed class SettingsForm : Form
 {
     private static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(23, 23, 31);
-        public static readonly Color Card = Color.FromArgb(31, 31, 43);
-        public static readonly Color Text = Color.FromArgb(236, 236, 244);
-        public static readonly Color Dim = Color.FromArgb(150, 150, 170);
-        public static readonly Color Accent = Color.FromArgb(108, 140, 255);
-        public static readonly Color InputBg = Color.FromArgb(38, 38, 52);
+        public static readonly Color Bg = Color.FromArgb(28, 28, 36);
+        public static readonly Color Card = Color.FromArgb(38, 38, 50);
+        public static readonly Color Text = Color.FromArgb(235, 235, 242);
+        public static readonly Color Dim = Color.FromArgb(160, 160, 180);
+        public static readonly Color Accent = Color.FromArgb(110, 145, 255);
+        public static readonly Color InputBg = Color.FromArgb(46, 46, 60);
         public static readonly Font Font = new("Segoe UI", 10f);
         public static readonly Font Small = new("Segoe UI", 9f);
     }
@@ -24,15 +25,16 @@ public sealed class SettingsForm : Form
     private readonly AppSettings _settings;
     private readonly Action _apply;
 
-    private readonly HotkeyBox _hotkeyShow = new();
     private readonly HotkeyBox _hotkeyCapture = new();
+    private readonly HotkeyBox _hotkeyShow = new();
     private readonly TrackBar _opacity = new();
-    private readonly TrackBar _animateSpeed = new();
+    private readonly Label _opacityValue = new();
     private readonly NumericUpDown _scale = new();
     private readonly NumericUpDown _showDuration = new();
+    private readonly TrackBar _animateSpeed = new();
+    private readonly Label _animateSpeedValue = new();
     private readonly CheckBox _hideFromCapture = new();
     private readonly CheckBox _autoClearBuffer = new();
-    private readonly Label _opacityValue = new();
 
     public SettingsForm(AppSettings settings, Action apply)
     {
@@ -40,14 +42,14 @@ public sealed class SettingsForm : Form
         _apply = apply;
 
         Text = "Настройки DBD Perk HUD";
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = Theme.Font;
-        ClientSize = new Size(500, 640);
+        ClientSize = new Size(620, 700);
         AutoScroll = true;
 
         Build();
@@ -55,245 +57,285 @@ public sealed class SettingsForm : Form
 
     private void Build()
     {
-        var root = new FlowLayoutPanel
+        var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoScroll = true,
-            Padding = new Padding(18, 14, 18, 14),
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
             BackColor = Theme.Bg,
+            Padding = new Padding(18, 14, 18, 14),
         };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
 
-        root.Controls.Add(SectionLabel("Горячие клавиши"));
-        root.Controls.Add(HotkeysCard());
-
-        root.Controls.Add(SectionLabel("Отображение"));
-        root.Controls.Add(DisplayCard());
-
-        root.Controls.Add(SectionLabel("Запись и память"));
-        root.Controls.Add(BehaviorCard());
-
-        root.Controls.Add(Footer());
+        root.Controls.Add(Header("Горячие клавиши"), 0, 0);
+        root.Controls.Add(HotkeysCard(), 0, 1);
+        root.Controls.Add(Header("Отображение"), 0, 2);
+        root.Controls.Add(DisplayCard(), 0, 3);
+        root.Controls.Add(Header("Запись и память"), 0, 4);
+        root.Controls.Add(BehaviorCard(), 0, 5);
+        root.Controls.Add(Footer(), 0, 6);
 
         Controls.Add(root);
     }
 
-    private static Control SectionLabel(string text) => new Label
+    private static Label Header(string text) => new()
     {
         Text = text,
-        AutoSize = true,
-        Font = new Font("Segoe UI Semibold", 10.5f),
+        Dock = DockStyle.Fill,
+        Height = 34,
+        Font = new Font("Segoe UI Semibold", 11f),
         ForeColor = Theme.Accent,
-        Margin = new Padding(0, 12, 0, 6),
+        TextAlign = ContentAlignment.BottomLeft,
+        Margin = new Padding(0, 10, 0, 6),
+        AutoSize = false,
     };
+
+    private TableLayoutPanel Card(int rows, params int[] heights)
+    {
+        var t = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = rows,
+            BackColor = Theme.Card,
+            Padding = new Padding(14, 12, 14, 12),
+            Margin = new Padding(0, 0, 0, 4),
+        };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < rows; i++)
+            t.RowStyles.Add(new RowStyle(SizeType.Absolute, i < heights.Length ? heights[i] : 44));
+        return t;
+    }
 
     private Control HotkeysCard()
     {
         _hotkeyCapture.SetCombo(_settings.HotkeyCapture);
         _hotkeyShow.SetCombo(_settings.HotkeyShow);
 
-        var p = Card();
-        p.Controls.Add(Field("Захват (сейчас F4):", _hotkeyCapture, "Нажмите для записи новой комбинации (можно Ctrl/Alt/Shift + клавиша)"));
-        p.Controls.Add(Field("Показ (сейчас F2):", _hotkeyShow, "Нажмите для записи новой комбинации (можно Ctrl/Alt/Shift + клавиша)"));
-        return p;
+        var card = Card(2, 48, 48);
+        card.Controls.Add(LabelCell("Захват:"), 0, 0);
+        card.Controls.Add(InputCell(_hotkeyCapture), 1, 0);
+        card.Controls.Add(LabelCell("Показ:"), 0, 1);
+        card.Controls.Add(InputCell(_hotkeyShow), 1, 1);
+        return card;
     }
 
     private Control DisplayCard()
     {
-        // Непрозрачность: 0 = прозрачно, 100 = полностью видно.
         _opacity.Minimum = 0;
         _opacity.Maximum = 100;
         _opacity.TickStyle = TickStyle.None;
+        _opacity.AutoSize = false;
+        _opacity.Height = 28;
+        _opacity.Width = 220;
         _opacity.Value = (int)Math.Clamp(_settings.Opacity * 100f, 0, 100);
+        _opacity.BackColor = Theme.Card;
         _opacity.ValueChanged += (_, _) => _opacityValue.Text = $"{_opacity.Value}%";
         _opacityValue.Text = $"{_opacity.Value}%";
-        _opacityValue.AutoSize = true;
+        _opacityValue.AutoSize = false;
+        _opacityValue.Width = 56;
+        _opacityValue.Height = 28;
         _opacityValue.ForeColor = Theme.Text;
+        _opacityValue.TextAlign = ContentAlignment.MiddleLeft;
 
         _scale.Minimum = 50;
         _scale.Maximum = 200;
         _scale.Increment = 5;
+        _scale.AutoSize = false;
+        _scale.Width = 90;
+        _scale.Height = 30;
         _scale.Value = Math.Clamp((int)(_settings.Scale * 100), 50, 200);
         _scale.BackColor = Theme.InputBg;
         _scale.ForeColor = Theme.Text;
 
         _showDuration.Minimum = 0;
         _showDuration.Maximum = 600;
-        _showDuration.Increment = 1;
+        _showDuration.AutoSize = false;
+        _showDuration.Width = 90;
+        _showDuration.Height = 30;
         _showDuration.Value = Math.Clamp((_settings.ShowDurationMs + 999) / 1000, 0, 600);
         _showDuration.BackColor = Theme.InputBg;
         _showDuration.ForeColor = Theme.Text;
 
-        // Скорость анимации: ползунок + подпись (100 = без анимации).
         _animateSpeed.Minimum = 0;
         _animateSpeed.Maximum = 100;
         _animateSpeed.TickStyle = TickStyle.None;
+        _animateSpeed.AutoSize = false;
+        _animateSpeed.Height = 28;
+        _animateSpeed.Width = 220;
         _animateSpeed.Value = Math.Clamp(_settings.AnimateSpeed, 0, 100);
         _animateSpeed.BackColor = Theme.Card;
-        _animateSpeed.ValueChanged += (_, _) => _animateSpeedHint.Text = SpeedText();
-        _animateSpeedHint.Text = SpeedText();
+        _animateSpeed.ValueChanged += (_, _) => _animateSpeedValue.Text = SpeedText();
+        _animateSpeedValue.Text = SpeedText();
+        _animateSpeedValue.AutoSize = false;
+        _animateSpeedValue.Width = 180;
+        _animateSpeedValue.Height = 28;
+        _animateSpeedValue.ForeColor = Theme.Dim;
+        _animateSpeedValue.Font = Theme.Small;
+        _animateSpeedValue.TextAlign = ContentAlignment.MiddleLeft;
 
-        var p = Card();
-        p.Controls.Add(SliderField("Непрозрачность (0 = прозрачно, 100 = видно):", _opacity, _opacityValue));
-        p.Controls.Add(SliderField("Масштаб, %:", _scale, null));
-        p.Controls.Add(new FlowLayoutPanel
-        {
-            AutoSize = true,
-            Margin = new Padding(0, 6, 0, 4),
-            Controls = { new Label { Text = "Длительность показа, сек (0 = всё время):", AutoSize = true, ForeColor = Theme.Text }, _showDuration },
-        });
-        p.Controls.Add(SliderField("Скорость анимации:", _animateSpeed, _animateSpeedHint));
-        return p;
+        var card = Card(4, 46, 46, 46, 46);
+        card.Controls.Add(LabelCell("Непрозрачность (0 = прозрачно):"), 0, 0);
+        card.Controls.Add(SliderCell(_opacity, _opacityValue), 1, 0);
+
+        card.Controls.Add(LabelCell("Масштаб панелей, %:"), 0, 1);
+        card.Controls.Add(NumCell(_scale, " %"), 1, 1);
+
+        card.Controls.Add(LabelCell("Показ на экране, сек (0 = всегда):"), 0, 2);
+        card.Controls.Add(NumCell(_showDuration, " с"), 1, 2);
+
+        card.Controls.Add(LabelCell("Скорость анимации:"), 0, 3);
+        card.Controls.Add(SliderCell(_animateSpeed, _animateSpeedValue), 1, 3);
+        return card;
     }
 
-    private readonly Label _animateSpeedHint = new() { AutoSize = true, ForeColor = Theme.Dim, Font = Theme.Small };
-
-    private string SpeedText() => _animateSpeed.Value >= 100
-        ? "100% — без анимации"
-        : $"{_animateSpeed.Value}%";
+    private string SpeedText()
+    {
+        int v = _animateSpeed.Value;
+        if (v >= 100) return "100% — без анимации";
+        if (v >= 60) return $"{v}% — быстрая";
+        if (v >= 30) return $"{v}% — средняя";
+        return $"{v}% — медленная";
+    }
 
     private Control BehaviorCard()
     {
         _hideFromCapture.Checked = _settings.HideFromCapture;
-        _hideFromCapture.Text = "Скрывать панель от записи (OBS и др.)";
+        _hideFromCapture.Text = "Скрывать панель от записи (OBS, стрим)";
         _hideFromCapture.ForeColor = Theme.Text;
         _hideFromCapture.BackColor = Theme.Card;
+        _hideFromCapture.AutoSize = true;
         _hideFromCapture.FlatStyle = FlatStyle.Flat;
 
         _autoClearBuffer.Checked = _settings.AutoClearBuffer;
-        _autoClearBuffer.Text = "Очищать буфер после показа (F2 будет ждать новый F4)";
+        _autoClearBuffer.Text = "Очищать снимок после показа (для повторного показа — снова F4)";
         _autoClearBuffer.ForeColor = Theme.Text;
         _autoClearBuffer.BackColor = Theme.Card;
+        _autoClearBuffer.AutoSize = true;
         _autoClearBuffer.FlatStyle = FlatStyle.Flat;
 
-        var p = Card();
-        p.Controls.Add(_hideFromCapture);
-        p.Controls.Add(_autoClearBuffer);
-        return p;
+        var card = Card(2, 34, 34);
+        card.Controls.Add(_hideFromCapture, 0, 0);
+        card.SetColumnSpan(_hideFromCapture, 2);
+        card.Controls.Add(_autoClearBuffer, 0, 1);
+        card.SetColumnSpan(_autoClearBuffer, 2);
+        return card;
     }
 
     private Control Footer()
     {
-        var panel = new FlowLayoutPanel
+        var row = new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
             Margin = new Padding(0, 14, 0, 0),
             BackColor = Theme.Bg,
         };
 
-        var btnSave = new Button
+        var save = new Button
         {
             Text = "Сохранить",
-            Width = 140,
-            Height = 40,
+            Width = 150,
+            Height = 42,
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.Accent,
             ForeColor = Color.White,
             Cursor = Cursors.Hand,
             Margin = new Padding(0, 0, 10, 0),
+            Font = new Font("Segoe UI Semibold", 10f),
         };
-        btnSave.FlatAppearance.BorderColor = Theme.Accent;
-        btnSave.Click += (_, _) =>
-        {
-            _settings.HotkeyCapture = _hotkeyCapture.Combo;
-            _settings.HotkeyShow = _hotkeyShow.Combo;
-            _settings.Opacity = (float)_opacity.Value / 100f;
-            _settings.Scale = (float)_scale.Value / 100f;
-            _settings.ShowDurationMs = (int)_showDuration.Value * 1000;
-            _settings.AnimateSpeed = _animateSpeed.Value;
-            _settings.HideFromCapture = _hideFromCapture.Checked;
-            _settings.AutoClearBuffer = _autoClearBuffer.Checked;
-            _settings.Save();
-            _apply();
-            Close();
-        };
+        save.FlatAppearance.BorderColor = Theme.Accent;
+        save.Click += (_, _) => SaveAndClose();
 
-        var btnCancel = new Button
+        var cancel = new Button
         {
             Text = "Отмена",
-            Width = 110,
-            Height = 40,
+            Width = 120,
+            Height = 42,
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.InputBg,
             ForeColor = Theme.Text,
             Cursor = Cursors.Hand,
         };
-        btnCancel.FlatAppearance.BorderColor = Color.FromArgb(58, 58, 80);
-        btnCancel.Click += (_, _) => Close();
+        cancel.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        cancel.Click += (_, _) => Close();
 
-        panel.Controls.Add(btnSave);
-        panel.Controls.Add(btnCancel);
-        return panel;
+        row.Controls.Add(save);
+        row.Controls.Add(cancel);
+        return row;
     }
 
-    private Panel Card() => new()
+    private static Label LabelCell(string text) => new()
     {
-        AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        Margin = new Padding(0, 0, 0, 8),
-        Padding = new Padding(14, 12, 14, 12),
-        BackColor = Theme.Card,
-        BorderStyle = BorderStyle.FixedSingle,
+        Text = text,
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleLeft,
+        ForeColor = Theme.Text,
+        AutoSize = false,
+        Margin = new Padding(0, 0, 8, 0),
     };
 
-    private static Control Field(string label, Control input, string hint)
+    private static Control InputCell(Control input)
     {
-        var wrap = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Margin = new Padding(0, 4, 0, 4),
-        };
-        wrap.Controls.Add(new Label
-        {
-            Text = label,
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 8, 8, 0),
-        });
-        wrap.Controls.Add(input);
-        if (!string.IsNullOrEmpty(hint))
-            wrap.Controls.Add(new Label
-            {
-                Text = hint,
-                AutoSize = true,
-                ForeColor = Theme.Dim,
-                Font = Theme.Small,
-                Margin = new Padding(0, 8, 0, 0),
-            });
-        return wrap;
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
+        input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        input.Top = Math.Max(0, (44 - input.Height) / 2);
+        input.Left = 0;
+        input.Width = 240;
+        host.Controls.Add(input);
+        host.Resize += (_, _) => { input.Width = Math.Max(120, host.Width - 8); };
+        return host;
     }
 
-    private static Control SliderField(string label, Control slider, Control? value)
+    private static Control SliderCell(TrackBar bar, Label value)
     {
-        var row = new FlowLayoutPanel
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
+        bar.Left = 0;
+        bar.Top = 8;
+        value.Left = bar.Width + 8;
+        value.Top = 8;
+        host.Controls.Add(bar);
+        host.Controls.Add(value);
+        return host;
+    }
+
+    private static Control NumCell(NumericUpDown num, string suffix)
+    {
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
+        num.Left = 0;
+        num.Top = 7;
+        var lbl = new Label
         {
+            Text = suffix.Trim(),
             AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Margin = new Padding(0, 4, 0, 4),
+            ForeColor = Theme.Dim,
+            Left = num.Width + 8,
+            Top = 12,
         };
-        row.Controls.Add(new Label
-        {
-            Text = label,
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 8, 10, 0),
-        });
-        if (slider is TrackBar tb)
-        {
-            tb.Width = 180;
-            tb.Margin = new Padding(0, 6, 6, 0);
-        }
-        else
-        {
-            slider.Width = 120;
-            slider.Margin = new Padding(0, 6, 6, 0);
-        }
-        row.Controls.Add(slider);
-        if (value != null)
-            row.Controls.Add(value);
-        return row;
+        host.Controls.Add(num);
+        host.Controls.Add(lbl);
+        return host;
+    }
+
+    private void SaveAndClose()
+    {
+        _settings.HotkeyCapture = _hotkeyCapture.Combo;
+        _settings.HotkeyShow = _hotkeyShow.Combo;
+        _settings.Opacity = (float)_opacity.Value / 100f;
+        _settings.Scale = (float)_scale.Value / 100f;
+        _settings.ShowDurationMs = (int)_showDuration.Value * 1000;
+        _settings.AnimateSpeed = _animateSpeed.Value;
+        _settings.HideFromCapture = _hideFromCapture.Checked;
+        _settings.AutoClearBuffer = _autoClearBuffer.Checked;
+        _settings.Save();
+        _apply();
+        Close();
     }
 }

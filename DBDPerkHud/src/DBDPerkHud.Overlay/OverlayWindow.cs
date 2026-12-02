@@ -347,24 +347,39 @@ public sealed class OverlayWindow : IDisposable
         if (Handle == IntPtr.Zero || layers.Count == 0)
             return;
 
-        int screenW = Native.GetSystemMetrics(Native.SM_CXSCREEN);
-        int screenH = Native.GetSystemMetrics(Native.SM_CYSCREEN);
-        if (screenW <= 0 || screenH <= 0)
+        // Считаем общий bbox всех панелей: рисуем только его, а не весь экран —
+        // иначе каждый кадр анимации копировал 8 МБ и анимация дёргалась.
+        int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+        foreach (var layer in layers)
         {
-            screenW = 1920;
-            screenH = 1080;
+            if (layer == null || layer.W <= 0 || layer.H <= 0 || layer.Bgra.Length < layer.W * layer.H * 4)
+                continue;
+            if (layer.Opacity <= 0.001f)
+                continue;
+            minX = Math.Min(minX, layer.X);
+            minY = Math.Min(minY, layer.Y);
+            maxX = Math.Max(maxX, layer.X + layer.W);
+            maxY = Math.Max(maxY, layer.Y + layer.H);
         }
+        if (minX == int.MaxValue || maxX <= minX || maxY <= minY)
+            return;
 
-        using var scene = new Bitmap(screenW, screenH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        int bx = minX, by = minY;
+        int bw = maxX - minX;
+        int bh = maxY - minY;
+
+        using var scene = new Bitmap(bw, bh, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using (var g = Graphics.FromImage(scene))
         {
             g.Clear(Color.Transparent);
             g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
-            g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+            g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighSpeed;
 
             foreach (var layer in layers)
             {
                 if (layer == null || layer.W <= 0 || layer.H <= 0 || layer.Bgra.Length < layer.W * layer.H * 4)
+                    continue;
+                if (layer.Opacity <= 0.001f)
                     continue;
 
                 using var bmp = ToBitmap(layer.Bgra, layer.W, layer.H);
@@ -381,14 +396,14 @@ public sealed class OverlayWindow : IDisposable
                 attr.SetColorMatrix(cm, System.Drawing.Imaging.ColorMatrixFlag.Default,
                     System.Drawing.Imaging.ColorAdjustType.Bitmap);
                 g.DrawImage(bmp,
-                    new Rectangle(layer.X, layer.Y, layer.W, layer.H),
+                    new Rectangle(layer.X - bx, layer.Y - by, layer.W, layer.H),
                     0, 0, layer.W, layer.H,
                     GraphicsUnit.Pixel, attr);
             }
         }
 
         // PARGB для UpdateLayeredWindow.
-        using var outBmp = new Bitmap(screenW, screenH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using var outBmp = new Bitmap(bw, bh, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         using (var g2 = Graphics.FromImage(outBmp))
         {
             g2.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
@@ -396,13 +411,13 @@ public sealed class OverlayWindow : IDisposable
             g2.DrawImage(scene, 0, 0);
         }
 
-        var data = outBmp.LockBits(new Rectangle(0, 0, screenW, screenH),
+        var data = outBmp.LockBits(new Rectangle(0, 0, bw, bh),
             System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
         byte[] pixels;
         try
         {
             int stride = Math.Abs(data.Stride);
-            pixels = new byte[stride * screenH];
+            pixels = new byte[stride * bh];
             System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
         }
         finally
@@ -413,13 +428,13 @@ public sealed class OverlayWindow : IDisposable
         var job = new RenderJob
         {
             BgraPixels = pixels,
-            Width = pixels.Length / 4 / screenH,
-            Height = screenH,
-            ScreenX = 0,
-            ScreenY = 0,
+            Width = bw,
+            Height = bh,
+            ScreenX = bx,
+            ScreenY = by,
             Opacity = 1f,
         };
-        RenderViaGdi(job, screenW, screenH);
+        RenderViaGdi(job, bw, bh);
         ApplyVisibleState();
     }
 

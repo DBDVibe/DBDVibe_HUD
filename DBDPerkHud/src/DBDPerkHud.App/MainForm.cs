@@ -403,7 +403,9 @@ public partial class MainForm : Form
 
         List<(byte[] Bgra, int W, int H)> panels;
         lock (this) { panels = new List<(byte[] Bgra, int W, int H)>(_panels); }
-        RenderPanelsAtTime(panels, anim.TargetRects, (float)anim.Progress, anim.ShowPhase);
+        // ВАЖНО: параметр — hidePhase, а не ShowPhase. Иначе фазы инвертированы
+        // (при показе рисовалось скрытие и наоборот).
+        RenderPanelsAtTime(panels, anim.TargetRects, (float)anim.Progress, hidePhase: !anim.ShowPhase);
     }
 
     /// <summary>Анимированное скрытие (обратная анимация), вызывается таймером автоскрытия.</summary>
