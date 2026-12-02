@@ -111,7 +111,7 @@ public partial class MainForm : Form
         // показываем статус пака
         int n = LoadGallery().Count;
         if (_miPack != null)
-            _miPack.Text = n > 0 ? $"Пак иконок: загружено ({n / 5} перков)" : "Пак иконок: НЕ ЗАГРУЖЕН";
+            _miPack.Text = n > 0 ? $"Пак иконок: загружено ({n} перков)" : "Пак иконок: НЕ ЗАГРУЖЕН";
     }
 
     private void WireWatcher()
@@ -211,9 +211,14 @@ public partial class MainForm : Form
             {
                 icons.Add(GetPerkIconBgra(s.Perks[i].Id.Id, 30));
             }
-            byte[]? item = s.Item is { Id.IsKnown: true } ? GetPerkIconBgra(s.Item.Value.Id.Id, 24) : null;
-            var addons = s.Addons?.Select(a => a is { Id.IsKnown: true } ? GetPerkIconBgra(a.Id.Id, 24) : (byte[]?)null).ToList();
-            byte[]? offering = s.Offering is { Id.IsKnown: true } ? GetPerkIconBgra(s.Offering.Value.Id.Id, 24) : null;
+            // Строгий порядок: 4 перка → подношение → предмет → 2 аддона.
+            // Предмет/аддоны/подношение показываем сырыми кропами, без распознавания перков.
+            byte[]? item = FitIcon(s.ItemBgra, 24)
+                ?? (s.Item is { Id.IsKnown: true } ? GetPerkIconBgra(s.Item.Value.Id.Id, 24) : null);
+            var addons = s.AddonBgra?.Select(a => FitIcon(a, 24)).ToList()
+                ?? s.Addons?.Select(a => a is { Id.IsKnown: true } ? GetPerkIconBgra(a.Id.Id, 24) : (byte[]?)null).ToList();
+            byte[]? offering = FitIcon(s.OfferingBgra, 24)
+                ?? (s.Offering is { Id.IsKnown: true } ? GetPerkIconBgra(s.Offering.Value.Id.Id, 24) : null);
             rows.Add(new PanelRow(s.PortraitBgra, s.PortraitW, s.PortraitH, icons, 30,
                 Nickname: s.Nickname, CharacterName: s.CharacterName,
                 ItemIcon: item, AddonIcons: addons, OfferingIcon: offering));
@@ -536,7 +541,7 @@ public partial class MainForm : Form
             LoadGallery();
             int count = _gallery?.Count ?? 0;
             if (_miPack != null)
-                _miPack.Text = count > 0 ? $"Пак иконок: загружено ({count / 5} перков)" : "Пак иконок: НЕ ЗАГРУЖЕН";
+                _miPack.Text = count > 0 ? $"Пак иконок: загружено ({count} перков)" : "Пак иконок: НЕ ЗАГРУЖЕН";
             MessageBox.Show(this, count > 0
                 ? $"Пак иконок загружен: {count} шаблонов."
                 : "Пак иконок не найден или повреждён (нужны PNG + manifest.json).",
@@ -631,6 +636,27 @@ public partial class MainForm : Form
             SolidBgra(perk, perk, c4),
         };
         return new PanelRow(portrait, ps, ps, icons, perk);
+    }
+
+    /// <summary>Приводит квадратный BGRA-кроп к размеру ячейки панели.</summary>
+    private static byte[]? FitIcon(byte[]? src, int size)
+    {
+        if (src == null || src.Length < 16) return null;
+        int sw = (int)Math.Sqrt(src.Length / 4.0);
+        if (sw <= 0) return null;
+        int sh = src.Length / 4 / sw;
+        if (sw == size && sh == size) return src;
+        var dst = new byte[size * size * 4];
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                int sx = Math.Min(sw - 1, x * sw / size);
+                int sy = Math.Min(sh - 1, y * sh / size);
+                int si = (sy * sw + sx) * 4, di = (y * size + x) * 4;
+                dst[di] = src[si]; dst[di + 1] = src[si + 1];
+                dst[di + 2] = src[si + 2]; dst[di + 3] = src[si + 3];
+            }
+        return dst;
     }
 
     private static byte[] SolidBgra(int w, int h, uint argb)

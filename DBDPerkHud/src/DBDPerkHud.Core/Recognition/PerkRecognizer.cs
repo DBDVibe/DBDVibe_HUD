@@ -3,17 +3,19 @@ using DBDPerkHud.Core.Imaging;
 namespace DBDPerkHud.Core.Recognition;
 
 /// <summary>
-/// Распознавание одной ячейки перка: dHash → shortlist top-16 → NCC → порог + margin.
+/// Распознавание одной ячейки перка по белому рисунку внутри ромба.
+/// Белая маска → удаление мелких компонент (штрихи уровня/шум) → letterbox → NCC по всем шаблонам.
+/// Цвет и штрихи уровня не являются признаком перка.
 /// </summary>
 public sealed class PerkRecognizer
 {
     private readonly IconGallery _gallery;
     private readonly float _threshold;
     private readonly float _margin;
-    private readonly float _emptyStd;   // ниже — считаем «пусто»
-    private readonly int _size;         // размер входного кропа (нормализуем к нему)
+    private readonly float _emptyStd;
+    private readonly int _size;
 
-    public PerkRecognizer(IconGallery gallery, float threshold = 0.90f, float margin = 0.05f,
+    public PerkRecognizer(IconGallery gallery, float threshold = 0.60f, float margin = 0.10f,
         float emptyStd = 6f, int size = 64)
     {
         _gallery = gallery;
@@ -23,34 +25,23 @@ public sealed class PerkRecognizer
         _size = size;
     }
 
-    /// <summary>
-    /// Распознаёт ячейку. cell — BGRA-байты кропа (w×h×4).
-    /// </summary>
     public PerkCell Recognize(byte[] cellBgra, int w, int h)
     {
         if (cellBgra.Length < 16 || w <= 0 || h <= 0)
             return PerkCell.EmptyCell;
 
-        // Извлекаем бинарный белый силуэт перка из панели (убирает цветной фон/уровень ромба).
         byte[] silhouette = ExtractSilhouette(cellBgra, w, h);
         float std = ImageOps.StdDev(silhouette);
         if (std < _emptyStd)
             return PerkCell.EmptyCell;
 
-        // Letterbox-нормализация силуэта к фиксированному размеру (сохраняет пропорции).
         byte[] img = Letterbox(silhouette, w, h, _size, _size);
-        ulong hash = ImageOps.DHash64(img, _size, _size);
-
-        var candidates = _gallery.Templates
-            .Where(t => t.Silhouette != null)
-            .Select(t => (t, d: ImageOps.Hamming(hash, t.Hash)))
-            .OrderBy(x => x.d)
-            .Take(128);
 
         var bestByPerk = new Dictionary<PerkId, float>();
-        foreach (var (t, _) in candidates)
+        foreach (var t in _gallery.Templates)
         {
-            float s = ImageOps.Ncc(img, t.Silhouette!, _size * _size);
+            if (t.Silhouette is null) continue;
+            float s = ImageOps.Ncc(img, t.Silhouette, _size * _size);
             if (!bestByPerk.TryGetValue(t.Id, out float cur) || s > cur)
                 bestByPerk[t.Id] = s;
         }
@@ -67,35 +58,70 @@ public sealed class PerkRecognizer
     }
 
     /// <summary>
-    /// Извлекает бинарный силуэт перка из панели. Белый символ перка лежит в центральной части
-    /// ромба; штрихи уровня — в правом верхнем углу. Исключаем зону штрихов (верхний правый угол),
-    /// чтобы уровень/рамка не попали в силуэт. Центр символа оставляем полностью.
+    /// Белая маска рисунка: высокая яркость, низкая насыщенность. Цветной фон ромба и штрихи
+    /// уровня отсекаются: фон насыщен, а мелкие штрихи удаляются фильтром компонент.
     /// </summary>
     public static byte[] ExtractSilhouette(byte[] bgra, int w, int h)
     {
         byte[] g = new byte[w * h];
-        // Зона штрихов уровня: верхние 45% высоты И правые 55% ширины (угол справа сверху).
-        int yStroke = (int)(h * 0.55);
-        int xStroke = (int)(w * 0.45);  // левее этого штрихов нет
         for (int y = 0; y < h; y++)
         {
             for (int x = 0; x < w; x++)
             {
                 int i = y * w + x, o = i * 4;
-                // пропускаем зону штрихов (правый верхний угол)
-                if (x >= xStroke && y < yStroke)
-                    continue;
                 byte b = bgra[o], gg = bgra[o + 1], r = bgra[o + 2];
                 int sat = Math.Max(r, Math.Max(gg, b)) - Math.Min(r, Math.Min(gg, b));
                 int lum = (b + gg + r) / 3;
-                bool isWhite = lum > 135 && sat < 75;
-                g[i] = isWhite ? (byte)255 : (byte)0;
+                if (lum >= 120 && sat <= 80)
+                    g[i] = 255;
             }
         }
-        return g;
+        return FilterComponents(g, w, h, 0.10);
     }
 
-    /// <summary>Letterbox: вписывает силуэт в центр outW×outH, сохраняя пропорции.</summary>
+    /// <summary>Удаляет связные компоненты меньше minRatio от самой крупной (штрихи уровня, шум).</summary>
+    public static byte[] FilterComponents(byte[] mask, int w, int h, double minRatio)
+    {
+        int n = w * h;
+        int[] label = new int[n];
+        var areas = new List<int>();
+        var stack = new Stack<int>();
+        int next = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (mask[i] == 0 || label[i] != 0) continue;
+            next++;
+            int area = 0;
+            stack.Push(i);
+            label[i] = next;
+            while (stack.Count > 0)
+            {
+                int p = stack.Pop();
+                area++;
+                int x = p % w, y = p / w;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = x + dx, ny = y + dy;
+                        if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                        int q = ny * w + nx;
+                        if (mask[q] != 0 && label[q] == 0) { label[q] = next; stack.Push(q); }
+                    }
+            }
+            areas.Add(area);
+        }
+        if (areas.Count == 0) return mask;
+        int max = areas.Max();
+        int keep = Math.Max(1, (int)(max * minRatio));
+        var outMask = new byte[n];
+        for (int i = 0; i < n; i++)
+            if (label[i] > 0 && areas[label[i] - 1] >= keep)
+                outMask[i] = 255;
+        return outMask;
+    }
+
+    /// <summary>Letterbox: вписывает маску в центр outW×outH, сохраняя пропорции.</summary>
     public static byte[] Letterbox(byte[] src, int sw, int sh, int outW, int outH)
     {
         int minX = sw, minY = sh, maxX = -1, maxY = -1;

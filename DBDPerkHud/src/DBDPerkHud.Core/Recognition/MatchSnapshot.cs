@@ -12,7 +12,10 @@ public sealed record SurvivorRow(
     string? CharacterName = null,
     PerkCell? Item = null,
     PerkCell[]? Addons = null,
-    PerkCell? Offering = null);
+    PerkCell? Offering = null,
+    byte[]? ItemBgra = null,
+    byte[]?[]? AddonBgra = null,
+    byte[]? OfferingBgra = null);
 
 /// <summary>Полный снимок матча: строки выживших + данные карты.</summary>
 public sealed record MatchSnapshot(

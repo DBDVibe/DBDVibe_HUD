@@ -69,8 +69,9 @@ public static class LayerRenderer
             if (withPortraits) w += portraitSize + 6;
             if (hasNames) w += nameWidth + 6;
             w += r.PerkIcons.Count * (perkSize + 4);
-            if (r.ItemIcon != null || (r.AddonIcons is { Count: > 0 })) w += (1 + (r.AddonIcons?.Count ?? 0)) * (smallIcon + 4) + 6;
+            // Строгий порядок: подношение → предмет → 2 аддона.
             if (r.OfferingIcon != null) w += smallIcon + 4;
+            if (r.ItemIcon != null || (r.AddonIcons is { Count: > 0 })) w += (1 + (r.AddonIcons?.Count ?? 0)) * (smallIcon + 4) + 6;
             contentW = Math.Max(contentW, w);
             int rowH = Math.Max(withPortraits ? portraitSize : perkSize, portraitSize);
             if (hasNames) rowH = Math.Max(rowH, portraitSize);
@@ -152,7 +153,13 @@ public static class LayerRenderer
                     x += perkSize + 4;
                 }
 
-                // Предмет + аддоны.
+                // Строгий порядок: подношение → предмет → 2 аддона.
+                if (r.OfferingIcon != null)
+                {
+                    DrawCell(g, x, y, smallIcon, r.OfferingIcon);
+                    x += smallIcon + 4;
+                }
+
                 if (r.ItemIcon != null || (r.AddonIcons is { Count: > 0 }))
                 {
                     x += 6;
@@ -166,12 +173,6 @@ public static class LayerRenderer
                             x += smallIcon + 4;
                         }
                     }
-                }
-
-                if (r.OfferingIcon != null)
-                {
-                    DrawCell(g, x, y, smallIcon, r.OfferingIcon);
-                    x += smallIcon + 4;
                 }
 
                 y += rowH + rowGap;

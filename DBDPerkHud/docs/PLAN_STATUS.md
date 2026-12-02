@@ -18,7 +18,7 @@
 | `GameWatcher` через SetWinEventHook | ✅ | `Watcher/GameWatcher.cs`: фокус/утеря/закрытие игры, без таймеров |
 | `Capture` BitBlt ROI | ✅ | `Capture/ScreenCapture.cs`: постоянный DIB, монитор целиком (MVP) |
 | `Calibration` 3 рамки + snap | ✅ | `Calibration/`: профиль, snap по проекциям, мастер `CalibrationWizardForm` |
-| `Detector` якорь + плотность + гистерезис | ✅ | `Detector/ScoreboardDetector.cs`: NCC якоря, плотность 12 ячеек, 2 кадра |
+| `Detector` якорь + плотность + гистерезис | ✅ | `Detector/ScoreboardDetector.cs`: NCC якоря, плотность 16 ячеек, 2 кадра |
 | `Recognizer` dHash + NCC top-16 + порог/margin | ✅ | `Recognition/PerkRecognizer.cs`; margin считается между перками |
 | `SnapshotStore` / автомат состояний | ✅ | `State/MatchStateMachine.cs`: Idle/Armed/Showing, правила очистки |
 | `Overlay` layered-окно | ✅ | `Overlay/OverlayWindow.cs`: WS_EX_LAYERED\|TRANSPARENT\|NOACTIVATE\|TOOLWINDOW, UpdateLayeredWindow, свой поток |
@@ -39,7 +39,7 @@
 ### Метрики (CONCEPT_V2 §10)
 | Метрика | Цель | Факт (синтетика) |
 |---|---|---|
-| top-1 на принятых слотах | ≥ 99% | **100%** (24 ячейки, 2 кадра) |
+| top-1 на принятых слотах | ≥ 99% | **100%** (синтетика 4×3; требует перегенерации под 4×4) |
 | missing (unknown/empty) | < 5% | 4,17% (намеренный `?` в тесте) |
 | ложное принятие | < 0,5% | 0% |
 | ложное срабатывание детектора | < 0,1/час | не замерено (нет реального матча) |
@@ -65,7 +65,7 @@
 - Нет инжекта, чтения памяти, хуков клавиатуры/мыши, модификации файлов игры в ядре ✅
 - Синтетический ввод — только в отдельном DBDColor Tier 2 (ReShade), на экране загрузки ✅
 - `RegisterHotKey` вместо low-level hook; Tab/WASD/F без модификаторов не используются ✅
-- Калибровка вместо хардкод-координат; fail closed на не-4×3 ✅
+- Калибровка вместо хардкод-координат; fail closed на не-4×4 ✅
 - Пак иконок вне exe; подписанный манифест; загрузка вручную без фонового скачивания ✅
 - WDA_EXCLUDEFROMCAPTURE — по умолчанию OFF ✅
 

@@ -16,7 +16,7 @@ public sealed class ScoreboardDetector
     private int _consecutive;
 
     public ScoreboardDetector(CalibrationProfile profile,
-        float anchorThreshold = 0.85f, float cellThreshold = 0.35f, int minCells = 10)
+        float anchorThreshold = 0.85f, float cellThreshold = 0.35f, int minCells = 12)
     {
         _profile = profile;
         _anchorThreshold = anchorThreshold;
@@ -34,9 +34,8 @@ public sealed class ScoreboardDetector
         bool anchorOk = CheckAnchor(gray, w, h);
         int edgeCells = CountIconCells(gray, w, h);
         bool cellsOk = edgeCells >= _minCells;
-        // Открытие Tab определяется наличием иконок в сетке. Якорь — только диагностика
-        // (внутренний NCC-шаблон), юзеру настраивать его вручную не нужно.
-        bool open = cellsOk;
+        // Открытие Tab: якорь (стабильный элемент, виден только в scoreboard) + 4×4 сетка.
+        bool open = cellsOk && (anchorOk || _profile.Anchor.W <= 0);
         _consecutive = open ? _consecutive + 1 : 0;
         return new DetectionResult(
             IsOpen: _consecutive >= 2,

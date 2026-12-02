@@ -105,18 +105,22 @@ public sealed class IconGallery
         byte[] bgra = BitmapToBgra(bmp, w, h);
         byte[] gray = ImageOps.ToGray(bgra, w, h);
 
-        // Бинарная маска силуэта по альфе: непрозрачные пиксели символа = 255, прозрачный фон = 0.
+        // Бинарная маска белого рисунка: паковские иконки — белый символ на прозрачном фоне.
+        // Цветной фон ромба в игре отсекается по насыщенности; штрихи — фильтром компонент.
         byte[] sil = new byte[w * h];
         for (int i = 0; i < w * h; i++)
-            sil[i] = bgra[i * 4 + 3] > 60 ? (byte)255 : (byte)0;
+        {
+            int o = i * 4;
+            byte b = bgra[o], g = bgra[o + 1], r = bgra[o + 2], a = bgra[o + 3];
+            int lum = (b + g + r) / 3;
+            int sat = Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b));
+            sil[i] = (a >= 32 && lum >= 120 && sat <= 80) ? (byte)255 : (byte)0;
+        }
+        sil = PerkRecognizer.FilterComponents(sil, w, h, 0.10);
 
-        // Рендишены: нарезка 64×64 из 128×128 с вариациями.
+        // Один шаблон на перк: бинарный силуэт не зависит от яркости/блюра.
         const int ts = 64;
         AddTemplate(gray, sil, w, h, 1.0f, 0f, +0f, ts, id);
-        AddTemplate(gray, sil, w, h, 0.9f, 0f, +0f, ts, id);
-        AddTemplate(gray, sil, w, h, 1.0f, 0.6f, +0f, ts, id);   // blur
-        AddTemplate(gray, sil, w, h, 1.0f, 0f, +20f, ts, id);    // ярче
-        AddTemplate(gray, sil, w, h, 1.0f, 0f, -20f, ts, id);    // темнее
 
         if (name != null)
             _byName[name] = id;
@@ -142,7 +146,7 @@ public sealed class IconGallery
             Id = id,
             Gray = norm,
             Size = ts,
-            Hash = ImageOps.DHash64(norm, ts, ts),
+            Hash = ImageOps.DHash64(sil64, ts, ts),
             Silhouette = sil64,
         });
     }
