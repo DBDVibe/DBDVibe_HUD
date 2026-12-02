@@ -12,6 +12,13 @@ public sealed class AppSettings
     public float Scale { get; set; } = 1f;
     /// <summary>Сколько миллисекунд панель видна после F2 (0 — не скрывать).</summary>
     public int ShowDurationMs { get; set; } = 5000;
+    /// <summary>После автоскрытия очищать буфер захвата (повторный F2 не покажет старое).</summary>
+    public bool AutoClearBuffer { get; set; }
+    /// <summary>Скорость анимации появления/скрытия: 0..100. 100 = мгновенно, без анимации.</summary>
+    public int AnimateSpeed { get; set; } = 50;
+
+    /// <summary>Раскладка: регион вырезки строк + позиции трёх панелей (игроки 2..4).</summary>
+    public LayoutSettings Layout { get; set; } = new();
 
     private static string ConfigPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBDPerkHud", "config.json");

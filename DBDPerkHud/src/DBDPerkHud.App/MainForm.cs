@@ -24,11 +24,29 @@ public partial class MainForm : Form
     private readonly HotKeyManager _hotKeys;
     private readonly OverlayWindow _overlay = new();
     private readonly System.Windows.Forms.Timer _showTimeout = new();
+    private readonly System.Windows.Forms.Timer _animTimer = new();
     private readonly AppSettings _settings = AppSettings.Load();
 
-    private byte[]? _snapshotBgra;
-    private int _snapshotW, _snapshotH;
     private bool _hasSnapshot;
+
+    // Три готовые панели (игроки 2..4), собранные на F4. Позиция вычисляется при показе.
+    private readonly List<(byte[] Bgra, int W, int H)> _panels = new();
+
+    // Состояние текущей анимации показа/скрытия.
+    private sealed class AnimState
+    {
+        public bool ShowPhase;        // true = появление, false = скрытие
+        public double Progress;       // 0..1
+        public double DurationMs;
+        public List<(int X, int Y, int W, int H)> TargetRects = new(); // финальные rect панелей
+        public DateTime StartedAt;
+    }
+
+    private AnimState? _anim;
+    private bool _isAnimating;
+
+    /// <summary>Признак, что на F4 был собран хотя бы один комплект панелей.</summary>
+    private bool PanelsReady => _panels.Count == 3;
 
     public MainForm()
     {
@@ -45,14 +63,17 @@ public partial class MainForm : Form
 
         RegisterAllHotKeys();
 
-        // Автоскрытие панели после показа (F2) через заданную паузу.
+        // Автоскрытие панели после показа (F2) через заданную паузу (с обратной анимацией).
         _showTimeout.Interval = _settings.ShowDurationMs > 0 ? _settings.ShowDurationMs : 5000;
-        _showTimeout.Tick += (_, _) => { _showTimeout.Stop(); _overlay.SetVisible(false); };
+        _showTimeout.Tick += (_, _) => AnimatedHide();
+
+        _animTimer.Interval = 16; // ~60 FPS
+        _animTimer.Tick += (_, _) => AnimTimerTick();
 
         var about = new Label
         {
             Text = "DBD Perk HUD\nОверлей строки scoreboard для Dead by Daylight.\n"
-                 + "F4 — открыть Tab и зафиксировать (запомнить).\n"
+                 + "F4 — захват: открыть Tab и запомнить (вырезается 3 панели игроков 2..4).\n"
                  + "F2 — показать запомненное сверху на 5 секунд.\n"
                  + "Не инжектится, не читает память, не трогает файлы игры.\n"
                  + "Использование — на ваш риск; не affiliated with Behaviour Interactive.",
@@ -83,9 +104,10 @@ public partial class MainForm : Form
     private void BuildTray()
     {
         _trayMenu.Items.Add("Показать", null, (_, _) => { Show(); Activate(); });
-        _trayMenu.Items.Add("Зафиксировать Tab (F4)", null, (_, _) => CaptureSnapshot());
+        _trayMenu.Items.Add("Захват Tab (F4)", null, (_, _) => CaptureSnapshot());
         _trayMenu.Items.Add("Показать панель (F2)", null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add("Скрыть панель", null, (_, _) => _overlay.SetVisible(false));
+        _trayMenu.Items.Add("Раскладка…", null, (_, _) => OpenLayoutEditor());
         _trayMenu.Items.Add("Настройки", null, (_, _) => OpenSettings());
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add("Выход", null, (_, _) => { _tray.Visible = false; Application.Exit(); });
@@ -96,12 +118,16 @@ public partial class MainForm : Form
         _tray.Visible = true;
         _tray.DoubleClick += (_, _) => { Show(); Activate(); };
         _tray.ShowBalloonTip(2000, "DBD Perk HUD",
-            "Откройте Tab и нажмите F4 — зафиксировать. F2 — показать.", ToolTipIcon.Info);
+            "Откройте Tab и нажмите F4 — захват. F2 — показать.", ToolTipIcon.Info);
     }
 
     private void SetupOverlay()
     {
-        _overlay.OnWindowReady += () => _overlay.SetVisible(false);
+        _overlay.OnWindowReady += () =>
+        {
+            _overlay.SetVisible(false);
+            _overlay.SetHideFromCapture(_settings.HideFromCapture);
+        };
         _overlay.Start();
     }
 
@@ -140,7 +166,8 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// F4: снимает текущий экран (игрок сам открыл Tab), вырезает полосы по шаблону
+    /// F4: снимает текущий экран (игрок сам открыл Tab), вырезает строки по шаблону,
+    /// собирает 3 отдельные панели игроков 2..4 (игрок 1 — сам пользователь — не показывается)
     /// и запоминает их для последующего показа.
     /// </summary>
     private void CaptureSnapshot()
@@ -157,10 +184,10 @@ public partial class MainForm : Form
                 return;
             }
 
-            var template = new TemplateProfile();
+            var template = BuildTemplate(_settings.Layout);
             var cutter = new TabStripCut(template);
             var rows = cutter.Cut(frame, w, h);
-            if (rows == null)
+            if (rows == null || rows.Count < 4)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
                     "Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4.",
@@ -168,59 +195,281 @@ public partial class MainForm : Form
                 return;
             }
 
-            // Собираем панель заранее и запоминаем pixels — F2 будет лишь показывать их.
-            var composed = ComposePanel(rows, w);
-            if (composed is null)
+            // Собираем 3 отдельных панели (игроки 2, 3, 4); строку 0 (игрок 1) пропускаем.
+            var panels = new List<(byte[] Bgra, int W, int H)>();
+            for (int i = 1; i <= 3; i++)
+            {
+                var cfg = _settings.Layout.Panels[i - 1];
+                var frame2 = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale);
+                if (frame2 == null)
+                    continue;
+                panels.Add((frame2.Bgra, frame2.Width, frame2.Height));
+            }
+            if (panels.Count != 3)
+            {
+                _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Не удалось собрать панели игроков 2..4.", ToolTipIcon.Warning);
                 return;
+            }
 
             lock (this)
             {
-                _snapshotBgra = composed.Bgra;
-                _snapshotW = composed.Width;
-                _snapshotH = composed.Height;
+                _panels.Clear();
+                _panels.AddRange(panels);
                 _hasSnapshot = true;
             }
-            _tray.ShowBalloonTip(1500, "DBD Perk HUD", "Tab зафиксирован (F4). F2 — показать.", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(1500, "DBD Perk HUD", "Tab захвачен (F4). F2 — показать игроков 2..4.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("CaptureSnapshot: " + ex);
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Ошибка фиксации: " + ex.Message, ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Ошибка захвата: " + ex.Message, ToolTipIcon.Warning);
         }
     }
 
-    /// <summary>F2: показывает запомненный снапшот сверху на заданное время.</summary>
+    private static TemplateProfile BuildTemplate(LayoutSettings layout)
+    {
+        // Регион из редактора раскладки (в долях экрана) → TemplateProfile.
+        return new TemplateProfile
+        {
+            Left = layout.CaptLeft,
+            Right = layout.CaptLeft + layout.CaptWidth,
+            Top = layout.CaptTop,
+            RowHeight = layout.RowHeightFrac,
+            RowStep = layout.RowStepFrac,
+            Rows = layout.Rows,
+        };
+    }
+
+    /// <summary>F2: показывает 3 запомненные панели в позициях из раскладки, с анимацией.</summary>
     private void ShowSnapshot()
     {
-        byte[]? bgra;
-        int w, h;
+        List<(byte[] Bgra, int W, int H)> panels;
         lock (this)
         {
-            if (!_hasSnapshot || _snapshotBgra == null)
+            if (!_hasSnapshot || _panels.Count != 3)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
-                    "Сначала зафиксируйте Tab (F4) с открытым Tab в игре.", ToolTipIcon.Warning);
+                    "Сначала захватите Tab (F4) с открытым Tab в игре.", ToolTipIcon.Warning);
                 return;
             }
-            bgra = _snapshotBgra;
-            w = _snapshotW;
-            h = _snapshotH;
+            panels = new List<(byte[] Bgra, int W, int H)>(_panels);
         }
 
         int screenW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
-        int x = (int)((screenW * 0.5f) - (w * 0.5f));
-        int y = 8;
-        _overlay.UpdateContent(bgra, w, h, x, y, _settings.Opacity);
+        int screenH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
+
+        // Финальные rect панелей по раскладке.
+        var rects = new List<(int X, int Y, int W, int H)>();
+        for (int i = 0; i < panels.Count; i++)
+        {
+            var p = panels[i];
+            var cfg = _settings.Layout.Panels[i];
+            int x = (int)(screenW * cfg.X - p.W * 0.5f);
+            int y = (int)(screenH * cfg.Y);
+            rects.Add((x, y, p.W, p.H));
+        }
+
+        // При скорости 100 анимации нет — сразу показываем финальную сцену.
+        bool instant = _settings.AnimateSpeed >= 100;
+        if (instant)
+        {
+            RenderPanelsAtTime(panels, rects, progress: 1f, hidePhase: false);
+            _overlay.SetVisible(true);
+            ScheduleAutoHide();
+            return;
+        }
+
+        _anim = new AnimState
+        {
+            ShowPhase = true,
+            Progress = 0,
+            DurationMs = DurationForSpeed(_settings.AnimateSpeed),
+            TargetRects = rects,
+            StartedAt = DateTime.UtcNow,
+        };
+        _isAnimating = true;
+        _animTimer.Start();
+
+        // Сразу рисуем первый кадр (прогресс 0).
+        RenderPanelsAtTime(panels, rects, progress: 0f, hidePhase: false);
         _overlay.SetVisible(true);
         ScheduleAutoHide();
     }
 
-    private StripFrame? ComposePanel(IReadOnlyList<TabStripCut.RowCut> rows, int screenW)
+    /// <summary>Длительность анимации по скорости (0..100, 100 = мгновенно).</summary>
+    private double DurationForSpeed(int speed)
     {
-        int x = (int)((screenW * 0.5f) - (rows.Max(r => r.W) * 0.5f));
-        int y = 8;
-        var composed = StripRenderer.Compose(rows, x, y, _settings.Opacity, _settings.Scale, withBackdrop: true);
-        return composed;
+        speed = Math.Clamp(speed, 0, 100);
+        // Линейная шкала: 0 -> 500 мс, 100 -> 0 мс.
+        return 500.0 * (1.0 - speed / 100.0);
+    }
+
+    /// <summary>
+    /// Рисует текущее состояние анимации: для каждой панели считает Fade (прозрачность),
+    /// Slide (сдвиг) и Pop (масштаб) от прогресса. hidePhase=true — скрытие (обратно).
+    /// </summary>
+    private void RenderPanelsAtTime(
+        List<(byte[] Bgra, int W, int H)> panels,
+        List<(int X, int Y, int W, int H)> rects,
+        float progress, bool hidePhase)
+    {
+        float t = Math.Clamp(progress, 0f, 1f);
+        if (hidePhase)
+            t = 1f - t; // при скрытии идём от 1 к 0
+
+        var layers = new List<OverlayWindow.PanelLayer>();
+        for (int i = 0; i < panels.Count; i++)
+        {
+            var p = panels[i];
+            var cfg = _settings.Layout.Panels[i];
+            var rect = rects[i];
+
+            float alpha = 1f;
+            float scale = 1f;
+            float dx = 0f, dy = 0f;
+
+            // Fade
+            if (cfg.Animation == 0)
+                alpha = t;
+
+            // Slide
+            if (cfg.Animation == 1)
+            {
+                alpha = t;
+                dx = cfg.SlideFrom switch
+                {
+                    "left" => -rect.W * (1f - t),
+                    "right" => rect.W * (1f - t),
+                    "bottom" => 0f,
+                    _ => 0f,
+                };
+                dy = cfg.SlideFrom switch
+                {
+                    "top" => -rect.H * (1f - t),
+                    "bottom" => rect.H * (1f - t),
+                    _ => 0f,
+                };
+            }
+
+            // Pop
+            if (cfg.Animation == 2)
+            {
+                alpha = t;
+                scale = 0.8f + 0.2f * t;
+                if (t > 0.6f) // лёгкий отскок после 60%
+                {
+                    float over = (t - 0.6f) / 0.4f;
+                    scale += (float)(0.06 * Math.Sin(over * Math.PI));
+                }
+            }
+
+            // Применяем масштаб к позиции (центр).
+            int w = Math.Max(1, (int)(p.W * scale));
+            int h = Math.Max(1, (int)(p.H * scale));
+            int cx = rect.X + rect.W / 2;
+            int x = cx - w / 2 + (int)dx;
+            int y = rect.Y + (int)dy + (rect.H - h) / 2;
+
+            layers.Add(new OverlayWindow.PanelLayer(p.Bgra, w, h, x, y, _settings.Opacity * alpha));
+        }
+
+        _overlay.UpdateScene(layers);
+    }
+
+    /// <summary>Тик таймера анимации: обновляем прогресс и рисуем кадр; по завершении — стоп/скрытие.</summary>
+    private void AnimTimerTick()
+    {
+        var anim = _anim;
+        if (anim == null || !_isAnimating)
+            return;
+
+        double elapsed = (DateTime.UtcNow - anim.StartedAt).TotalMilliseconds;
+        double dur = anim.DurationMs <= 0 ? 1 : anim.DurationMs;
+        anim.Progress = Math.Clamp(elapsed / dur, 0.0, 1.0);
+
+        if (anim.Progress >= 1.0)
+        {
+            // Окончание текущей фазы.
+            if (anim.ShowPhase)
+            {
+                // Появление завершено — ждём таймер автоскрытия.
+                _animTimer.Stop();
+                _isAnimating = false;
+                _anim = null;
+                RenderPanelsAtTime(_panels, anim.TargetRects, progress: 1f, hidePhase: false);
+            }
+            else
+            {
+                // Скрытие завершено — прячем окно и очищаем буфер по настройке.
+                _animTimer.Stop();
+                _isAnimating = false;
+                _anim = null;
+                _overlay.SetVisible(false);
+                if (_settings.AutoClearBuffer)
+                    ClearSnapshot();
+            }
+            return;
+        }
+
+        List<(byte[] Bgra, int W, int H)> panels;
+        lock (this) { panels = new List<(byte[] Bgra, int W, int H)>(_panels); }
+        RenderPanelsAtTime(panels, anim.TargetRects, (float)anim.Progress, anim.ShowPhase);
+    }
+
+    /// <summary>Анимированное скрытие (обратная анимация), вызывается таймером автоскрытия.</summary>
+    private void AnimatedHide()
+    {
+        _showTimeout.Stop();
+        if (_settings.AnimateSpeed >= 100)
+        {
+            _overlay.SetVisible(false);
+            if (_settings.AutoClearBuffer)
+                ClearSnapshot();
+            return;
+        }
+
+        List<(byte[] Bgra, int W, int H)> panels;
+        List<(int X, int Y, int W, int H)> rects;
+        lock (this)
+        {
+            if (!_hasSnapshot || _panels.Count != 3)
+            {
+                _overlay.SetVisible(false);
+                return;
+            }
+            panels = new List<(byte[] Bgra, int W, int H)>(_panels);
+            rects = new List<(int X, int Y, int W, int H)>();
+            int screenW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
+            int screenH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
+            for (int i = 0; i < panels.Count; i++)
+            {
+                var p = panels[i];
+                var cfg = _settings.Layout.Panels[i];
+                int x = (int)(screenW * cfg.X - p.W * 0.5f);
+                int y = (int)(screenH * cfg.Y);
+                rects.Add((x, y, p.W, p.H));
+            }
+        }
+
+        _anim = new AnimState
+        {
+            ShowPhase = false,
+            Progress = 0,
+            DurationMs = DurationForSpeed(_settings.AnimateSpeed),
+            TargetRects = rects,
+            StartedAt = DateTime.UtcNow,
+        };
+        _isAnimating = true;
+        _animTimer.Start();
+    }
+
+    private void ClearSnapshot()
+    {
+        lock (this)
+        {
+            _panels.Clear();
+            _hasSnapshot = false;
+        }
     }
 
     private void ScheduleAutoHide()
@@ -238,11 +487,19 @@ public partial class MainForm : Form
         form.ShowDialog(this);
     }
 
+    private void OpenLayoutEditor()
+    {
+        var form = new LayoutEditorForm(_settings, ApplySettings);
+        form.ShowDialog(this);
+    }
+
     private void ApplySettings()
     {
         _overlay.SetHideFromCapture(_settings.HideFromCapture);
         if (_settings.ShowDurationMs > 0)
             _showTimeout.Interval = _settings.ShowDurationMs;
+        else
+            _showTimeout.Stop();
     }
 
     protected override void Dispose(bool disposing)
@@ -254,6 +511,7 @@ public partial class MainForm : Form
             _hotKeys.Dispose();
             _overlay.Dispose();
             _showTimeout.Dispose();
+            _animTimer.Dispose();
         }
         base.Dispose(disposing);
     }

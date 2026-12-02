@@ -69,8 +69,62 @@ public static class StripRenderer
             }
         }
 
+        return ToPArgbFrame(canvas, w, h, screenX, screenY);
+    }
+
+    /// <summary>
+    /// Собирает одну панель из одной строки (игрок 2..4) с заданным масштабом.
+    /// Возвращает кадр с позицией (0,0) — позиционирование выполняет вызывающий код.
+    /// </summary>
+    public static StripFrame? ComposeAt(
+        TabStripCut.RowCut row,
+        float scale = 1f, bool withBackdrop = true)
+    {
+        if (row == null || row.W <= 0 || row.H <= 0)
+            return null;
+
+        int w = (int)Math.Max(1, row.W * scale);
+        int h = (int)Math.Max(1, row.H * scale);
+        int pad = Math.Max(1, (int)(6 * scale));
+        w += pad * 2;
+        h += pad * 2;
+
+        using var canvas = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(canvas))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.Clear(Color.Transparent);
+
+            if (withBackdrop)
+            {
+                using var bg = new SolidBrush(Color.FromArgb(150, 8, 6, 10));
+                using var path = RoundedRect(new Rectangle(0, 0, w, h), (int)(6 * scale));
+                g.FillPath(bg, path);
+            }
+
+            using var bmp = ByteArrayToBitmap(row.Bgra, row.W, row.H);
+            if (bmp != null)
+            {
+                using (bmp)
+                using (var imgAttr = new ImageAttributes())
+                {
+                    imgAttr.SetWrapMode(WrapMode.TileFlipXY);
+                    g.DrawImage(bmp,
+                        new Rectangle(pad, pad, (int)(row.W * scale), (int)(row.H * scale)),
+                        0, 0, row.W, row.H, GraphicsUnit.Pixel, imgAttr);
+                }
+            }
+        }
+
+        return ToPArgbFrame(canvas, w, h, 0, 0);
+    }
+
+    private static StripFrame? ToPArgbFrame(Bitmap canvas, int w, int h, int screenX, int screenY)
+    {
         // PARGB: GDI+ сам премультиплицирует альфу.
-        var outBmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+        using var outBmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
         using (var g = Graphics.FromImage(outBmp))
         {
             g.CompositingMode = CompositingMode.SourceCopy;

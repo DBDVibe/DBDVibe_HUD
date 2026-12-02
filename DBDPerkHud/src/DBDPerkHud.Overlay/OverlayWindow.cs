@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.InteropServices;
 using DBDPerkHud.Core.Interop;
 
@@ -38,6 +39,7 @@ public sealed class OverlayWindow : IDisposable
     private Thread? _thread;
     private bool _disposed;
     private RenderJob? _pending;
+    private List<PanelLayer>? _pendingLayers;
     private bool _visible = true;
     private bool _hideFromCapture;
     private bool _moveMode;   // режим перетаскивания панели мышью
@@ -53,6 +55,9 @@ public sealed class OverlayWindow : IDisposable
         public int ScreenY;
         public float Opacity = 1f;
     }
+
+    /// <summary>Одна панель для сцены (позиция на экране, собственная прозрачность).</summary>
+    public sealed record PanelLayer(byte[] Bgra, int W, int H, int X, int Y, float Opacity);
 
     public event Action? OnWindowReady;
     /// <summary>Панель перетащена мышью в новое место; обновить сохранённую позицию.</summary>
@@ -217,6 +222,7 @@ public sealed class OverlayWindow : IDisposable
                 ScreenY = 0,
                 Opacity = 1f,
             };
+            _pendingLayers = null;
         }
         _visible = false;
         if (Handle != IntPtr.Zero)
@@ -254,6 +260,19 @@ public sealed class OverlayWindow : IDisposable
                 ScreenY = screenY,
                 Opacity = opacity,
             };
+            _pendingLayers = null;
+        }
+        if (Handle != IntPtr.Zero)
+            Native.PostMessage(Handle, WM_APP_RENDER, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>Показывает сцену из нескольких независимых панелей на полноэкранном прозрачном окне.</summary>
+    public void UpdateScene(IReadOnlyList<PanelLayer> layers)
+    {
+        lock (_lock)
+        {
+            _pendingLayers = layers?.ToList() ?? new List<PanelLayer>();
+            _pending = null;
         }
         if (Handle != IntPtr.Zero)
             Native.PostMessage(Handle, WM_APP_RENDER, IntPtr.Zero, IntPtr.Zero);
@@ -283,22 +302,37 @@ public sealed class OverlayWindow : IDisposable
     private void FlushPending()
     {
         RenderJob? job;
+        List<PanelLayer>? layers;
         lock (_lock)
         {
             job = _pending;
+            layers = _pendingLayers;
             _pending = null;
+            _pendingLayers = null;
         }
-        if (job == null || job.Width <= 0 || job.Height <= 0)
-            return;
+
         if (!_visible)
         {
             // Пока окно скрыто — сохраняем джоб, чтобы отрисовать его при показе.
-            lock (_lock)
+            if (job != null || layers != null)
             {
-                if (_pending == null) _pending = job;
+                lock (_lock)
+                {
+                    if (_pending == null) _pending = job;
+                    if (_pendingLayers == null) _pendingLayers = layers;
+                }
             }
             return;
         }
+
+        if (layers != null && layers.Count > 0)
+        {
+            RenderScene(layers);
+            return;
+        }
+
+        if (job == null || job.Width <= 0 || job.Height <= 0)
+            return;
 
         // Окно только в bbox контента.
         int w = job.Width, h = job.Height;
@@ -306,6 +340,105 @@ public sealed class OverlayWindow : IDisposable
             return;
         RenderViaGdi(job, w, h);
         ApplyVisibleState();
+    }
+
+    private void RenderScene(IReadOnlyList<PanelLayer> layers)
+    {
+        if (Handle == IntPtr.Zero || layers.Count == 0)
+            return;
+
+        int screenW = Native.GetSystemMetrics(Native.SM_CXSCREEN);
+        int screenH = Native.GetSystemMetrics(Native.SM_CYSCREEN);
+        if (screenW <= 0 || screenH <= 0)
+        {
+            screenW = 1920;
+            screenH = 1080;
+        }
+
+        using var scene = new Bitmap(screenW, screenH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(scene))
+        {
+            g.Clear(Color.Transparent);
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+            g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+
+            foreach (var layer in layers)
+            {
+                if (layer == null || layer.W <= 0 || layer.H <= 0 || layer.Bgra.Length < layer.W * layer.H * 4)
+                    continue;
+
+                using var bmp = ToBitmap(layer.Bgra, layer.W, layer.H);
+                if (bmp == null)
+                    continue;
+
+                var attr = new System.Drawing.Imaging.ImageAttributes();
+                var cm = new System.Drawing.Imaging.ColorMatrix
+                {
+                    Matrix00 = 1, Matrix11 = 1, Matrix22 = 1,
+                    Matrix33 = Math.Clamp(layer.Opacity, 0f, 1f),
+                    Matrix44 = 1,
+                };
+                attr.SetColorMatrix(cm, System.Drawing.Imaging.ColorMatrixFlag.Default,
+                    System.Drawing.Imaging.ColorAdjustType.Bitmap);
+                g.DrawImage(bmp,
+                    new Rectangle(layer.X, layer.Y, layer.W, layer.H),
+                    0, 0, layer.W, layer.H,
+                    GraphicsUnit.Pixel, attr);
+            }
+        }
+
+        // PARGB для UpdateLayeredWindow.
+        using var outBmp = new Bitmap(screenW, screenH, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using (var g2 = Graphics.FromImage(outBmp))
+        {
+            g2.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            g2.Clear(Color.Transparent);
+            g2.DrawImage(scene, 0, 0);
+        }
+
+        var data = outBmp.LockBits(new Rectangle(0, 0, screenW, screenH),
+            System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        byte[] pixels;
+        try
+        {
+            int stride = Math.Abs(data.Stride);
+            pixels = new byte[stride * screenH];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+        }
+        finally
+        {
+            outBmp.UnlockBits(data);
+        }
+
+        var job = new RenderJob
+        {
+            BgraPixels = pixels,
+            Width = pixels.Length / 4 / screenH,
+            Height = screenH,
+            ScreenX = 0,
+            ScreenY = 0,
+            Opacity = 1f,
+        };
+        RenderViaGdi(job, screenW, screenH);
+        ApplyVisibleState();
+    }
+
+    private static Bitmap? ToBitmap(byte[] bgra, int w, int h)
+    {
+        if (bgra.Length < w * h * 4 || w <= 0 || h <= 0)
+            return null;
+        var bmp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var data = bmp.LockBits(new Rectangle(0, 0, w, h),
+            System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.Copy(bgra, 0, data.Scan0, w * h * 4);
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+        return bmp;
     }
 
     private void RenderViaGdi(RenderJob job, int w, int h)
