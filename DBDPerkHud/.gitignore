@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+dist/
+*.user
+
+# Rider / VS
+.vs/
+.idea/
+
+# Логи и конфиги пользователя
+*.log
+config.json
+profiles.json
+
+# Пак иконок (скачивается отдельно)
+icons/
+
+# Данные оценки (шумные PNG)
+data/eval/
+data/eval_icons/
