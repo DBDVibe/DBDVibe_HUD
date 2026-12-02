@@ -7,6 +7,10 @@ public sealed class AppSettings
 {
     public string HotkeyShow { get; set; } = "f2";
     public string HotkeyCapture { get; set; } = "f4";
+    /// <summary>Язык интерфейса: "ru" или "en".</summary>
+    public string Language { get; set; } = "ru";
+    /// <summary>Запускать приложение свёрнутым в трей (без окна настроек).</summary>
+    public bool StartMinimized { get; set; }
     public bool HideFromCapture { get; set; }
     public float Opacity { get; set; } = 1f;
     public float Scale { get; set; } = 1f;
@@ -55,6 +59,7 @@ public sealed class AppSettings
         settings.Layout.Normalize();
         if (string.IsNullOrWhiteSpace(settings.ActiveLayout))
             settings.ActiveLayout = LayoutProfiles.BaseName;
+        Loc.Lang = string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
         LayoutProfiles.EnsureBase(settings.Layout);
         return settings;
     }

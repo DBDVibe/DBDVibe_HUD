@@ -1,0 +1,156 @@
+namespace DBDPerkHud.App;
+
+/// <summary>
+/// Простая локализация интерфейса: русский — исходные строки, английский — по словарю.
+/// Неизвестная строка остаётся русской (безопасный fallback).
+/// </summary>
+public static class Loc
+{
+    public static string Lang { get; set; } = "ru";
+
+    public static bool IsEn => string.Equals(Lang, "en", StringComparison.OrdinalIgnoreCase);
+
+    public static string T(string ru) =>
+        IsEn && Map.TryGetValue(ru, out var en) ? en : ru;
+
+    public static string F(string ru, params object[] args) => string.Format(T(ru), args);
+
+    private static readonly Dictionary<string, string> Map = new()
+    {
+        // --- общие
+        ["Сохранить"] = "Save",
+        ["Отмена"] = "Cancel",
+        ["Удалить"] = "Delete",
+
+        // --- AnimKind
+        ["Нет (мгновенно)"] = "None (instant)",
+        ["Звёзды"] = "Stars",
+        ["Искры"] = "Sparks",
+        ["Дым"] = "Smoke",
+
+        // --- настройки
+        ["Настройки DBD Perk HUD"] = "DBD Perk HUD Settings",
+        ["Захват"] = "Capture",
+        ["Захват:"] = "Capture:",
+        ["Показ:"] = "Show:",
+        ["Горячие клавиши"] = "Hotkeys",
+        ["Открыть редактор захвата…"] = "Open capture editor…",
+        ["Текущий профиль: {0}"] = "Current profile: {0}",
+        ["Язык / Language"] = "Language",
+        ["Интерфейс:"] = "Interface:",
+        ["Эта клавиша не подходит — нажмите другую"] = "This key is not supported — press another one",
+        ["Русский"] = "Russian",
+        ["Поведение"] = "Behavior",
+        ["Запускать свёрнутым в трей"] = "Start minimized to tray",
+        ["Скрывать панель от записи (OBS, стрим)"] = "Hide overlay from capture (OBS, stream)",
+        ["Очищать снимок после показа (для повторного показа — снова F4)"] =
+            "Clear snapshot after showing (press F4 again to re-show)",
+        ["Запись и память"] = "Recording and memory",
+        ["Нажмите клавишу…  (Esc — отмена)"] = "Press a key…  (Esc to cancel)",
+        ["не задано — нажмите"] = "not set — click",
+
+        // --- редактор
+        ["Редактор захвата"] = "Capture editor",
+        ["Профиль"] = "Profile",
+        ["Снимок"] = "Snapshot",
+        ["Снять экран"] = "Capture screen",
+        ["Открыть PNG…"] = "Open PNG…",
+        ["Области снимка"] = "Snapshot areas",
+        ["Выделить область выживших"] = "Select survivors area",
+        ["Выделить область подношения"] = "Select offering area",
+        ["Объекты"] = "Objects",
+        ["Выбранный объект"] = "Selected object",
+        ["Появление:"] = "Appear:",
+        ["Исчезание:"] = "Disappear:",
+        ["Slide из:"] = "Slide from:",
+        ["Масштаб, %:"] = "Scale, %:",
+        ["Ширина, px:"] = "Width, px:",
+        ["Высота, px:"] = "Height, px:",
+        ["Сохранить как…"] = "Save as…",
+        ["сверху"] = "top",
+        ["снизу"] = "bottom",
+        ["слева"] = "left",
+        ["справа"] = "right",
+        ["скрыт"] = "hidden",
+        ["Пользователь"] = "User",
+        ["Игрок 2"] = "Player 2",
+        ["Игрок 3"] = "Player 3",
+        ["Игрок 4"] = "Player 4",
+        ["Область всех выживших"] = "All survivors area",
+        ["Область подношения киллера"] = "Killer offering area",
+        ["Подношение киллера"] = "Killer offering",
+        ["ничего не выбрано"] = "nothing selected",
+        ["Отображение"] = "Display",
+        ["Непрозрачность (0 = прозрачно):"] = "Opacity (0 = transparent):",
+        ["Показ на экране, сек (0 = всегда):"] = "Show on screen, sec (0 = always):",
+        ["Скорость анимации:"] = "Animation speed:",
+        ["100% — без анимации"] = "100% — no animation",
+        ["{0}% — быстрая"] = "{0}% — fast",
+        ["{0}% — средняя"] = "{0}% — medium",
+        ["{0}% — медленная"] = "{0}% — slow",
+        ["Включено: зона {0:0.0}% × {1:0.0}% экрана."] = "Enabled: area {0:0.0}% × {1:0.0}% of screen.",
+        ["Выключено: подношение не считывается."] = "Disabled: offering is not captured.",
+        ["позиция: X {0:0} px ({1:0.0}%) · Y {2:0} px ({3:0.0}%)"] =
+            "position: X {0:0} px ({1:0.0}%) · Y {2:0} px ({3:0.0}%)",
+        ["зона: X {0:0} px ({1:0.0}%) · Y {2:0} px ({3:0.0}%) · {4:0}×{5:0} px"] =
+            "area: X {0:0} px ({1:0.0}%) · Y {2:0} px ({3:0.0}%) · {4:0}×{5:0} px",
+        ["Клик по объекту — выбрать. Стрелки — сдвиг на 1 px (Shift — 10 px). Угловой маркер — масштаб панели или размер области."] =
+            "Click an object to select. Arrows move by 1 px (Shift — 10 px). Corner handle — panel scale or area size.",
+        ["Режим области: зажмите и растяните рамку."] = "Area mode: drag a rectangle on the snapshot.",
+        ["Обведите область на снимке… (Esc)"] = "Draw the area on the snapshot… (Esc)",
+        ["Область задана."] = "Area set.",
+        ["Слишком маленькая область — обведите ещё раз."] = "Area is too small — draw it again.",
+        ["Режим области отменён."] = "Area mode cancelled.",
+        ["Загружен сохранённый снимок."] = "Saved snapshot loaded.",
+        ["Загружен последний PNG."] = "Last PNG loaded.",
+        ["Нет снимка: нажмите «Снять экран» или «Открыть PNG…»."] =
+            "No snapshot: press «Capture screen» or «Open PNG…».",
+        ["Снимок загружен."] = "Snapshot loaded.",
+        ["Экран снят. Выделите область выживших и (при необходимости) подношения."] =
+            "Screen captured. Select the survivors area and, if needed, the offering area.",
+        ["Не удалось снять экран."] = "Failed to capture the screen.",
+        ["Ошибка захвата: "] = "Capture error: ",
+        ["Сначала выделите область всех выживших: «Выделить область выживших»."] =
+            "Select the survivors area first: «Select survivors area».",
+        ["Профиль «{0}» загружен."] = "Profile «{0}» loaded.",
+        ["Профиль «{0}» сохранён."] = "Profile «{0}» saved.",
+        ["«Базовый» профиль не редактируется."] = "The «Базовый» profile is read-only.",
+        ["Базовый профиль не редактируется — создан «{0}». Нажмите «Сохранить», чтобы сохранить его."] =
+            "The base profile is read-only — «{0}» created. Press «Save» to keep it.",
+        ["Удалить профиль «{0}»?"] = "Delete profile «{0}»?",
+        ["Название профиля"] = "Profile name",
+        ["Сохранить раскладку как"] = "Save layout as",
+        ["Не сохранён"] = "not saved",
+        ["▶ Воспроизвести"] = "▶ Play",
+        ["Снимок не найден — сделайте захват или откройте PNG в редакторе."] =
+            "Snapshot not found — capture the screen or open a PNG in the editor.",
+        ["Сначала выберите снимок (Снять экран / Открыть PNG…)."] =
+            "Choose a snapshot first (Capture screen / Open PNG…).",
+        ["Остановить"] = "Stop",
+        ["Демонстрация: анимация по снимку и областям."] =
+            "Demo: animation from the snapshot and areas.",
+
+        // --- трей и подсказки
+        ["DBD Perk HUD"] = "DBD Perk HUD",
+        ["Захват Tab (F4)"] = "Capture Tab (F4)",
+        ["Показать панель (F2)"] = "Show overlay (F2)",
+        ["Скрыть панель"] = "Hide overlay",
+        ["Раскладка…"] = "Layout…",
+        ["Настройки"] = "Settings",
+        ["Выход"] = "Exit",
+        ["Откройте Tab и нажмите F4 — захват. F2 — показать."] =
+            "Open Tab and press F4 to capture. F2 to show.",
+        ["Tab захвачен (F4). F2 — показать."] = "Tab captured (F4). F2 to show.",
+        ["Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."] =
+            "Failed to cut rows by the template. Open Tab in game and press F4 again.",
+        ["Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."] =
+            "All panels are hidden. Enable at least one player or the offering in the capture editor.",
+        ["Сначала захватите Tab (F4) с открытым Tab в игре."] =
+            "Capture Tab first (F4) with Tab open in game.",
+        ["Хоткей {0} ({1}) занят другой программой — откройте Настройки и смените."] =
+            "Hotkey {0} ({1}) is taken by another app — open Settings and change it.",
+        ["Фиксация (F4)"] = "Capture (F4)",
+        ["Показать (F2)"] = "Show (F2)",
+        ["(пустая)"] = "(empty)",
+    };
+}

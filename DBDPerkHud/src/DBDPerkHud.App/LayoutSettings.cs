@@ -38,6 +38,12 @@ public sealed class PanelConfig
 
     public float Scale { get; set; } = 1f;
 
+    /// <summary>Явная ширина вывода на экране, px (0 — автоматически по Scale).</summary>
+    public int OutW { get; set; }
+
+    /// <summary>Явная высота вывода на экране, px (0 — автоматически по Scale).</summary>
+    public int OutH { get; set; }
+
     /// <summary>Анимация появления (AnimKind).</summary>
     public int AnimShow { get; set; } = AnimKind.Fade;
 
@@ -58,16 +64,22 @@ public sealed class AreaConfig
     /// <summary>Считывать и показывать область.</summary>
     public bool Enabled { get; set; }
 
-    // Зона на экране (доли).
+    // Зона на экране (доли). По умолчанию — компактный квадрат ~57×57 px на 2560×1440.
     public float CaptLeft { get; set; } = 0.62f;
     public float CaptTop { get; set; } = 0.2f;
-    public float CaptWidth { get; set; } = 0.08f;
-    public float CaptHeight { get; set; } = 0.08f;
+    public float CaptWidth { get; set; } = 0.0223f;
+    public float CaptHeight { get; set; } = 0.0396f;
 
     // Вывод на экран: центр по X/Y (доли) и масштаб.
     public float X { get; set; } = 0.92f;
     public float Y { get; set; } = 0.85f;
     public float Scale { get; set; } = 1f;
+
+    /// <summary>Явная ширина вывода, px (0 — авто).</summary>
+    public int OutW { get; set; }
+
+    /// <summary>Явная высота вывода, px (0 — авто).</summary>
+    public int OutH { get; set; }
 
     public int AnimShow { get; set; } = AnimKind.Zoom3D;
     public int AnimHide { get; set; } = AnimKind.Fade;
@@ -143,6 +155,8 @@ public sealed class LayoutSettings
             p.X = Math.Clamp(p.X, 0f, 1f);
             p.Y = Math.Clamp(p.Y, 0f, 1f);
             p.Scale = Math.Clamp(p.Scale <= 0 ? 1f : p.Scale, 0.5f, 2f);
+            p.OutW = Math.Clamp(p.OutW, 0, 4000);
+            p.OutH = Math.Clamp(p.OutH, 0, 4000);
             p.AnimShow = Math.Clamp(p.AnimShow, 0, AnimKind.Names.Length - 1);
             p.AnimHide = Math.Clamp(p.AnimHide, 0, AnimKind.Names.Length - 1);
             if (p.SlideFrom is not ("top" or "bottom" or "left" or "right"))
@@ -151,6 +165,14 @@ public sealed class LayoutSettings
 
         KillerOffering ??= new AreaConfig();
         var k = KillerOffering;
+
+        // Миграция старого дефолта 8%×8% (гигантский квадрат) → компактное подношение.
+        if (Math.Abs(k.CaptWidth - 0.08f) < 0.0005f && Math.Abs(k.CaptHeight - 0.08f) < 0.0005f)
+        {
+            k.CaptWidth = 0.0223f;
+            k.CaptHeight = 0.0396f;
+        }
+
         k.CaptLeft = Math.Clamp(k.CaptLeft, 0f, 1f);
         k.CaptTop = Math.Clamp(k.CaptTop, 0f, 1f);
         k.CaptWidth = Math.Clamp(k.CaptWidth, 0.005f, 1f);
@@ -158,6 +180,8 @@ public sealed class LayoutSettings
         k.X = Math.Clamp(k.X, 0f, 1f);
         k.Y = Math.Clamp(k.Y, 0f, 1f);
         k.Scale = Math.Clamp(k.Scale <= 0 ? 1f : k.Scale, 0.5f, 3f);
+        k.OutW = Math.Clamp(k.OutW, 0, 4000);
+        k.OutH = Math.Clamp(k.OutH, 0, 4000);
         k.AnimShow = Math.Clamp(k.AnimShow, 0, AnimKind.Names.Length - 1);
         k.AnimHide = Math.Clamp(k.AnimHide, 0, AnimKind.Names.Length - 1);
 
@@ -175,6 +199,7 @@ public sealed class LayoutSettings
         Panels = Panels.Select(p => new PanelConfig
         {
             Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale,
+            OutW = p.OutW, OutH = p.OutH,
             AnimShow = p.AnimShow, AnimHide = p.AnimHide,
             SlideFrom = p.SlideFrom, Hidden = p.Hidden,
         }).ToList(),

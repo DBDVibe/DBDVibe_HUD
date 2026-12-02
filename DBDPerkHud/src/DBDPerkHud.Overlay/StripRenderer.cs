@@ -121,6 +121,40 @@ public static class StripRenderer
         return ToPArgbFrame(canvas, w, h, 0, 0);
     }
 
+    /// <summary>Масштабирует готовую панель до явного размера в пикселях (0 — без изменений).</summary>
+    public static StripFrame? Resize(StripFrame frame, int width, int height)
+    {
+        if (frame == null || width <= 0 || height <= 0)
+            return frame;
+        if (width == frame.Width && height == frame.Height)
+            return frame;
+
+        using var src = new Bitmap(frame.Width, frame.Height, PixelFormat.Format32bppPArgb);
+        var data = src.LockBits(new Rectangle(0, 0, frame.Width, frame.Height),
+            ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.Copy(
+                frame.Bgra, 0, data.Scan0, frame.Width * frame.Height * 4);
+        }
+        finally
+        {
+            src.UnlockBits(data);
+        }
+
+        using var dst = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(dst))
+        {
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImage(src, new Rectangle(0, 0, width, height),
+                0, 0, frame.Width, frame.Height, GraphicsUnit.Pixel);
+        }
+
+        return ToPArgbFrame(dst, width, height, frame.X, frame.Y);
+    }
+
     private static StripFrame? ToPArgbFrame(Bitmap canvas, int w, int h, int screenX, int screenY)
     {
         // PARGB: GDI+ сам премультиплицирует альфу.

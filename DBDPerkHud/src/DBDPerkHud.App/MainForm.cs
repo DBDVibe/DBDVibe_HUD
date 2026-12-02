@@ -1,3 +1,6 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using DBDPerkHud.Core.Capture;
 using DBDPerkHud.Core.HotKeys;
 using DBDPerkHud.Core.Template;
@@ -34,6 +37,9 @@ public partial class MainForm : Form
 
     // Готовые панели игроков, собранные на F4. Player — индекс в Layout.Panels (0 = Пользователь).
     private readonly List<(byte[] Bgra, int W, int H, int Player)> _panels = new();
+
+    // Панели текущей анимации: демо-показ из снимка не затирает буфер, собранный по F4.
+    private List<(byte[] Bgra, int W, int H, int Player)>? _animPanels;
 
     // Состояние текущей анимации показа/скрытия.
     private sealed class AnimState
@@ -78,6 +84,10 @@ public partial class MainForm : Form
     {
         base.OnShown(e);
         Hide(); // прячем в трей
+
+        // При запуске показываем окно программы (если не включён запуск свёрнутым).
+        if (!_settings.StartMinimized)
+            BeginInvoke(new Action(OpenSettings));
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -93,14 +103,6 @@ public partial class MainForm : Form
 
     private void BuildTray()
     {
-        _trayMenu.Items.Add("Захват Tab (F4)", null, (_, _) => CaptureSnapshot());
-        _trayMenu.Items.Add("Показать панель (F2)", null, (_, _) => ShowSnapshot());
-        _trayMenu.Items.Add("Скрыть панель", null, (_, _) => _overlay.SetVisible(false));
-        _trayMenu.Items.Add("Раскладка…", null, (_, _) => OpenLayoutEditor());
-        _trayMenu.Items.Add("Настройки", null, (_, _) => OpenSettings());
-        _trayMenu.Items.Add(new ToolStripSeparator());
-        _trayMenu.Items.Add("Выход", null, (_, _) => { _tray.Visible = false; Application.Exit(); });
-
         _tray.Text = "DBD Perk HUD";
         _tray.ContextMenuStrip = _trayMenu;
         _tray.Icon = SystemIcons.Application;
@@ -111,8 +113,22 @@ public partial class MainForm : Form
             if (e.Button == MouseButtons.Left)
                 OpenSettings();
         };
+        FillTrayMenu();
         _tray.ShowBalloonTip(2000, "DBD Perk HUD",
-            "Откройте Tab и нажмите F4 — захват. F2 — показать.", ToolTipIcon.Info);
+            Loc.T("Откройте Tab и нажмите F4 — захват. F2 — показать."), ToolTipIcon.Info);
+    }
+
+    /// <summary>Пункты меню трея (пересобираются при смене языка).</summary>
+    private void FillTrayMenu()
+    {
+        _trayMenu.Items.Clear();
+        _trayMenu.Items.Add(Loc.T("Захват Tab (F4)"), null, (_, _) => CaptureSnapshot());
+        _trayMenu.Items.Add(Loc.T("Показать панель (F2)"), null, (_, _) => ShowSnapshot());
+        _trayMenu.Items.Add(Loc.T("Скрыть панель"), null, (_, _) => _overlay.SetVisible(false));
+        _trayMenu.Items.Add(Loc.T("Раскладка…"), null, (_, _) => OpenLayoutEditor());
+        _trayMenu.Items.Add(Loc.T("Настройки"), null, (_, _) => OpenSettings());
+        _trayMenu.Items.Add(new ToolStripSeparator());
+        _trayMenu.Items.Add(Loc.T("Выход"), null, (_, _) => { _tray.Visible = false; Application.Exit(); });
     }
 
     private void SetupOverlay()
@@ -128,9 +144,9 @@ public partial class MainForm : Form
     private void RegisterAllHotKeys()
     {
         var results = new List<string>();
-        AppendHotKeyResult(results, "Фиксация (F4)", _settings.HotkeyCapture,
+        AppendHotKeyResult(results, Loc.T("Фиксация (F4)"), _settings.HotkeyCapture,
             _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
-        AppendHotKeyResult(results, "Показать (F2)", _settings.HotkeyShow,
+        AppendHotKeyResult(results, Loc.T("Показать (F2)"), _settings.HotkeyShow,
             _hotKeys.TryRegister("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
             _tray.ShowBalloonTip(4000, "DBD Perk HUD", string.Join("\n", results), ToolTipIcon.Warning);
@@ -141,8 +157,8 @@ public partial class MainForm : Form
     {
         if (info.IsRegistered)
             return;
-        string pretty = string.IsNullOrWhiteSpace(combo) ? "(пустая)" : combo.ToUpperInvariant();
-        list.Add($"Хоткей {label} ({pretty}) занят другой программой — откройте Настройки и смените.");
+        string pretty = string.IsNullOrWhiteSpace(combo) ? Loc.T("(пустая)") : combo.ToUpperInvariant();
+        list.Add(Loc.F("Хоткей {0} ({1}) занят другой программой — откройте Настройки и смените.", label, pretty));
     }
 
     protected override void WndProc(ref Message m)
@@ -174,57 +190,22 @@ public partial class MainForm : Form
             var frame = cap.Grab();
             if (frame == null)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Не удалось снять экран.", ToolTipIcon.Warning);
+                _tray.ShowBalloonTip(3000, "DBD Perk HUD", Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
                 return;
             }
 
-            var template = BuildTemplate(_settings.Layout);
-            var cutter = new TabStripCut(template);
-            var rows = cutter.Cut(frame, w, h);
-            if (rows == null || rows.Count < 4)
+            var panels = BuildPanelsFromFrame(frame, w, h);
+            if (panels == null)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
-                    "Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4.",
+                    Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
                     ToolTipIcon.Warning);
                 return;
             }
-
-            // Собираем панели по всем 4 строкам Tab; скрытые (по умолчанию «Пользователь») пропускаем.
-            var panels = new List<(byte[] Bgra, int W, int H, int Player)>();
-            int rowsCount = Math.Min(rows.Count, _settings.Layout.Panels.Count);
-            for (int i = 0; i < rowsCount; i++)
-            {
-                var cfg = _settings.Layout.Panels[i];
-                if (cfg.Hidden)
-                    continue;
-                var frame2 = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale);
-                if (frame2 == null)
-                    continue;
-                panels.Add((frame2.Bgra, frame2.Width, frame2.Height, i));
-            }
-
-            // Отдельная область «Подношение киллера» (если включена в редакторе).
-            var killer = _settings.Layout.KillerOffering;
-            if (killer.Enabled && killer.CaptWidth > 0.001f && killer.CaptHeight > 0.001f)
-            {
-                int kx = (int)(killer.CaptLeft * w);
-                int ky = (int)(killer.CaptTop * h);
-                int kw = Math.Max(1, (int)(killer.CaptWidth * w));
-                int kh = Math.Max(1, (int)(killer.CaptHeight * h));
-                var crop = CropArea(frame, w, h, kx, ky, kw, kh);
-                if (crop != null)
-                {
-                    var cut = new TabStripCut.RowCut(crop, kw, kh);
-                    var frame2 = StripRenderer.ComposeAt(cut, killer.Scale <= 0 ? 1f : killer.Scale);
-                    if (frame2 != null)
-                        panels.Add((frame2.Bgra, frame2.Width, frame2.Height, KillerIndex));
-                }
-            }
-
             if (panels.Count == 0)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
-                    "Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки.",
+                    Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
                     ToolTipIcon.Warning);
                 return;
             }
@@ -234,14 +215,71 @@ public partial class MainForm : Form
                 _panels.Clear();
                 _panels.AddRange(panels);
                 _hasSnapshot = true;
+                _animPanels = null;
             }
-            _tray.ShowBalloonTip(1500, "DBD Perk HUD", "Tab захвачен (F4). F2 — показать.", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(1500, "DBD Perk HUD", Loc.T("Tab захвачен (F4). F2 — показать."), ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("CaptureSnapshot: " + ex);
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Ошибка захвата: " + ex.Message, ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD", Loc.T("Ошибка захвата: ") + ex.Message, ToolTipIcon.Warning);
         }
+    }
+
+    /// <summary>
+    /// Собирает панели игроков и подношения из полного кадра (BGRA): вырезка строк по шаблону,
+    /// масштаб и явные размеры вывода. null — строки не вырезались.
+    /// </summary>
+    private List<(byte[] Bgra, int W, int H, int Player)>? BuildPanelsFromFrame(byte[] frame, int w, int h)
+    {
+        var template = BuildTemplate(_settings.Layout);
+        var cutter = new TabStripCut(template);
+        var rows = cutter.Cut(frame, w, h);
+        if (rows == null || rows.Count < 4)
+            return null;
+
+        // Собираем панели по всем 4 строкам Tab; скрытые (по умолчанию «Пользователь») пропускаем.
+        var panels = new List<(byte[] Bgra, int W, int H, int Player)>();
+        int rowsCount = Math.Min(rows.Count, _settings.Layout.Panels.Count);
+        for (int i = 0; i < rowsCount; i++)
+        {
+            var cfg = _settings.Layout.Panels[i];
+            if (cfg.Hidden)
+                continue;
+            var composed = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale);
+            composed = ApplyOutputSize(composed, cfg.OutW, cfg.OutH);
+            if (composed != null)
+                panels.Add((composed.Bgra, composed.Width, composed.Height, i));
+        }
+
+        // Отдельная область «Подношение киллера» (если включена в редакторе).
+        var killer = _settings.Layout.KillerOffering;
+        if (killer.Enabled && killer.CaptWidth > 0.001f && killer.CaptHeight > 0.001f)
+        {
+            int kx = (int)(killer.CaptLeft * w);
+            int ky = (int)(killer.CaptTop * h);
+            int kw = Math.Max(1, (int)(killer.CaptWidth * w));
+            int kh = Math.Max(1, (int)(killer.CaptHeight * h));
+            var crop = CropArea(frame, w, h, kx, ky, kw, kh);
+            if (crop != null)
+            {
+                var cut = new TabStripCut.RowCut(crop, kw, kh);
+                var composed = StripRenderer.ComposeAt(cut, killer.Scale <= 0 ? 1f : killer.Scale);
+                composed = ApplyOutputSize(composed, killer.OutW, killer.OutH);
+                if (composed != null)
+                    panels.Add((composed.Bgra, composed.Width, composed.Height, KillerIndex));
+            }
+        }
+
+        return panels;
+    }
+
+    /// <summary>Применяет явный размер вывода (px), заданный в редакторе (0 — авто).</summary>
+    private static StripFrame? ApplyOutputSize(StripFrame? frame, int outW, int outH)
+    {
+        if (frame == null || outW <= 0 || outH <= 0)
+            return frame;
+        return StripRenderer.Resize(frame, outW, outH) ?? frame;
     }
 
     private static TemplateProfile BuildTemplate(LayoutSettings layout)
@@ -281,13 +319,20 @@ public partial class MainForm : Form
             if (!_hasSnapshot || _panels.Count == 0)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
-                    "Сначала захватите Tab (F4) с открытым Tab в игре.", ToolTipIcon.Warning);
+                    Loc.T("Сначала захватите Tab (F4) с открытым Tab в игре."), ToolTipIcon.Warning);
                 return;
             }
             panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
         }
 
+        ShowPanels(panels, demo: false);
+    }
+
+    /// <summary>Показ набора панелей с анимацией (demo — из снимка редактора, автоскрытие всегда).</summary>
+    private void ShowPanels(List<(byte[] Bgra, int W, int H, int Player)> panels, bool demo)
+    {
         var rects = BuildRects(panels);
+        _animPanels = panels;
 
         // При скорости 100 анимации нет — сразу показываем финальную сцену.
         bool instant = _settings.AnimateSpeed >= 100;
@@ -295,7 +340,7 @@ public partial class MainForm : Form
         {
             RenderPanelsAtTime(panels, rects, progress: 1f, hidePhase: false);
             _overlay.SetVisible(true);
-            ScheduleAutoHide();
+            ScheduleAutoHide(demo);
             return;
         }
 
@@ -313,7 +358,87 @@ public partial class MainForm : Form
         // Сразу рисуем первый кадр (прогресс 0).
         RenderPanelsAtTime(panels, rects, progress: 0f, hidePhase: false);
         _overlay.SetVisible(true);
-        ScheduleAutoHide();
+        ScheduleAutoHide(demo);
+    }
+
+    /// <summary>Плей в редакторе: демонстрация анимации по сохранённому снимку и областям.</summary>
+    public void PlayPreview()
+    {
+        string path = SnapshotPath;
+        if (!File.Exists(path))
+            path = _settings.LastLayoutPng;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                Loc.T("Снимок не найден — сделайте захват или откройте PNG в редакторе."), ToolTipIcon.Warning);
+            return;
+        }
+
+        var bgra = LoadBgra(path, out int w, out int h);
+        if (bgra == null)
+        {
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
+            return;
+        }
+
+        var panels = BuildPanelsFromFrame(bgra, w, h);
+        if (panels == null)
+        {
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
+                ToolTipIcon.Warning);
+            return;
+        }
+        if (panels.Count == 0)
+        {
+            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
+                ToolTipIcon.Warning);
+            return;
+        }
+
+        ShowPanels(panels, demo: true);
+    }
+
+    /// <summary>Снимок, который открывает редактор (полный кадр экрана).</summary>
+    private static string SnapshotPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "DBDPerkHud", "layout_source.png");
+
+    /// <summary>Читает PNG в BGRA (32bpp) для вырезки панелей по снимку.</summary>
+    private static byte[]? LoadBgra(string path, out int w, out int h)
+    {
+        w = h = 0;
+        try
+        {
+            using var bmp = new Bitmap(path);
+            w = bmp.Width;
+            h = bmp.Height;
+            var data = bmp.LockBits(new Rectangle(0, 0, w, h),
+                ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                var pixels = new byte[stride * h];
+                Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+                if (stride == w * 4)
+                    return pixels;
+
+                var tight = new byte[w * h * 4];
+                for (int y = 0; y < h; y++)
+                    Array.Copy(pixels, y * stride, tight, y * w * 4, w * 4);
+                return tight;
+            }
+            finally
+            {
+                bmp.UnlockBits(data);
+            }
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>Финальные прямоугольники панелей: X и Y — центр панели, в долях экрана.</summary>
@@ -495,7 +620,7 @@ public partial class MainForm : Form
                 _animTimer.Stop();
                 _isAnimating = false;
                 _anim = null;
-                RenderPanelsAtTime(_panels, anim.TargetRects, progress: 1f, hidePhase: false);
+                RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, progress: 1f, hidePhase: false);
             }
             else
             {
@@ -503,6 +628,7 @@ public partial class MainForm : Form
                 _animTimer.Stop();
                 _isAnimating = false;
                 _anim = null;
+                _animPanels = null;
                 _overlay.SetVisible(false);
                 if (_settings.AutoClearBuffer)
                     ClearSnapshot();
@@ -510,11 +636,19 @@ public partial class MainForm : Form
             return;
         }
 
-        List<(byte[] Bgra, int W, int H, int Player)> panels;
-        lock (this) { panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels); }
         // ВАЖНО: параметр — hidePhase, а не ShowPhase. Иначе фазы инвертированы
         // (при показе рисовалось скрытие и наоборот).
-        RenderPanelsAtTime(panels, anim.TargetRects, (float)anim.Progress, hidePhase: !anim.ShowPhase);
+        RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, (float)anim.Progress,
+            hidePhase: !anim.ShowPhase);
+    }
+
+    /// <summary>Панели текущей анимации: демо-набор из снимка или буфер, собранный на F4.</summary>
+    private List<(byte[] Bgra, int W, int H, int Player)> CurrentAnimPanels()
+    {
+        if (_animPanels != null)
+            return _animPanels;
+        lock (this)
+            return new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
     }
 
     /// <summary>Анимированное скрытие (обратная анимация), вызывается таймером автоскрытия.</summary>
@@ -524,23 +658,20 @@ public partial class MainForm : Form
         if (_settings.AnimateSpeed >= 100)
         {
             _overlay.SetVisible(false);
+            _animPanels = null;
             if (_settings.AutoClearBuffer)
                 ClearSnapshot();
             return;
         }
 
-        List<(byte[] Bgra, int W, int H, int Player)> panels;
-        List<(int X, int Y, int W, int H)> rects;
-        lock (this)
+        var panels = CurrentAnimPanels();
+        if (panels.Count == 0)
         {
-            if (!_hasSnapshot || _panels.Count == 0)
-            {
-                _overlay.SetVisible(false);
-                return;
-            }
-            panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
-            rects = BuildRects(panels);
+            _overlay.SetVisible(false);
+            _animPanels = null;
+            return;
         }
+        var rects = BuildRects(panels);
 
         _anim = new AnimState
         {
@@ -563,24 +694,34 @@ public partial class MainForm : Form
         }
     }
 
-    private void ScheduleAutoHide()
+    private void ScheduleAutoHide(bool demo = false)
     {
-        if (_settings.ShowDurationMs <= 0)
+        int ms = _settings.ShowDurationMs;
+        // Демо не должно «залипнуть» навсегда, если показ выставлен без автоскрытия.
+        if (demo && ms <= 0)
+            ms = 4000;
+        if (ms <= 0)
             return;
-        _showTimeout.Interval = _settings.ShowDurationMs;
+        _showTimeout.Interval = ms;
         _showTimeout.Stop();
         _showTimeout.Start();
     }
 
     private void OpenSettings()
     {
-        var form = new SettingsForm(_settings, ApplySettings, OpenLayoutEditor);
-        form.ShowDialog(this);
+        // Смена языка требует пересборки окна — настройки могут попросить открыть себя заново.
+        while (true)
+        {
+            using var form = new SettingsForm(_settings, ApplySettings, OpenLayoutEditor);
+            form.ShowDialog(this);
+            if (!form.ReopenRequested)
+                break;
+        }
     }
 
     private void OpenLayoutEditor()
     {
-        var form = new LayoutEditorForm(_settings, ApplySettings);
+        using var form = new LayoutEditorForm(_settings, ApplySettings, PlayPreview);
         form.ShowDialog(this);
     }
 
@@ -591,6 +732,9 @@ public partial class MainForm : Form
             _showTimeout.Interval = _settings.ShowDurationMs;
         else
             _showTimeout.Stop();
+
+        // Язык мог измениться — пересобираем меню трея.
+        FillTrayMenu();
 
         // Перерегистрация хоткеев: старые снимаем, новые пытаемся занять.
         _hotKeys.UnregisterAll();

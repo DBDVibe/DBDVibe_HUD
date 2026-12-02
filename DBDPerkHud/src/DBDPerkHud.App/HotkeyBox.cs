@@ -45,7 +45,7 @@ public sealed class HotkeyBox : TextBox
     {
         if (_capturing)
         {
-            Text = "Нажмите клавишу…  (Esc — отмена)";
+            Text = Loc.T("Нажмите клавишу…  (Esc — отмена)");
             BackColor = Color.FromArgb(58, 74, 130);
             ForeColor = Color.White;
         }
@@ -55,7 +55,7 @@ public sealed class HotkeyBox : TextBox
             ForeColor = string.IsNullOrWhiteSpace(_combo)
                 ? Color.FromArgb(150, 150, 170)
                 : Color.FromArgb(235, 235, 242);
-            Text = string.IsNullOrWhiteSpace(_combo) ? "не задано — нажмите" : Pretty(_combo);
+            Text = string.IsNullOrWhiteSpace(_combo) ? Loc.T("не задано — нажмите") : Pretty(_combo);
         }
 
         SelectionStart = Text.Length;
@@ -105,7 +105,7 @@ public sealed class HotkeyBox : TextBox
         string name = KeyToName(key);
         if (name.Length == 0)
         {
-            Text = "Эта клавиша не подходит — нажмите другую";
+            Text = Loc.T("Эта клавиша не подходит — нажмите другую");
             return;
         }
 

@@ -10,6 +10,23 @@ public static class LayoutProfiles
 {
     public const string BaseName = "Базовый";
 
+    /// <summary>«Базовый» — эталон: редактирование уводится в новый профиль.</summary>
+    public static bool IsBase(string name) =>
+        string.Equals(name, BaseName, StringComparison.CurrentCultureIgnoreCase);
+
+    /// <summary>Следующее свободное имя вида «Профиль N».</summary>
+    public static string NextFreeName()
+    {
+        var used = new HashSet<string>(List(), StringComparer.CurrentCultureIgnoreCase);
+        for (int i = 1; i < 1000; i++)
+        {
+            string name = $"Профиль {i}";
+            if (!used.Contains(name))
+                return name;
+        }
+        return "Профиль " + Guid.NewGuid().ToString("N")[..6];
+    }
+
     private static string Dir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "DBDPerkHud", "layouts");
@@ -74,7 +91,7 @@ public static class LayoutProfiles
 
     public static bool Delete(string name)
     {
-        if (string.Equals(name, BaseName, StringComparison.CurrentCultureIgnoreCase))
+        if (IsBase(name))
             return false; // базовый не удаляем
         try
         {
