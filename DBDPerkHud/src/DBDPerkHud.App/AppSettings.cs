@@ -17,8 +17,11 @@ public sealed class AppSettings
     /// <summary>Скорость анимации появления/скрытия: 0..100. 100 = мгновенно, без анимации.</summary>
     public int AnimateSpeed { get; set; } = 50;
 
-    /// <summary>Раскладка: регион вырезки строк + позиции трёх панелей (игроки 2..4).</summary>
+    /// <summary>Раскладка: зона строк scoreboard + 4 панели (Пользователь + игроки 2..4).</summary>
     public LayoutSettings Layout { get; set; } = new();
+
+    /// <summary>Имя активного профиля раскладки (файл в %APPDATA%\DBDPerkHud\layouts).</summary>
+    public string ActiveLayout { get; set; } = LayoutProfiles.BaseName;
 
     /// <summary>Последний выбранный PNG для редактора раскладки (чтобы не выбирать заново).</summary>
     public string LastLayoutPng { get; set; } = "";
@@ -28,19 +31,32 @@ public sealed class AppSettings
 
     public static AppSettings Load()
     {
+        AppSettings settings;
         try
         {
             if (File.Exists(ConfigPath))
             {
                 var json = File.ReadAllText(ConfigPath);
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+                settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+            }
+            else
+            {
+                settings = new AppSettings();
             }
         }
         catch (Exception)
         {
             // повреждённый конфиг — начинаем с дефолтов
+            settings = new AppSettings();
         }
-        return new AppSettings();
+
+        // 4 панели (Пользователь скрыт) + базовый профиль из текущего конфига.
+        settings.Layout ??= new LayoutSettings();
+        settings.Layout.Normalize();
+        if (string.IsNullOrWhiteSpace(settings.ActiveLayout))
+            settings.ActiveLayout = LayoutProfiles.BaseName;
+        LayoutProfiles.EnsureBase(settings.Layout);
+        return settings;
     }
 
     public void Save()

@@ -24,6 +24,7 @@ public sealed class SettingsForm : Form
 
     private readonly AppSettings _settings;
     private readonly Action _apply;
+    private readonly Action? _openLayoutEditor;
 
     private readonly HotkeyBox _hotkeyCapture = new();
     private readonly HotkeyBox _hotkeyShow = new();
@@ -36,10 +37,11 @@ public sealed class SettingsForm : Form
     private readonly CheckBox _hideFromCapture = new();
     private readonly CheckBox _autoClearBuffer = new();
 
-    public SettingsForm(AppSettings settings, Action apply)
+    public SettingsForm(AppSettings settings, Action apply, Action? openLayoutEditor = null)
     {
         _settings = settings;
         _apply = apply;
+        _openLayoutEditor = openLayoutEditor;
 
         Text = "Настройки DBD Perk HUD";
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -49,7 +51,7 @@ public sealed class SettingsForm : Form
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = Theme.Font;
-        ClientSize = new Size(620, 700);
+        ClientSize = new Size(620, 870);
         AutoScroll = true;
 
         Build();
@@ -71,13 +73,53 @@ public sealed class SettingsForm : Form
 
         root.Controls.Add(Header("Горячие клавиши"), 0, 0);
         root.Controls.Add(HotkeysCard(), 0, 1);
-        root.Controls.Add(Header("Отображение"), 0, 2);
-        root.Controls.Add(DisplayCard(), 0, 3);
-        root.Controls.Add(Header("Запись и память"), 0, 4);
-        root.Controls.Add(BehaviorCard(), 0, 5);
-        root.Controls.Add(Footer(), 0, 6);
+        root.Controls.Add(Header("Раскладка панелей"), 0, 2);
+        root.Controls.Add(LayoutCard(), 0, 3);
+        root.Controls.Add(Header("Отображение"), 0, 4);
+        root.Controls.Add(DisplayCard(), 0, 5);
+        root.Controls.Add(Header("Запись и память"), 0, 6);
+        root.Controls.Add(BehaviorCard(), 0, 7);
+        root.Controls.Add(Footer(), 0, 8);
 
         Controls.Add(root);
+    }
+
+    /// <summary>Кнопка перехода в редактор раскладки + текущий профиль.</summary>
+    private Control LayoutCard()
+    {
+        var card = Card(2, 34, 46);
+
+        var profile = new Label
+        {
+            Text = $"Текущий профиль: {_settings.ActiveLayout}",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            AutoSize = false,
+            Margin = new Padding(0, 0, 8, 0),
+        };
+        card.Controls.Add(profile, 0, 0);
+        card.SetColumnSpan(profile, 2);
+
+        var btn = new Button
+        {
+            Text = "Открыть редактор раскладки…",
+            Width = 300,
+            Height = 38,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.InputBg,
+            ForeColor = Theme.Text,
+            Cursor = Cursors.Hand,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(10, 0, 0, 0),
+        };
+        btn.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        btn.Click += (_, _) => _openLayoutEditor?.Invoke();
+        card.Controls.Add(btn, 0, 1);
+        card.SetColumnSpan(btn, 2);
+
+        return card;
     }
 
     private static Label Header(string text) => new()

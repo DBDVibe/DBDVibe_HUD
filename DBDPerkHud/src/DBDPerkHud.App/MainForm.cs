@@ -29,8 +29,8 @@ public partial class MainForm : Form
 
     private bool _hasSnapshot;
 
-    // Три готовые панели (игроки 2..4), собранные на F4. Позиция вычисляется при показе.
-    private readonly List<(byte[] Bgra, int W, int H)> _panels = new();
+    // Готовые панели игроков, собранные на F4. Player — индекс в Layout.Panels (0 = Пользователь).
+    private readonly List<(byte[] Bgra, int W, int H, int Player)> _panels = new();
 
     // Состояние текущей анимации показа/скрытия.
     private sealed class AnimState
@@ -186,19 +186,24 @@ public partial class MainForm : Form
                 return;
             }
 
-            // Собираем 3 отдельных панели (игроки 2, 3, 4); строку 0 (игрок 1) пропускаем.
-            var panels = new List<(byte[] Bgra, int W, int H)>();
-            for (int i = 1; i <= 3; i++)
+            // Собираем панели по всем 4 строкам Tab; скрытые (по умолчанию «Пользователь») пропускаем.
+            var panels = new List<(byte[] Bgra, int W, int H, int Player)>();
+            int rowsCount = Math.Min(rows.Count, _settings.Layout.Panels.Count);
+            for (int i = 0; i < rowsCount; i++)
             {
-                var cfg = _settings.Layout.Panels[i - 1];
+                var cfg = _settings.Layout.Panels[i];
+                if (cfg.Hidden)
+                    continue;
                 var frame2 = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale);
                 if (frame2 == null)
                     continue;
-                panels.Add((frame2.Bgra, frame2.Width, frame2.Height));
+                panels.Add((frame2.Bgra, frame2.Width, frame2.Height, i));
             }
-            if (panels.Count != 3)
+            if (panels.Count == 0)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD", "Не удалось собрать панели игроков 2..4.", ToolTipIcon.Warning);
+                _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                    "Все панели скрыты. Включите хотя бы одного игрока в редакторе раскладки.",
+                    ToolTipIcon.Warning);
                 return;
             }
 
@@ -208,7 +213,7 @@ public partial class MainForm : Form
                 _panels.AddRange(panels);
                 _hasSnapshot = true;
             }
-            _tray.ShowBalloonTip(1500, "DBD Perk HUD", "Tab захвачен (F4). F2 — показать игроков 2..4.", ToolTipIcon.Info);
+            _tray.ShowBalloonTip(1500, "DBD Perk HUD", "Tab захвачен (F4). F2 — показать.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
@@ -231,34 +236,22 @@ public partial class MainForm : Form
         };
     }
 
-    /// <summary>F2: показывает 3 запомненные панели в позициях из раскладки, с анимацией.</summary>
+    /// <summary>F2: показывает запомненные панели в позициях из раскладки, с анимацией.</summary>
     private void ShowSnapshot()
     {
-        List<(byte[] Bgra, int W, int H)> panels;
+        List<(byte[] Bgra, int W, int H, int Player)> panels;
         lock (this)
         {
-            if (!_hasSnapshot || _panels.Count != 3)
+            if (!_hasSnapshot || _panels.Count == 0)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
                     "Сначала захватите Tab (F4) с открытым Tab в игре.", ToolTipIcon.Warning);
                 return;
             }
-            panels = new List<(byte[] Bgra, int W, int H)>(_panels);
+            panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
         }
 
-        int screenW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
-        int screenH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
-
-        // Финальные rect панелей по раскладке.
-        var rects = new List<(int X, int Y, int W, int H)>();
-        for (int i = 0; i < panels.Count; i++)
-        {
-            var p = panels[i];
-            var cfg = _settings.Layout.Panels[i];
-            int x = (int)(screenW * cfg.X - p.W * 0.5f);
-            int y = (int)(screenH * cfg.Y);
-            rects.Add((x, y, p.W, p.H));
-        }
+        var rects = BuildRects(panels);
 
         // При скорости 100 анимации нет — сразу показываем финальную сцену.
         bool instant = _settings.AnimateSpeed >= 100;
@@ -287,6 +280,24 @@ public partial class MainForm : Form
         ScheduleAutoHide();
     }
 
+    /// <summary>Финальные прямоугольники панелей: X и Y — центр панели, в долях экрана.</summary>
+    private List<(int X, int Y, int W, int H)> BuildRects(
+        List<(byte[] Bgra, int W, int H, int Player)> panels)
+    {
+        int screenW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
+        int screenH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
+
+        var rects = new List<(int X, int Y, int W, int H)>();
+        foreach (var p in panels)
+        {
+            var cfg = _settings.Layout.Panels[p.Player];
+            int x = (int)(screenW * cfg.X - p.W * 0.5f);
+            int y = (int)(screenH * cfg.Y - p.H * 0.5f);
+            rects.Add((x, y, p.W, p.H));
+        }
+        return rects;
+    }
+
     /// <summary>Длительность анимации по скорости (0..100, 100 = мгновенно).</summary>
     private double DurationForSpeed(int speed)
     {
@@ -300,7 +311,7 @@ public partial class MainForm : Form
     /// Slide (сдвиг) и Pop (масштаб) от прогресса. hidePhase=true — скрытие (обратно).
     /// </summary>
     private void RenderPanelsAtTime(
-        List<(byte[] Bgra, int W, int H)> panels,
+        List<(byte[] Bgra, int W, int H, int Player)> panels,
         List<(int X, int Y, int W, int H)> rects,
         float progress, bool hidePhase)
     {
@@ -318,7 +329,7 @@ public partial class MainForm : Form
         for (int i = 0; i < panels.Count; i++)
         {
             var p = panels[i];
-            var cfg = _settings.Layout.Panels[i];
+            var cfg = _settings.Layout.Panels[p.Player];
             var rect = rects[i];
 
             // По умолчанию всё открыто; для скрытия alpha/offset считаем от (1 - t).
@@ -401,8 +412,8 @@ public partial class MainForm : Form
             return;
         }
 
-        List<(byte[] Bgra, int W, int H)> panels;
-        lock (this) { panels = new List<(byte[] Bgra, int W, int H)>(_panels); }
+        List<(byte[] Bgra, int W, int H, int Player)> panels;
+        lock (this) { panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels); }
         // ВАЖНО: параметр — hidePhase, а не ShowPhase. Иначе фазы инвертированы
         // (при показе рисовалось скрытие и наоборот).
         RenderPanelsAtTime(panels, anim.TargetRects, (float)anim.Progress, hidePhase: !anim.ShowPhase);
@@ -420,27 +431,17 @@ public partial class MainForm : Form
             return;
         }
 
-        List<(byte[] Bgra, int W, int H)> panels;
+        List<(byte[] Bgra, int W, int H, int Player)> panels;
         List<(int X, int Y, int W, int H)> rects;
         lock (this)
         {
-            if (!_hasSnapshot || _panels.Count != 3)
+            if (!_hasSnapshot || _panels.Count == 0)
             {
                 _overlay.SetVisible(false);
                 return;
             }
-            panels = new List<(byte[] Bgra, int W, int H)>(_panels);
-            rects = new List<(int X, int Y, int W, int H)>();
-            int screenW = Screen.PrimaryScreen?.Bounds.Width ?? 1920;
-            int screenH = Screen.PrimaryScreen?.Bounds.Height ?? 1080;
-            for (int i = 0; i < panels.Count; i++)
-            {
-                var p = panels[i];
-                var cfg = _settings.Layout.Panels[i];
-                int x = (int)(screenW * cfg.X - p.W * 0.5f);
-                int y = (int)(screenH * cfg.Y);
-                rects.Add((x, y, p.W, p.H));
-            }
+            panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
+            rects = BuildRects(panels);
         }
 
         _anim = new AnimState
@@ -475,7 +476,7 @@ public partial class MainForm : Form
 
     private void OpenSettings()
     {
-        var form = new SettingsForm(_settings, ApplySettings);
+        var form = new SettingsForm(_settings, ApplySettings, OpenLayoutEditor);
         form.ShowDialog(this);
     }
 

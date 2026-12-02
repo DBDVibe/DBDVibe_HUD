@@ -4,134 +4,133 @@ using System.Windows.Forms;
 namespace DBDPerkHud.App;
 
 /// <summary>
-/// Поле для ввода горячей клавиши: клик по нему — «Нажмите комбинацию…»,
-/// затем пользователь жмёт нужные модификаторы и клавишу (например Ctrl+Shift+F2).
-/// Формат значения — как у HotKeyManager.Parse: "ctrl+shift+f2".
+/// Поле горячей клавиши: кнопка с читаемой комбинацией («F4», «Ctrl+Shift+F2»).
+/// Клик — режим записи: «Нажмите клавишу…», затем пользователь жмёт комбинацию.
+/// Esc — отмена, повторный клик — тоже отмена.
 /// </summary>
-public sealed class HotkeyBox : TextBox
+public sealed class HotkeyBox : Button
 {
     private bool _capturing;
-    private bool _shift, _ctrl, _alt;
+    private string _combo = "";
 
     public HotkeyBox()
     {
-        ReadOnly = true;
         AutoSize = false;
-        BackColor = Color.FromArgb(38, 38, 52);
-        ForeColor = Color.FromArgb(236, 236, 244);
-        BorderStyle = BorderStyle.FixedSingle;
+        Height = 36;
+        Width = 240;
+        FlatStyle = FlatStyle.Flat;
+        BackColor = Color.FromArgb(46, 46, 60);
+        ForeColor = Color.FromArgb(235, 235, 242);
         Font = new Font("Segoe UI", 10f);
-        Height = 30;
+        TextAlign = ContentAlignment.MiddleLeft;
+        Padding = new Padding(10, 0, 0, 0);
         Cursor = Cursors.Hand;
-        Text = "";
-        Click += (_, _) => StartCapture();
-        KeyDown += HotkeyBox_KeyDown;
-        LostFocus += (_, _) => StopCapture(false);
-        SetPlaceholder();
+        UseVisualStyleBackColor = false;
+        FlatAppearance.BorderSize = 1;
+        FlatAppearance.BorderColor = Color.FromArgb(72, 72, 92);
+        RefreshText();
     }
 
-    /// <summary>Текущая комбинация в формате HotKeyManager ("ctrl+shift+f2") или "" если не задана.</summary>
-    public string Combo => _capturing ? "" : _combo;
-    private string _combo = "";
+    /// <summary>Комбинация в формате HotKeyManager: «f4», «ctrl+shift+f2». Пустая — не задана.</summary>
+    public string Combo => _combo;
 
-    private void SetPlaceholder()
+    public event Action<string>? OnComboChanged;
+
+    public void SetCombo(string combo)
     {
-        if (!_capturing && string.IsNullOrEmpty(Text))
+        _combo = (combo ?? "").Trim();
+        _capturing = false;
+        RefreshText();
+    }
+
+    private void RefreshText()
+    {
+        if (_capturing)
         {
-            Text = "— нет (кликните для записи)";
-            ForeColor = Color.FromArgb(148, 148, 168);
+            Text = "Нажмите клавишу…  (Esc — отмена)";
+            FlatAppearance.BorderColor = Color.FromArgb(110, 145, 255);
+            return;
         }
-        else if (!_capturing)
+
+        Text = string.IsNullOrWhiteSpace(_combo) ? "не задано — нажмите" : Pretty(_combo);
+        FlatAppearance.BorderColor = Color.FromArgb(72, 72, 92);
+    }
+
+    protected override void OnClick(EventArgs e)
+    {
+        base.OnClick(e);
+        if (_capturing)
         {
-            ForeColor = Color.FromArgb(236, 236, 244);
+            StopCapture(apply: false);
+            return;
         }
+        StartCapture();
     }
 
     private void StartCapture()
     {
         _capturing = true;
-        _shift = _ctrl = _alt = false;
-        Text = "Нажмите комбинацию… (Esc — отмена)";
-        ForeColor = Color.FromArgb(108, 140, 255);
+        RefreshText();
+        Focus();
     }
 
     private void StopCapture(bool apply)
     {
-        if (!_capturing)
-            return;
         _capturing = false;
-        if (apply && !string.IsNullOrEmpty(_combo))
-        {
-            Text = PrettyCombo(_combo);
+        RefreshText();
+        if (apply)
             OnComboChanged?.Invoke(_combo);
-        }
-        else
-        {
-            Text = _combo;
-            SetPlaceholder();
-        }
     }
 
-    public event Action<string>? OnComboChanged;
-
-    private void HotkeyBox_KeyDown(object? sender, KeyEventArgs e)
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (!_capturing)
-            return;
+            return base.ProcessCmdKey(ref msg, keyData);
 
-        e.SuppressKeyPress = true;
+        Keys key = keyData & Keys.KeyCode;
+        Keys mods = keyData & Keys.Modifiers;
 
-        // Отслеживаем нажатия модификаторов.
-        _shift = e.Shift;
-        _ctrl = e.Control;
-        _alt = e.Alt;
-
-        if (e.KeyCode == Keys.Escape)
+        if (key == Keys.Escape)
         {
-            StopCapture(false);
-            return;
+            StopCapture(apply: false);
+            return true;
         }
 
-        // Чистый модификатор без основной клавиши — ждём дальше.
-        int kc = (int)e.KeyCode;
-        bool isModifier = kc is 0x10 or 0x11 or 0x12 or 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5;
-        if (isModifier)
-            return;
+        // Чистые модификаторы игнорируем — ждём основную клавишу.
+        if (key is Keys.ControlKey or Keys.ShiftKey or Keys.Menu
+            or Keys.LWin or Keys.RWin or Keys.LControlKey or Keys.RControlKey
+            or Keys.LShiftKey or Keys.RShiftKey or Keys.LMenu or Keys.RMenu)
+            return true;
 
-        string key = KeyToName(e.KeyCode);
-        if (key.Length == 0)
+        string name = KeyToName(key);
+        if (name.Length == 0)
         {
-            Text = "Клавиша не поддерживается, попробуйте другую";
-            return;
+            Text = "Эта клавиша не подходит";
+            return true;
         }
 
-        _combo = BuildCombo();
-        _combo += key;
-        StopCapture(true);
+        _combo = BuildMods(mods) + name;
+        StopCapture(apply: true);
+        return true;
     }
 
-    private string BuildCombo()
+    private static string BuildMods(Keys mods)
     {
-        string mods = "";
-        if (_ctrl) mods += "ctrl+";
-        if (_alt) mods += "alt+";
-        if (_shift) mods += "shift+";
-        return mods;
+        string s = "";
+        if (mods.HasFlag(Keys.Control)) s += "ctrl+";
+        if (mods.HasFlag(Keys.Alt)) s += "alt+";
+        if (mods.HasFlag(Keys.Shift)) s += "shift+";
+        return s;
     }
 
     private static string KeyToName(Keys key)
     {
-        // Приоритет: F-клавиши, буквы/цифры, затем спец.
         if (key >= Keys.F1 && key <= Keys.F24)
             return "f" + (key - Keys.F1 + 1);
-
         if (key >= Keys.A && key <= Keys.Z)
             return ((char)('a' + (key - Keys.A))).ToString();
-
         if (key >= Keys.D0 && key <= Keys.D9)
             return ((char)('0' + (key - Keys.D0))).ToString();
-
-        // Клавиши основной клавиатуры (не numpad) сопоставляются с D0..D9.
         if (key >= Keys.NumPad0 && key <= Keys.NumPad9)
             return ((char)('0' + (key - Keys.NumPad0))).ToString();
 
@@ -146,26 +145,17 @@ public sealed class HotkeyBox : TextBox
             Keys.End => "end",
             Keys.PageUp => "pageup",
             Keys.PageDown => "pagedown",
-            Keys.Escape => "esc",
             _ => "",
         };
     }
 
-    private static string PrettyCombo(string combo)
+    private static string Pretty(string combo)
     {
         var parts = combo.Split('+', StringSplitOptions.RemoveEmptyEntries);
-        return string.Join("+", parts.Select(p =>
+        return string.Join(" + ", parts.Select(p =>
             p.Equals("ctrl", StringComparison.OrdinalIgnoreCase) ? "Ctrl" :
             p.Equals("alt", StringComparison.OrdinalIgnoreCase) ? "Alt" :
             p.Equals("shift", StringComparison.OrdinalIgnoreCase) ? "Shift" :
             p.ToUpperInvariant()));
-    }
-
-    /// <summary>Устанавливает значение из настроек (пусто — плейсхолдер).</summary>
-    public void SetCombo(string combo)
-    {
-        _combo = combo ?? "";
-        Text = _combo;
-        SetPlaceholder();
     }
 }

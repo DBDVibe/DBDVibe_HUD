@@ -1,0 +1,109 @@
+using System.Text.Json;
+
+namespace DBDPerkHud.App;
+
+/// <summary>
+/// Профили раскладок: каждый профиль — отдельный JSON в %APPDATA%\DBDPerkHud\layouts.
+/// Профиль «Базовый» создаётся из текущего конфига и всегда доступен.
+/// </summary>
+public static class LayoutProfiles
+{
+    public const string BaseName = "Базовый";
+
+    private static string Dir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "DBDPerkHud", "layouts");
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    /// <summary>Список имён профилей (без расширения), «Базовый» первым.</summary>
+    public static List<string> List()
+    {
+        var result = new List<string>();
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            result = Directory.GetFiles(Dir, "*.json")
+                .Select(Path.GetFileNameWithoutExtension)
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n!)
+                .ToList();
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+        result.Sort(StringComparer.CurrentCultureIgnoreCase);
+        if (result.Remove(BaseName))
+            result.Insert(0, BaseName);
+        return result;
+    }
+
+    public static LayoutSettings? Load(string name)
+    {
+        try
+        {
+            string path = Path.Combine(Dir, Sanitize(name) + ".json");
+            if (!File.Exists(path))
+                return null;
+            var json = File.ReadAllText(path);
+            var layout = JsonSerializer.Deserialize<LayoutSettings>(json);
+            layout?.Normalize();
+            return layout;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    public static bool Save(string name, LayoutSettings layout)
+    {
+        try
+        {
+            Directory.CreateDirectory(Dir);
+            string path = Path.Combine(Dir, Sanitize(name) + ".json");
+            File.WriteAllText(path, JsonSerializer.Serialize(layout, JsonOptions));
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    public static bool Delete(string name)
+    {
+        if (string.Equals(name, BaseName, StringComparison.CurrentCultureIgnoreCase))
+            return false; // базовый не удаляем
+        try
+        {
+            string path = Path.Combine(Dir, Sanitize(name) + ".json");
+            if (!File.Exists(path))
+                return false;
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Гарантирует, что «Базовый» существует и равен переданному конфигу (создаёт один раз).</summary>
+    public static void EnsureBase(LayoutSettings current)
+    {
+        string path = Path.Combine(Dir, BaseName + ".json");
+        if (File.Exists(path))
+            return;
+        Save(BaseName, current);
+    }
+
+    private static string Sanitize(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+        string cleaned = new string(chars).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? "profile" : cleaned;
+    }
+}
