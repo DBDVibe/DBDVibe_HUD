@@ -1,36 +1,87 @@
 namespace DBDPerkHud.App;
 
-/// <summary>Одна выводимая панель (строка игрока из Tab).</summary>
+/// <summary>Типы анимаций появления/исчезания.</summary>
+public static class AnimKind
+{
+    public const int None = 0;
+    public const int Fade = 1;
+    public const int Slide = 2;
+    public const int Pop = 3;
+    public const int Zoom3D = 4;
+    public const int Glitch = 5;
+    public const int Stars = 6;
+    public const int Sparks = 7;
+    public const int Smoke = 8;
+
+    public static readonly string[] Names =
+    {
+        "Нет (мгновенно)", "Fade", "Slide", "Pop", "Zoom 3D",
+        "Glitch", "Звёзды", "Искры", "Дым",
+    };
+
+    public static string Name(int kind) =>
+        kind >= 0 && kind < Names.Length ? Names[kind] : Names[0];
+
+    public static bool HasParticles(int kind) => kind is Stars or Sparks or Smoke;
+}
+
+/// <summary>Панель игрока (строка из Tab) и её вывод на экран.</summary>
 public sealed class PanelConfig
 {
-    /// <summary>Подпись: «Пользователь», «Игрок 2»…</summary>
     public string Name { get; set; } = "";
 
-    /// <summary>Центр панели по X, в долях экрана (0..1).</summary>
+    /// <summary>Центр по X, в долях экрана.</summary>
     public float X { get; set; } = 0.5f;
 
-    /// <summary>Центр панели по Y, в долях экрана (0..1).</summary>
+    /// <summary>Центр по Y, в долях экрана.</summary>
     public float Y { get; set; } = 0.1f;
 
-    /// <summary>Масштаб панели (1 = исходный размер).</summary>
     public float Scale { get; set; } = 1f;
 
-    /// <summary>0 = Fade, 1 = Slide, 2 = Pop.</summary>
-    public int Animation { get; set; }
+    /// <summary>Анимация появления (AnimKind).</summary>
+    public int AnimShow { get; set; } = AnimKind.Fade;
 
-    /// <summary>Откуда выезжает Slide: top/bottom/left/right.</summary>
+    /// <summary>Анимация исчезания (AnimKind).</summary>
+    public int AnimHide { get; set; } = AnimKind.Fade;
+
     public string SlideFrom { get; set; } = "top";
 
-    /// <summary>Панель не выводится (например, «Пользователь»).</summary>
     public bool Hidden { get; set; }
+
+    /// <summary>Старое поле (единая анимация); используется только для миграции.</summary>
+    public int Animation { get; set; }
+}
+
+/// <summary>Отдельная прямоугольная область снимка (например, подношение киллера).</summary>
+public sealed class AreaConfig
+{
+    /// <summary>Считывать и показывать область.</summary>
+    public bool Enabled { get; set; }
+
+    // Зона на экране (доли).
+    public float CaptLeft { get; set; } = 0.62f;
+    public float CaptTop { get; set; } = 0.2f;
+    public float CaptWidth { get; set; } = 0.08f;
+    public float CaptHeight { get; set; } = 0.08f;
+
+    // Вывод на экран: центр по X/Y (доли) и масштаб.
+    public float X { get; set; } = 0.92f;
+    public float Y { get; set; } = 0.85f;
+    public float Scale { get; set; } = 1f;
+
+    public int AnimShow { get; set; } = AnimKind.Zoom3D;
+    public int AnimHide { get; set; } = AnimKind.Fade;
+
+    public AreaConfig Clone() => (AreaConfig)MemberwiseClone();
 }
 
 /// <summary>
-/// Раскладка: зона строк scoreboard на экране (в долях) и 4 панели —
-/// «Пользователь» (по умолчанию скрыт) и игроки 2–4.
+/// Раскладка: область всех выживших (4 строки Tab), 4 панели игроков
+/// («Пользователь» скрыт по умолчанию) и отдельная область подношения киллера.
 /// </summary>
 public sealed class LayoutSettings
 {
+    // Область всех выживших (4 строки).
     public float CaptLeft { get; set; } = 0.3477f;
     public float CaptTop { get; set; } = 0.2208f;
     public float CaptWidth { get; set; } = 0.2523f;
@@ -41,6 +92,9 @@ public sealed class LayoutSettings
 
     public List<PanelConfig> Panels { get; set; } = DefaultPanels();
 
+    /// <summary>Подношение киллера — отдельный квадрат снимка.</summary>
+    public AreaConfig KillerOffering { get; set; } = new();
+
     public static List<PanelConfig> DefaultPanels() => new()
     {
         new PanelConfig { Name = "Пользователь", X = 0.5f, Y = 0.10f, Hidden = true },
@@ -49,20 +103,14 @@ public sealed class LayoutSettings
         new PanelConfig { Name = "Игрок 4", X = 0.5f, Y = 0.58f },
     };
 
-    /// <summary>
-    /// Приводит список панелей к 4 элементам: [Пользователь, Игрок 2, 3, 4].
-    /// Старые конфиги (3 панели без «Пользователя») получают скрытого Пользователя первым.
-    /// </summary>
+    /// <summary>Приводит конфиг к актуальному виду (4 панели, миграция старых анимаций).</summary>
     public void Normalize()
     {
         Panels ??= DefaultPanels();
         var defaults = DefaultPanels();
 
         if (Panels.Count == 3 && Panels.All(p => !p.Name.StartsWith("Пользователь", StringComparison.Ordinal)))
-        {
-            // старый формат: только игроки 2..4
             Panels.Insert(0, defaults[0]);
-        }
 
         while (Panels.Count < 4)
             Panels.Add(defaults[Panels.Count]);
@@ -74,15 +122,45 @@ public sealed class LayoutSettings
             var p = Panels[i];
             if (string.IsNullOrWhiteSpace(p.Name))
                 p.Name = defaults[i].Name;
+
+            // Миграция старого единого поля Animation (0=Fade,1=Slide,2=Pop).
+            if (p.Animation != 0)
+            {
+                int mapped = p.Animation switch
+                {
+                    1 => AnimKind.Slide,
+                    2 => AnimKind.Pop,
+                    _ => AnimKind.Fade,
+                };
+                if (p.AnimShow == AnimKind.Fade && p.AnimHide == AnimKind.Fade)
+                {
+                    p.AnimShow = mapped;
+                    p.AnimHide = mapped;
+                }
+                p.Animation = 0;
+            }
+
             p.X = Math.Clamp(p.X, 0f, 1f);
             p.Y = Math.Clamp(p.Y, 0f, 1f);
             p.Scale = Math.Clamp(p.Scale <= 0 ? 1f : p.Scale, 0.5f, 2f);
-            p.Animation = Math.Clamp(p.Animation, 0, 2);
+            p.AnimShow = Math.Clamp(p.AnimShow, 0, AnimKind.Names.Length - 1);
+            p.AnimHide = Math.Clamp(p.AnimHide, 0, AnimKind.Names.Length - 1);
             if (p.SlideFrom is not ("top" or "bottom" or "left" or "right"))
                 p.SlideFrom = "top";
         }
 
-        // Первый (Пользователь) скрыт по умолчанию.
+        KillerOffering ??= new AreaConfig();
+        var k = KillerOffering;
+        k.CaptLeft = Math.Clamp(k.CaptLeft, 0f, 1f);
+        k.CaptTop = Math.Clamp(k.CaptTop, 0f, 1f);
+        k.CaptWidth = Math.Clamp(k.CaptWidth, 0.005f, 1f);
+        k.CaptHeight = Math.Clamp(k.CaptHeight, 0.005f, 1f);
+        k.X = Math.Clamp(k.X, 0f, 1f);
+        k.Y = Math.Clamp(k.Y, 0f, 1f);
+        k.Scale = Math.Clamp(k.Scale <= 0 ? 1f : k.Scale, 0.5f, 3f);
+        k.AnimShow = Math.Clamp(k.AnimShow, 0, AnimKind.Names.Length - 1);
+        k.AnimHide = Math.Clamp(k.AnimHide, 0, AnimKind.Names.Length - 1);
+
         if (Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal) && Panels.Skip(1).All(p => p.Hidden))
             Panels[0].Hidden = true;
     }
@@ -93,10 +171,12 @@ public sealed class LayoutSettings
         CaptWidth = CaptWidth, CaptHeight = CaptHeight,
         RowHeightFrac = RowHeightFrac, RowStepFrac = RowStepFrac,
         Rows = Rows,
+        KillerOffering = KillerOffering.Clone(),
         Panels = Panels.Select(p => new PanelConfig
         {
             Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale,
-            Animation = p.Animation, SlideFrom = p.SlideFrom, Hidden = p.Hidden,
+            AnimShow = p.AnimShow, AnimHide = p.AnimHide,
+            SlideFrom = p.SlideFrom, Hidden = p.Hidden,
         }).ToList(),
     };
 }

@@ -19,6 +19,9 @@ public partial class MainForm : Form
     private const int HotkeyIdCapture = 3;
     private const int HotkeyIdShow = 4;
 
+    /// <summary>Служебный индекс «панели» для области подношения киллера.</summary>
+    private const int KillerIndex = 4;
+
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
@@ -199,10 +202,29 @@ public partial class MainForm : Form
                     continue;
                 panels.Add((frame2.Bgra, frame2.Width, frame2.Height, i));
             }
+
+            // Отдельная область «Подношение киллера» (если включена в редакторе).
+            var killer = _settings.Layout.KillerOffering;
+            if (killer.Enabled && killer.CaptWidth > 0.001f && killer.CaptHeight > 0.001f)
+            {
+                int kx = (int)(killer.CaptLeft * w);
+                int ky = (int)(killer.CaptTop * h);
+                int kw = Math.Max(1, (int)(killer.CaptWidth * w));
+                int kh = Math.Max(1, (int)(killer.CaptHeight * h));
+                var crop = CropArea(frame, w, h, kx, ky, kw, kh);
+                if (crop != null)
+                {
+                    var cut = new TabStripCut.RowCut(crop, kw, kh);
+                    var frame2 = StripRenderer.ComposeAt(cut, killer.Scale <= 0 ? 1f : killer.Scale);
+                    if (frame2 != null)
+                        panels.Add((frame2.Bgra, frame2.Width, frame2.Height, KillerIndex));
+                }
+            }
+
             if (panels.Count == 0)
             {
                 _tray.ShowBalloonTip(3000, "DBD Perk HUD",
-                    "Все панели скрыты. Включите хотя бы одного игрока в редакторе раскладки.",
+                    "Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки.",
                     ToolTipIcon.Warning);
                 return;
             }
@@ -234,6 +256,20 @@ public partial class MainForm : Form
             RowStep = layout.RowStepFrac,
             Rows = layout.Rows,
         };
+    }
+
+    /// <summary>Вырезает прямоугольник из кадра BGRA (для отдельной области подношения).</summary>
+    private static byte[]? CropArea(byte[] bgra, int w, int h, int x, int y, int cw, int ch)
+    {
+        if (bgra == null || w <= 0 || h <= 0 || cw <= 0 || ch <= 0)
+            return null;
+        if (x < 0 || y < 0 || x + cw > w || y + ch > h)
+            return null;
+
+        byte[] crop = new byte[cw * ch * 4];
+        for (int yy = 0; yy < ch; yy++)
+            Array.Copy(bgra, (y + yy) * w * 4 + x * 4, crop, yy * cw * 4, cw * 4);
+        return crop;
     }
 
     /// <summary>F2: показывает запомненные панели в позициях из раскладки, с анимацией.</summary>
@@ -290,12 +326,36 @@ public partial class MainForm : Form
         var rects = new List<(int X, int Y, int W, int H)>();
         foreach (var p in panels)
         {
-            var cfg = _settings.Layout.Panels[p.Player];
-            int x = (int)(screenW * cfg.X - p.W * 0.5f);
-            int y = (int)(screenH * cfg.Y - p.H * 0.5f);
+            var (cx, cy) = ItemCenter(p.Player);
+            int x = (int)(screenW * cx - p.W * 0.5f);
+            int y = (int)(screenH * cy - p.H * 0.5f);
             rects.Add((x, y, p.W, p.H));
         }
         return rects;
+    }
+
+    /// <summary>Центр вывода элемента: панель игрока или область подношения киллера.</summary>
+    private (float X, float Y) ItemCenter(int item)
+    {
+        if (item == KillerIndex)
+        {
+            var k = _settings.Layout.KillerOffering;
+            return (k.X, k.Y);
+        }
+        var p = _settings.Layout.Panels[item];
+        return (p.X, p.Y);
+    }
+
+    /// <summary>Свойства анимации элемента: тип появления/исчезания и направление Slide.</summary>
+    private (int Show, int Hide, string SlideFrom) ItemAnim(int item)
+    {
+        if (item == KillerIndex)
+        {
+            var k = _settings.Layout.KillerOffering;
+            return (k.AnimShow, k.AnimHide, "top");
+        }
+        var p = _settings.Layout.Panels[item];
+        return (p.AnimShow, p.AnimHide, p.SlideFrom);
     }
 
     /// <summary>Длительность анимации по скорости (0..100, 100 = мгновенно).</summary>
@@ -315,63 +375,101 @@ public partial class MainForm : Form
         List<(int X, int Y, int W, int H)> rects,
         float progress, bool hidePhase)
     {
-        float t = Math.Clamp(progress, 0f, 1f);
-        // Плавное (ease-out) значение: быстрый старт, мягкое завершение — без рывков.
-        float et = 1f - (1f - t) * (1f - t);
-        if (hidePhase)
-        {
-            // При скрытии анимация «обратная»: от 1 к 0, но тоже плавная.
-            t = 1f - t;
-            et = 1f - (1f - t) * (1f - t);
-        }
+        float raw = Math.Clamp(progress, 0f, 1f);
+        // vis — насколько элемент виден: 0 = скрыт, 1 = полностью показан.
+        float vis = hidePhase ? 1f - raw : raw;
+        float ev = 1f - (1f - vis) * (1f - vis); // ease-out
 
         var layers = new List<OverlayWindow.PanelLayer>();
         for (int i = 0; i < panels.Count; i++)
         {
             var p = panels[i];
-            var cfg = _settings.Layout.Panels[p.Player];
             var rect = rects[i];
+            var (animShow, animHide, slideFrom) = ItemAnim(p.Player);
+            int anim = hidePhase ? animHide : animShow;
 
-            // По умолчанию всё открыто; для скрытия alpha/offset считаем от (1 - t).
-            float alpha = 1f;
-            float scale = 1f;
+            float alpha = ev;
+            float scaleW = 1f, scaleH = 1f;
             float dx = 0f, dy = 0f;
 
-            if (cfg.Animation == 0) // Fade
+            switch (anim)
             {
-                alpha = et;
-            }
-            else if (cfg.Animation == 1) // Slide: выезд из-за края в позицию (или обратно при скрытии)
-            {
-                alpha = et;
-                float off = 1f - et; // 1 в начале, 0 в конце
-                switch (cfg.SlideFrom)
+                case AnimKind.None:
+                    alpha = vis > 0.001f ? 1f : 0f;
+                    break;
+
+                case AnimKind.Fade:
+                    alpha = ev;
+                    break;
+
+                case AnimKind.Slide:
                 {
-                    case "left": dx = -rect.W * off; break;
-                    case "right": dx = rect.W * off; break;
-                    case "bottom": dy = rect.H * off; break;
-                    default: dy = -rect.H * off; break; // top
+                    alpha = ev;
+                    float off = 1f - ev;
+                    switch (slideFrom)
+                    {
+                        case "left": dx = -rect.W * off; break;
+                        case "right": dx = rect.W * off; break;
+                        case "bottom": dy = rect.H * off; break;
+                        default: dy = -rect.H * off; break; // top
+                    }
+                    break;
                 }
-            }
-            else if (cfg.Animation == 2) // Pop: масштаб 0.8→1.0 с лёгким отскоком
-            {
-                alpha = et;
-                scale = 0.8f + 0.2f * et;
-                if (et > 0.75f)
+
+                case AnimKind.Pop:
                 {
-                    float over = (et - 0.75f) / 0.25f;
-                    scale += (float)(0.05 * Math.Sin(over * Math.PI));
+                    alpha = ev;
+                    scaleW = scaleH = 0.8f + 0.2f * ev;
+                    if (ev > 0.75f)
+                    {
+                        float extra = (float)(0.05 * Math.Sin((ev - 0.75f) / 0.25f * Math.PI));
+                        scaleW += extra;
+                        scaleH += extra;
+                    }
+                    break;
                 }
+
+                case AnimKind.Zoom3D:
+                {
+                    // Псевдо-3D: элемент «разворачивается» — ширина растёт быстрее высоты.
+                    alpha = ev;
+                    scaleW = 0.55f + 0.45f * ev;
+                    scaleH = (0.55f + 0.45f * ev) * (0.60f + 0.40f * ev);
+                    dy = -(1f - ev) * rect.H * 0.12f;
+                    break;
+                }
+
+                case AnimKind.Glitch:
+                {
+                    // Дрожание + мерцание.
+                    alpha = ev * (0.65f + 0.35f * (float)Math.Abs(Math.Sin(vis * 47.0 + i * 3.7)));
+                    dx = (float)((Math.Sin(vis * 91.0 + i) * 0.5 + 0.5) * 8.0 - 4.0) * (1f - ev);
+                    break;
+                }
+
+                default: // Stars / Sparks / Smoke — панель плавно, частицы отдельным слоем
+                    alpha = ev;
+                    break;
             }
 
-            // Применяем масштаб к позиции (центр панели сохраняется).
-            int w = Math.Max(1, (int)(p.W * scale));
-            int h = Math.Max(1, (int)(p.H * scale));
+            if (alpha <= 0.001f)
+                continue;
+
+            int w = Math.Max(1, (int)(p.W * scaleW));
+            int h = Math.Max(1, (int)(p.H * scaleH));
             int cx = rect.X + rect.W / 2;
             int x = cx - w / 2 + (int)dx;
             int y = rect.Y + (int)dy + (rect.H - h) / 2;
 
             layers.Add(new OverlayWindow.PanelLayer(p.Bgra, w, h, x, y, _settings.Opacity * alpha));
+
+            // Частицы вокруг панели (звёзды / искры / дым).
+            if (AnimKind.HasParticles(anim))
+            {
+                var fx = EffectRenderer.Build(p.Bgra, w, h, x, y, anim, ev, p.Player * 7919 + 31);
+                if (fx != null)
+                    layers.Add(fx);
+            }
         }
 
         _overlay.UpdateScene(layers);

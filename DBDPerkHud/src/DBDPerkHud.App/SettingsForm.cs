@@ -328,11 +328,13 @@ public sealed class SettingsForm : Form
     {
         var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
         input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        input.Top = Math.Max(0, (44 - input.Height) / 2);
-        input.Left = 0;
-        input.Width = 240;
         host.Controls.Add(input);
-        host.Resize += (_, _) => { input.Width = Math.Max(120, host.Width - 8); };
+        host.Layout += (_, _) =>
+        {
+            input.Width = Math.Max(120, host.ClientSize.Width - 8);
+            input.Left = 0;
+            input.Top = Math.Max(0, (host.ClientSize.Height - input.Height) / 2);
+        };
         return host;
     }
 

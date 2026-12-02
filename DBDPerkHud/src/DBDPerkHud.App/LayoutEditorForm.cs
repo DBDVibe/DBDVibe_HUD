@@ -5,9 +5,9 @@ using System.Windows.Forms;
 namespace DBDPerkHud.App;
 
 /// <summary>
-/// Редактор раскладки: слева снимок экрана (по центру), справа профили и список 4 игроков.
-/// Режимы мыши: обычный (выбор/перетаскивание панели, угловой маркер — масштаб)
-/// и «зона захвата» (растягивание рамки вокруг строк Tab).
+/// Редактор раскладки. Слева — снимок (по центру), справа — профили, области и список игроков.
+/// Клик — выбрать объект; стрелки — сдвиг на 1 px (Shift — 10 px); угол — масштаб/размер.
+/// Области («все выжившие», «подношение киллера») выделяются отдельными кнопками.
 /// </summary>
 public sealed class LayoutEditorForm : Form
 {
@@ -20,11 +20,17 @@ public sealed class LayoutEditorForm : Form
         public static readonly Color Accent = Color.FromArgb(110, 145, 255);
         public static readonly Color Ok = Color.FromArgb(96, 220, 148);
         public static readonly Color Warn = Color.FromArgb(255, 190, 90);
+        public static readonly Color Killer = Color.FromArgb(210, 140, 255);
         public static readonly Color InputBg = Color.FromArgb(46, 46, 60);
         public static readonly Font Font = new("Segoe UI", 10f);
         public static readonly Font Small = new("Segoe UI", 8.5f);
         public static readonly Font Section = new("Segoe UI Semibold", 10.5f);
     }
+
+    private const int SelNone = -1;
+    private const int SelKiller = 4;
+    private const int SelSurvivorsZone = 5;
+    private const int SelKillerZone = 6;
 
     private static string SourcePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -38,25 +44,31 @@ public sealed class LayoutEditorForm : Form
     private PointF _offset;
     private int _imgW, _imgH;
 
-    private Rectangle? _captureRect;
-    private bool _zoneMode;
+    private int _selection = SelNone;
+    private int _zoneTarget = -1;      // SelSurvivorsZone / SelKillerZone при рисовании
     private bool _drawingZone;
-
-    private int _selected = 1;
-    private int _dragMode; // 0 нет, 1 перемещение, 2 масштаб
+    private bool _zoneMode;
+    private int _dragMode;             // 1 = перемещение, 2 = масштаб/размер
     private Point _dragStart;
-    private PointF _dragPanelStart;
+    private PointF _dragPosStart;
+    private Rectangle _dragRectStart;
     private float _dragScaleStart;
     private bool _sync;
 
     private readonly Panel _canvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(14, 14, 20) };
     private readonly ComboBox _profileCombo = new();
-    private readonly Button _btnZone = new();
+    private readonly Button _btnZoneSurvivors = new();
+    private readonly Button _btnZoneKiller = new();
+    private readonly CheckBox[] _playerChecks = new CheckBox[4];
+    private readonly CheckBox _killerShowCheck = new();
+    private readonly ComboBox _animShow = new();
+    private readonly ComboBox _animHide = new();
+    private readonly ComboBox _slideCombo = new();
+    private readonly NumericUpDown _scaleBox = new();
+    private readonly Label _posLabel = new();
+    private readonly Label _detailsTitle = new();
     private readonly Label _status = new();
-    private readonly CheckBox[] _showChecks = new CheckBox[4];
-    private readonly ComboBox[] _anims = new ComboBox[4];
-    private readonly NumericUpDown[] _scales = new NumericUpDown[4];
-    private readonly Label[] _posLabels = new Label[4];
+    private readonly Label _killerInfo = new();
 
     public LayoutEditorForm(AppSettings settings, Action apply)
     {
@@ -68,13 +80,15 @@ public sealed class LayoutEditorForm : Form
         ForeColor = Theme.Text;
         Font = Theme.Font;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1280, 820);
-        MinimumSize = new Size(1000, 700);
+        ClientSize = new Size(1320, 920);
+        MinimumSize = new Size(1040, 720);
 
         _settings.Layout.Normalize();
         Build();
         LoadStartupImage();
     }
+
+    private LayoutSettings L => _settings.Layout;
 
     // ------------------------------------------------------------------ разметка
 
@@ -83,7 +97,7 @@ public sealed class LayoutEditorForm : Form
         var side = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 380,
+            Width = 400,
             BackColor = Theme.Bg,
             AutoScroll = true,
             Padding = new Padding(14, 12, 14, 12),
@@ -99,6 +113,7 @@ public sealed class LayoutEditorForm : Form
             BackColor = Theme.Bg,
         };
 
+        // Профиль.
         stack.Controls.Add(Section("Профиль"));
         var profRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
         _profileCombo.Width = 170;
@@ -108,16 +123,15 @@ public sealed class LayoutEditorForm : Form
         _profileCombo.FlatStyle = FlatStyle.Flat;
         _profileCombo.SelectedIndexChanged += (_, _) => OnProfileChanged();
         profRow.Controls.Add(_profileCombo);
-
         var btnSaveAs = SmallButton("Сохранить как…");
         btnSaveAs.Click += (_, _) => SaveAsProfile();
         profRow.Controls.Add(btnSaveAs);
-
         var btnDelete = SmallButton("Удалить");
         btnDelete.Click += (_, _) => DeleteProfile();
         profRow.Controls.Add(btnDelete);
         stack.Controls.Add(profRow);
 
+        // Снимок.
         stack.Controls.Add(Section("Снимок"));
         var srcRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
         var btnCapture = SmallButton("Снять экран");
@@ -128,37 +142,82 @@ public sealed class LayoutEditorForm : Form
         srcRow.Controls.Add(btnOpen);
         stack.Controls.Add(srcRow);
 
-        stack.Controls.Add(Section("Зона строк Tab"));
-        var zoneRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
-        _btnZone.Text = "Выделить зону";
-        _btnZone.Width = 160;
-        _btnZone.Height = 34;
-        _btnZone.FlatStyle = FlatStyle.Flat;
-        _btnZone.BackColor = Theme.InputBg;
-        _btnZone.ForeColor = Theme.Text;
-        _btnZone.Cursor = Cursors.Hand;
-        _btnZone.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
-        _btnZone.Click += (_, _) => ToggleZoneMode();
-        zoneRow.Controls.Add(_btnZone);
+        // Области.
+        stack.Controls.Add(Section("Области снимка"));
 
-        var btnResetZone = SmallButton("Сбросить");
-        btnResetZone.Click += (_, _) =>
-        {
-            _captureRect = null;
-            _canvas.Invalidate();
-            UpdateStatus("Зона сброшена. Нажмите «Выделить зону».");
-        };
-        zoneRow.Controls.Add(btnResetZone);
-        stack.Controls.Add(zoneRow);
-        stack.Controls.Add(Hint("Нажмите «Выделить зону» и обведите рамкой строки игроков в открытом Tab."));
+        _btnZoneSurvivors.Text = "Выделить область выживших";
+        StyleZoneButton(_btnZoneSurvivors, Theme.Warn);
+        _btnZoneSurvivors.Click += (_, _) => ToggleZoneMode(SelSurvivorsZone);
+        stack.Controls.Add(_btnZoneSurvivors);
 
-        stack.Controls.Add(Section("Игроки"));
-        stack.Controls.Add(BuildPlayersList());
+        _btnZoneKiller.Text = "Выделить область подношения";
+        StyleZoneButton(_btnZoneKiller, Theme.Killer);
+        _btnZoneKiller.Click += (_, _) => ToggleZoneMode(SelKillerZone);
+        stack.Controls.Add(_btnZoneKiller);
+
+        _killerInfo.ForeColor = Theme.Dim;
+        _killerInfo.Font = Theme.Small;
+        _killerInfo.AutoSize = true;
+        _killerInfo.MaximumSize = new Size(360, 0);
+        stack.Controls.Add(_killerInfo);
+
+        stack.Controls.Add(Hint("Клик по объекту — выбрать. Стрелки — сдвиг на 1 px (Shift — 10 px). " +
+                                "Угловой маркер — масштаб панели или размер области."));
+
+        // Объекты.
+        stack.Controls.Add(Section("Объекты"));
+        stack.Controls.Add(BuildObjectsList());
+
+        // Детали выбранного.
+        stack.Controls.Add(Section("Выбранный объект"));
+        _detailsTitle.ForeColor = Theme.Text;
+        _detailsTitle.AutoSize = true;
+        _detailsTitle.Font = new Font("Segoe UI Semibold", 9.5f);
+        stack.Controls.Add(_detailsTitle);
+
+        _animShow.Items.AddRange(AnimKind.Names.Cast<object>().ToArray());
+        _animShow.Width = 190;
+        _animShow.BackColor = Theme.InputBg;
+        _animShow.ForeColor = Theme.Text;
+        _animShow.FlatStyle = FlatStyle.Flat;
+        _animShow.SelectedIndexChanged += (_, _) => ApplyDetails();
+        stack.Controls.Add(FieldRow("Появление:", _animShow));
+
+        _animHide.Items.AddRange(AnimKind.Names.Cast<object>().ToArray());
+        _animHide.Width = 190;
+        _animHide.BackColor = Theme.InputBg;
+        _animHide.ForeColor = Theme.Text;
+        _animHide.FlatStyle = FlatStyle.Flat;
+        _animHide.SelectedIndexChanged += (_, _) => ApplyDetails();
+        stack.Controls.Add(FieldRow("Исчезание:", _animHide));
+
+        _slideCombo.Items.AddRange(new object[] { "сверху", "снизу", "слева", "справа" });
+        _slideCombo.Width = 130;
+        _slideCombo.BackColor = Theme.InputBg;
+        _slideCombo.ForeColor = Theme.Text;
+        _slideCombo.FlatStyle = FlatStyle.Flat;
+        _slideCombo.SelectedIndexChanged += (_, _) => ApplyDetails();
+        stack.Controls.Add(FieldRow("Slide из:", _slideCombo));
+
+        _scaleBox.Minimum = 50;
+        _scaleBox.Maximum = 300;
+        _scaleBox.Increment = 5;
+        _scaleBox.Width = 90;
+        _scaleBox.BackColor = Theme.InputBg;
+        _scaleBox.ForeColor = Theme.Text;
+        _scaleBox.ValueChanged += (_, _) => ApplyDetails();
+        stack.Controls.Add(FieldRow("Масштаб, %:", _scaleBox));
+
+        _posLabel.ForeColor = Theme.Dim;
+        _posLabel.Font = Theme.Small;
+        _posLabel.AutoSize = true;
+        _posLabel.MaximumSize = new Size(360, 0);
+        stack.Controls.Add(_posLabel);
 
         _status.ForeColor = Theme.Dim;
         _status.Font = Theme.Small;
         _status.AutoSize = true;
-        _status.MaximumSize = new Size(340, 0);
+        _status.MaximumSize = new Size(360, 0);
         _status.Margin = new Padding(0, 8, 0, 0);
         stack.Controls.Add(_status);
 
@@ -183,187 +242,205 @@ public sealed class LayoutEditorForm : Form
         _canvas.MouseUp += CanvasMouseUp;
         _canvas.Resize += (_, _) => { FitZoom(); _canvas.Invalidate(); };
         _canvas.MouseClick += (_, e) => { if (e.Button == MouseButtons.Right) CancelZoneMode(); };
-        SetStyleCard();
+        TryEnableDoubleBuffer();
 
         Controls.Add(_canvas);
         Controls.Add(side);
 
+        _sync = true;
+        _sync = false;
+        RefreshKillerInfo();
         ReloadProfiles();
+        SelectItem(1);
     }
 
-    private void SetStyleCard()
+    private void TryEnableDoubleBuffer()
     {
         _canvas.GetType().GetProperty("DoubleBuffered",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
             ?.SetValue(_canvas, true);
     }
 
-    private Control BuildPlayersList()
+    private Control BuildObjectsList()
     {
-        var list = new TableLayoutPanel
+        var list = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 3,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
             BackColor = Theme.Card,
             Padding = new Padding(10, 8, 10, 8),
             Margin = new Padding(0, 0, 0, 4),
         };
-        list.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-        list.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-        list.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 80));
-
-        var head = new Label
-        {
-            Text = "Игрок / анимация / масштаб",
-            AutoSize = true,
-            ForeColor = Theme.Dim,
-            Font = Theme.Small,
-        };
-        list.Controls.Add(head, 0, 0);
-        list.SetColumnSpan(head, 3);
 
         for (int i = 0; i < 4; i++)
         {
             int idx = i;
-            var cfg = _settings.Layout.Panels[i];
-
+            var cfg = L.Panels[i];
             var check = new CheckBox
             {
                 Text = cfg.Name,
                 Checked = !cfg.Hidden,
-                AutoSize = false,
-                Width = 148,
-                Height = 26,
+                AutoSize = true,
                 ForeColor = Theme.Text,
                 BackColor = Theme.Card,
                 FlatStyle = FlatStyle.Flat,
-                Margin = new Padding(0, 6, 4, 0),
+                Margin = new Padding(0, 3, 0, 3),
             };
             check.CheckedChanged += (_, _) =>
             {
                 if (_sync) return;
-                _settings.Layout.Panels[idx].Hidden = !check.Checked;
-                _selected = idx;
+                L.Panels[idx].Hidden = !check.Checked;
+                SelectItem(idx);
                 _canvas.Invalidate();
             };
-            _showChecks[i] = check;
-            list.Controls.Add(check, 0, i + 1);
-
-            var anim = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                Width = 104,
-                BackColor = Theme.InputBg,
-                ForeColor = Theme.Text,
-                FlatStyle = FlatStyle.Flat,
-                Margin = new Padding(0, 6, 4, 0),
-            };
-            anim.Items.AddRange(new object[] { "Fade", "Slide", "Pop" });
-            anim.SelectedIndex = Math.Clamp(cfg.Animation, 0, 2);
-            anim.SelectedIndexChanged += (_, _) =>
-            {
-                if (_sync) return;
-                _settings.Layout.Panels[idx].Animation = anim.SelectedIndex;
-                _canvas.Invalidate();
-            };
-            _anims[i] = anim;
-            list.Controls.Add(anim, 1, i + 1);
-
-            var scale = new NumericUpDown
-            {
-                Minimum = 50,
-                Maximum = 200,
-                Increment = 5,
-                Width = 74,
-                BackColor = Theme.InputBg,
-                ForeColor = Theme.Text,
-                Value = Math.Clamp((decimal)(cfg.Scale * 100), 50, 200),
-                Margin = new Padding(0, 6, 0, 0),
-            };
-            scale.ValueChanged += (_, _) =>
-            {
-                if (_sync) return;
-                _settings.Layout.Panels[idx].Scale = (float)scale.Value / 100f;
-                _canvas.Invalidate();
-            };
-            _scales[i] = scale;
-            list.Controls.Add(scale, 2, i + 1);
-
-            var pos = new Label
-            {
-                Text = PosText(cfg),
-                AutoSize = true,
-                ForeColor = Theme.Dim,
-                Font = Theme.Small,
-                Margin = new Padding(0, 0, 0, 4),
-            };
-            _posLabels[i] = pos;
-            list.Controls.Add(pos, 0, i + 5); // ниже строки игрока
-            list.SetColumnSpan(pos, 3);
-
-            // переопределяем индексацию строк: 1 + i*2
+            check.MouseClick += (_, _) => SelectItem(idx);
+            _playerChecks[i] = check;
+            list.Controls.Add(check);
         }
 
-        // Перестроим строки по-человечески: строка на игрока + строка позиции.
-        list.RowCount = 1 + 4 * 2;
-        for (int i = 0; i < 4; i++)
+        _killerShowCheck.Text = "Подношение киллера";
+        _killerShowCheck.Checked = L.KillerOffering.Enabled;
+        _killerShowCheck.AutoSize = true;
+        _killerShowCheck.ForeColor = Theme.Killer;
+        _killerShowCheck.BackColor = Theme.Card;
+        _killerShowCheck.FlatStyle = FlatStyle.Flat;
+        _killerShowCheck.Margin = new Padding(0, 3, 0, 3);
+        _killerShowCheck.CheckedChanged += (_, _) =>
         {
-            var check = _showChecks[i];
-            var anim = _anims[i];
-            var scale = _scales[i];
-            var pos = _posLabels[i];
-            list.Controls.Remove(check);
-            list.Controls.Remove(anim);
-            list.Controls.Remove(scale);
-            list.Controls.Remove(pos);
-            list.Controls.Add(check, 0, 1 + i * 2);
-            list.Controls.Add(anim, 1, 1 + i * 2);
-            list.Controls.Add(scale, 2, 1 + i * 2);
-            list.Controls.Add(pos, 0, 2 + i * 2);
-            list.SetColumnSpan(pos, 3);
-        }
+            if (_sync) return;
+            L.KillerOffering.Enabled = _killerShowCheck.Checked;
+            SelectItem(SelKiller);
+            RefreshKillerInfo();
+            _canvas.Invalidate();
+        };
+        _killerShowCheck.MouseClick += (_, _) => SelectItem(SelKiller);
+        list.Controls.Add(_killerShowCheck);
+
         return list;
     }
 
-    private static string PosText(PanelConfig cfg) =>
-        $"позиция: X {cfg.X * 100:0}% · Y {cfg.Y * 100:0}%";
-
-    private static Label Section(string text) => new()
+    private static void StyleZoneButton(Button b, Color accent)
     {
-        Text = text,
-        AutoSize = true,
-        Font = Theme.Section,
-        ForeColor = Theme.Accent,
-        Margin = new Padding(0, 12, 0, 6),
-    };
+        b.Width = 340;
+        b.Height = 36;
+        b.FlatStyle = FlatStyle.Flat;
+        b.BackColor = Theme.InputBg;
+        b.ForeColor = Theme.Text;
+        b.Cursor = Cursors.Hand;
+        b.Margin = new Padding(0, 2, 0, 2);
+        b.TextAlign = ContentAlignment.MiddleLeft;
+        b.Padding = new Padding(10, 0, 0, 0);
+        b.FlatAppearance.BorderColor = accent;
+    }
 
-    private static Label Hint(string text) => new()
-    {
-        Text = text,
-        AutoSize = true,
-        MaximumSize = new Size(340, 0),
-        ForeColor = Theme.Dim,
-        Font = Theme.Small,
-        Margin = new Padding(0, 2, 0, 4),
-    };
+    // ------------------------------------------------------------------ выбор и детали
 
-    private static Button SmallButton(string text, bool primary = false)
+    private void SelectItem(int item)
     {
-        var b = new Button
+        _selection = item;
+        _sync = true;
+
+        for (int i = 0; i < 4; i++)
+            _playerChecks[i].BackColor = i == item ? Color.FromArgb(52, 52, 70) : Theme.Card;
+
+        if (item == SelKiller)
         {
-            Text = text,
-            Height = 34,
-            AutoSize = false,
-            Width = primary ? 150 : 140,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = primary ? Theme.Accent : Theme.InputBg,
-            ForeColor = primary ? Color.White : Theme.Text,
-            Margin = new Padding(0, 0, 6, 4),
-            Cursor = Cursors.Hand,
+            _detailsTitle.Text = "Подношение киллера";
+            var k = L.KillerOffering;
+            _animShow.SelectedIndex = Math.Clamp(k.AnimShow, 0, AnimKind.Names.Length - 1);
+            _animHide.SelectedIndex = Math.Clamp(k.AnimHide, 0, AnimKind.Names.Length - 1);
+            _slideCombo.SelectedIndex = 0;
+            _slideCombo.Enabled = false;
+            _scaleBox.Value = Math.Clamp((decimal)(k.Scale * 100), 50, 300);
+            _scaleBox.Enabled = true;
+            _posLabel.Text = PosText(k.X, k.Y);
+        }
+        else if (item >= 0 && item < 4)
+        {
+            var p = L.Panels[item];
+            _detailsTitle.Text = p.Name + (p.Hidden ? " (скрыт)" : "");
+            _animShow.SelectedIndex = Math.Clamp(p.AnimShow, 0, AnimKind.Names.Length - 1);
+            _animHide.SelectedIndex = Math.Clamp(p.AnimHide, 0, AnimKind.Names.Length - 1);
+            _slideCombo.SelectedIndex = p.SlideFrom switch
+            {
+                "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+            };
+            _slideCombo.Enabled = true;
+            _scaleBox.Value = Math.Clamp((decimal)(p.Scale * 100), 50, 300);
+            _scaleBox.Enabled = true;
+            _posLabel.Text = PosText(p.X, p.Y);
+        }
+        else if (item == SelSurvivorsZone)
+        {
+            _detailsTitle.Text = "Область всех выживших";
+            _slideCombo.Enabled = false;
+            _scaleBox.Enabled = false;
+            _posLabel.Text = ZoneText(L.CaptLeft, L.CaptTop, L.CaptWidth, L.CaptHeight);
+        }
+        else if (item == SelKillerZone)
+        {
+            _detailsTitle.Text = "Область подношения киллера";
+            _slideCombo.Enabled = false;
+            _scaleBox.Enabled = false;
+            var k = L.KillerOffering;
+            _posLabel.Text = ZoneText(k.CaptLeft, k.CaptTop, k.CaptWidth, k.CaptHeight);
+        }
+        else
+        {
+            _detailsTitle.Text = "ничего не выбрано";
+            _posLabel.Text = "";
+        }
+
+        _sync = false;
+        _canvas.Invalidate();
+    }
+
+    private void ApplyDetails()
+    {
+        if (_sync || _selection == SelNone || _selection == SelSurvivorsZone || _selection == SelKillerZone)
+            return;
+
+        int animShow = Math.Max(0, _animShow.SelectedIndex);
+        int animHide = Math.Max(0, _animHide.SelectedIndex);
+        string slide = _slideCombo.SelectedIndex switch
+        {
+            1 => "bottom", 2 => "left", 3 => "right", _ => "top",
         };
-        b.FlatAppearance.BorderColor = primary ? Theme.Accent : Color.FromArgb(70, 70, 90);
-        return b;
+        float scale = (float)_scaleBox.Value / 100f;
+
+        if (_selection == SelKiller)
+        {
+            var k = L.KillerOffering;
+            k.AnimShow = animShow;
+            k.AnimHide = animHide;
+            k.Scale = scale;
+        }
+        else
+        {
+            var p = L.Panels[_selection];
+            p.AnimShow = animShow;
+            p.AnimHide = animHide;
+            p.SlideFrom = slide;
+            p.Scale = scale;
+        }
+        _canvas.Invalidate();
+    }
+
+    private string PosText(float x, float y) =>
+        $"позиция: X {x * _imgW:0} px ({x * 100:0.0}%) · Y {y * _imgH:0} px ({y * 100:0.0}%)";
+
+    private string ZoneText(float x, float y, float w, float h) =>
+        $"зона: X {x * _imgW:0} px ({x * 100:0.0}%) · Y {y * _imgH:0} px ({y * 100:0.0}%) · " +
+        $"{w * _imgW:0}×{h * _imgH:0} px";
+
+    private void RefreshKillerInfo()
+    {
+        var k = L.KillerOffering;
+        _killerInfo.Text = k.Enabled
+            ? $"Включено: зона {k.CaptWidth * 100:0.0}% × {k.CaptHeight * 100:0.0}% экрана."
+            : "Выключено: подношение не считывается.";
     }
 
     // ------------------------------------------------------------------ профили
@@ -384,32 +461,28 @@ public sealed class LayoutEditorForm : Form
     {
         if (_sync || _profileCombo.SelectedItem is not string name)
             return;
-
         var layout = LayoutProfiles.Load(name);
         if (layout == null)
             return;
 
-        ReplaceLayout(layout);
-        _settings.ActiveLayout = name;
-        _canvas.Invalidate();
-        UpdateStatus($"Профиль «{name}» загружен.");
-    }
-
-    private void ReplaceLayout(LayoutSettings layout)
-    {
         _settings.Layout = layout;
+        _settings.Layout.Normalize();
+        _settings.ActiveLayout = name;
+
         _sync = true;
         for (int i = 0; i < 4; i++)
         {
-            var cfg = _settings.Layout.Panels[i];
-            _showChecks[i].Text = cfg.Name;
-            _showChecks[i].Checked = !cfg.Hidden;
-            _anims[i].SelectedIndex = Math.Clamp(cfg.Animation, 0, 2);
-            _scales[i].Value = Math.Clamp((decimal)(cfg.Scale * 100), 50, 200);
-            _posLabels[i].Text = PosText(cfg);
+            _playerChecks[i].Text = L.Panels[i].Name;
+            _playerChecks[i].Checked = !L.Panels[i].Hidden;
         }
+        _killerShowCheck.Checked = L.KillerOffering.Enabled;
         _sync = false;
+
+        RefreshKillerInfo();
         RestoreZoneFromLayout();
+        SelectItem(_selection);
+        _canvas.Invalidate();
+        UpdateStatus($"Профиль «{name}» загружен.");
     }
 
     private void SaveAsProfile()
@@ -419,7 +492,7 @@ public sealed class LayoutEditorForm : Form
             return;
 
         name = name.Trim();
-        LayoutProfiles.Save(name, _settings.Layout.Clone());
+        LayoutProfiles.Save(name, L.Clone());
         _settings.ActiveLayout = name;
         ReloadProfiles();
         UpdateStatus($"Профиль «{name}» сохранён.");
@@ -435,16 +508,21 @@ public sealed class LayoutEditorForm : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        var res = MessageBox.Show(this, $"Удалить профиль «{name}»?", "Редактор раскладки",
-            MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-        if (res != DialogResult.Yes)
+        if (MessageBox.Show(this, $"Удалить профиль «{name}»?", "Редактор раскладки",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
+
         LayoutProfiles.Delete(name);
         _settings.ActiveLayout = LayoutProfiles.BaseName;
         ReloadProfiles();
         var baseLayout = LayoutProfiles.Load(LayoutProfiles.BaseName);
         if (baseLayout != null)
-            ReplaceLayout(baseLayout);
+        {
+            _settings.Layout = baseLayout;
+            _settings.Layout.Normalize();
+        }
+        RestoreZoneFromLayout();
+        SelectItem(_selection);
         _canvas.Invalidate();
     }
 
@@ -469,7 +547,7 @@ public sealed class LayoutEditorForm : Form
 
     private void OpenPng()
     {
-        using var ofd = new OpenFileDialog
+        var ofd = new OpenFileDialog
         {
             Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|Все файлы|*.*",
             Title = "Открыть скриншот с открытым Tab",
@@ -488,7 +566,6 @@ public sealed class LayoutEditorForm : Form
 
     private void CaptureScreen()
     {
-        var wasZone = _zoneMode;
         CancelZoneMode(silent: true);
         Hide();
         Application.DoEvents();
@@ -507,7 +584,7 @@ public sealed class LayoutEditorForm : Form
             }
             SetImage(frame, w, h);
             SaveSourceCopy();
-            UpdateStatus("Экран снят. Нажмите «Выделить зону» и обведите строки игроков.");
+            UpdateStatus("Экран снят. Выделите область выживших и (при необходимости) подношения.");
         }
         catch (Exception ex)
         {
@@ -518,7 +595,6 @@ public sealed class LayoutEditorForm : Form
         {
             Show();
             Activate();
-            if (wasZone) { /* остаёмся в обычном режиме, чтобы случайно не нарисовать */ }
         }
     }
 
@@ -527,8 +603,7 @@ public sealed class LayoutEditorForm : Form
         try
         {
             using var bmp = new Bitmap(path);
-            int w = bmp.Width, h = bmp.Height;
-            SetImage(BitsFromBitmap(bmp), w, h);
+            SetImage(BitsFromBitmap(bmp), bmp.Width, bmp.Height);
         }
         catch (Exception ex)
         {
@@ -571,21 +646,16 @@ public sealed class LayoutEditorForm : Form
         _imgW = w;
         _imgH = h;
 
-        RestoreZoneFromLayout();
         FitZoom();
+        // Пиксельные подписи зависят от размера снимка — обновляем их сразу.
+        RefreshPositionLabel();
         _canvas.Invalidate();
     }
 
+    /// <summary>Актуализирует пиксельные подписи после загрузки снимка.</summary>
     private void RestoreZoneFromLayout()
     {
-        var L = _settings.Layout;
-        if (L.CaptWidth > 0.001f && L.CaptHeight > 0.001f && _imgW > 0)
-        {
-            _captureRect = new Rectangle(
-                (int)(L.CaptLeft * _imgW), (int)(L.CaptTop * _imgH),
-                Math.Max(1, (int)(L.CaptWidth * _imgW)),
-                Math.Max(1, (int)(L.CaptHeight * _imgH)));
-        }
+        SelectItem(_selection);
     }
 
     private void FitZoom()
@@ -624,27 +694,56 @@ public sealed class LayoutEditorForm : Form
         (p.X - _offset.X) / _zoom,
         (p.Y - _offset.Y) / _zoom);
 
-    private (float W, float H) BasePanelSize()
-    {
-        if (_captureRect is { } cap && cap.Width > 10 && cap.Height > 10)
-            return (cap.Width, cap.Height / Math.Max(1, _settings.Layout.Rows));
-        return (_imgW * 0.25f, _imgH * 0.09f);
-    }
-
-    private RectangleF PanelRectImage(int i)
-    {
-        var cfg = _settings.Layout.Panels[i];
-        var (bw, bh) = BasePanelSize();
-        float w = bw * cfg.Scale;
-        float h = bh * cfg.Scale;
-        float cx = cfg.X * _imgW;
-        float cy = cfg.Y * _imgH;
-        return new RectangleF(cx - w / 2f, cy - h / 2f, w, h);
-    }
-
     private RectangleF ToCanvas(RectangleF r) => new(
         _offset.X + r.X * _zoom, _offset.Y + r.Y * _zoom,
         r.Width * _zoom, r.Height * _zoom);
+
+    private RectangleF SurvivorsZoneImage() => new(
+        L.CaptLeft * _imgW, L.CaptTop * _imgH,
+        L.CaptWidth * _imgW, L.CaptHeight * _imgH);
+
+    private RectangleF KillerZoneImage()
+    {
+        var k = L.KillerOffering;
+        return new RectangleF(k.CaptLeft * _imgW, k.CaptTop * _imgH,
+            k.CaptWidth * _imgW, k.CaptHeight * _imgH);
+    }
+
+    private (float W, float H) BasePanelSize(int item)
+    {
+        if (item == SelKiller)
+        {
+            var k = L.KillerOffering;
+            return (Math.Max(6f, k.CaptWidth * _imgW), Math.Max(6f, k.CaptHeight * _imgH));
+        }
+        var zone = SurvivorsZoneImage();
+        return (Math.Max(6f, zone.Width), Math.Max(6f, zone.Height / Math.Max(1, L.Rows)));
+    }
+
+    private RectangleF PanelRectImage(int item)
+    {
+        float scale;
+        float x, y;
+        if (item == SelKiller)
+        {
+            var k = L.KillerOffering;
+            scale = k.Scale;
+            x = k.X;
+            y = k.Y;
+        }
+        else
+        {
+            var p = L.Panels[item];
+            scale = p.Scale;
+            x = p.X;
+            y = p.Y;
+        }
+
+        var (bw, bh) = BasePanelSize(item);
+        float w = bw * scale;
+        float h = bh * scale;
+        return new RectangleF(x * _imgW - w / 2f, y * _imgH - h / 2f, w, h);
+    }
 
     private static RectangleF HandleRect(RectangleF canvasRect) => new(
         canvasRect.Right - 7, canvasRect.Bottom - 7, 14, 14);
@@ -668,104 +767,155 @@ public sealed class LayoutEditorForm : Form
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.DrawImage(_image, _offset.X, _offset.Y, _imgW * _zoom, _imgH * _zoom);
 
-        if (_captureRect is { } cr)
+        // Области.
+        DrawZone(g, SurvivorsZoneImage(), Theme.Warn, "Область всех выживших", _selection == SelSurvivorsZone);
+        if (L.KillerOffering.Enabled || L.KillerOffering.CaptWidth > 0.001f)
+            DrawZone(g, KillerZoneImage(), Theme.Killer, "Подношение киллера", _selection == SelKillerZone);
+
+        // Панели игроков.
+        for (int i = 0; i < 4; i++)
+            DrawPanel(g, i);
+
+        // Подношение киллера как объект вывода.
+        if (L.KillerOffering.Enabled)
+            DrawPanel(g, SelKiller);
+    }
+
+    private void DrawZone(Graphics g, RectangleF imgRect, Color color, string title, bool selected)
+    {
+        if (imgRect.Width < 1 || imgRect.Height < 1)
+            return;
+        var r = ToCanvas(imgRect);
+        using var pen = new Pen(color, selected ? 2.4f : 1.6f) { DashStyle = DashStyle.Dash };
+        g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+        using var brush = new SolidBrush(Color.FromArgb(26, color));
+        g.FillRectangle(brush, r);
+        using var font = new Font("Segoe UI", 9f);
+        g.DrawString(title, font, new SolidBrush(color), r.X + 4, Math.Max(0, r.Y - 18));
+        if (selected)
         {
-            var r = new RectangleF(
-                _offset.X + cr.X * _zoom, _offset.Y + cr.Y * _zoom,
-                cr.Width * _zoom, cr.Height * _zoom);
-            using var pen = new Pen(Theme.Warn, 2f) { DashStyle = DashStyle.Dash };
-            g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
-            using var brush = new SolidBrush(Color.FromArgb(30, 255, 190, 90));
-            g.FillRectangle(brush, r);
-            using var font = new Font("Segoe UI", 9f);
-            g.DrawString("Зона строк Tab", font, new SolidBrush(Theme.Warn), r.X + 4, Math.Max(0, r.Y - 18));
-        }
-
-        for (int i = 0; i < _settings.Layout.Panels.Count; i++)
-        {
-            var cfg = _settings.Layout.Panels[i];
-            var imgRect = PanelRectImage(i);
-            var sr = ToCanvas(imgRect);
-
-            if (cfg.Hidden)
-            {
-                using var penH = new Pen(Color.FromArgb(120, 120, 140), 1f) { DashStyle = DashStyle.Dot };
-                g.DrawRectangle(penH, sr.X, sr.Y, sr.Width, sr.Height);
-                using var fontH = new Font("Segoe UI", 8.5f);
-                g.DrawString($"{cfg.Name} · скрыт", fontH,
-                    new SolidBrush(Color.FromArgb(150, 150, 170)), sr.X + 4, sr.Y + 2);
-                continue;
-            }
-
-            // Превью кропа строки игрока.
-            if (_captureRect is { } cap && cap.Width > 10 && cap.Height > 10 && i < _settings.Layout.Rows)
-            {
-                int step = Math.Max(1, cap.Height / Math.Max(1, _settings.Layout.Rows));
-                var srcRow = new Rectangle(cap.X, cap.Y + i * step, cap.Width, step);
-                srcRow.Intersect(new Rectangle(0, 0, _imgW, _imgH));
-                if (srcRow.Width > 2 && srcRow.Height > 2)
-                {
-                    using var clipped = new Bitmap(srcRow.Width, srcRow.Height,
-                        System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                    using (var gc = Graphics.FromImage(clipped))
-                        gc.DrawImage(_image, new Rectangle(0, 0, srcRow.Width, srcRow.Height),
-                            srcRow, GraphicsUnit.Pixel);
-                    g.DrawImage(clipped, sr);
-                }
-            }
-            else
-            {
-                using var brush = new SolidBrush(Color.FromArgb(120, 60, 60, 90));
-                g.FillRectangle(brush, sr);
-            }
-
-            bool sel = i == _selected;
-            using var pen = new Pen(sel ? Theme.Ok : Theme.Accent, sel ? 2f : 1.5f);
-            g.DrawRectangle(pen, sr.X, sr.Y, sr.Width, sr.Height);
-            if (sel)
-            {
-                var h = HandleRect(sr);
-                using var brushHandle = new SolidBrush(Theme.Ok);
-                g.FillRectangle(brushHandle, h);
-            }
-
-            using var font = new Font("Segoe UI", 8.5f);
-            g.DrawString($"{cfg.Name} · {AnimName(cfg.Animation)}",
-                font, Brushes.White, sr.X + 4, sr.Y + 2);
+            var h = HandleRect(r);
+            using var hb = new SolidBrush(color);
+            g.FillRectangle(hb, h);
         }
     }
 
-    private static string AnimName(int a) => a switch
+    private void DrawPanel(Graphics g, int item)
     {
-        1 => "Slide", 2 => "Pop", _ => "Fade",
-    };
+        bool hidden = item == SelKiller ? !L.KillerOffering.Enabled : L.Panels[item].Hidden;
+        string name = item == SelKiller ? "Подношение киллера" : L.Panels[item].Name;
+        int animShow = item == SelKiller ? L.KillerOffering.AnimShow : L.Panels[item].AnimShow;
 
-    // ------------------------------------------------------------------ мышь
+        var imgRect = PanelRectImage(item);
+        var sr = ToCanvas(imgRect);
 
-    private void ToggleZoneMode()
+        if (hidden)
+        {
+            using var penH = new Pen(Color.FromArgb(110, 110, 130), 1f) { DashStyle = DashStyle.Dot };
+            g.DrawRectangle(penH, sr.X, sr.Y, sr.Width, sr.Height);
+            using var fontH = new Font("Segoe UI", 8.5f);
+            g.DrawString($"{name} · скрыт", fontH,
+                new SolidBrush(Color.FromArgb(150, 150, 170)), sr.X + 4, sr.Y + 2);
+            return;
+        }
+
+        // Превью кропа.
+        Bitmap? crop = TryCrop(item);
+        if (crop != null)
+        {
+            using (crop)
+                g.DrawImage(crop, sr);
+        }
+        else
+        {
+            using var brush = new SolidBrush(Color.FromArgb(120, 60, 60, 90));
+            g.FillRectangle(brush, sr);
+        }
+
+        bool sel = _selection == item;
+        using var pen = new Pen(sel ? Theme.Ok : Theme.Accent, sel ? 2f : 1.4f);
+        g.DrawRectangle(pen, sr.X, sr.Y, sr.Width, sr.Height);
+        if (sel)
+        {
+            var h = HandleRect(sr);
+            using var hb = new SolidBrush(Theme.Ok);
+            g.FillRectangle(hb, h);
+        }
+
+        using var font = new Font("Segoe UI", 8.5f);
+        g.DrawString($"{name} · {AnimKind.Name(animShow)}",
+            font, Brushes.White, sr.X + 4, sr.Y + 2);
+    }
+
+    private Bitmap? TryCrop(int item)
     {
-        _zoneMode = !_zoneMode;
-        _btnZone.BackColor = _zoneMode ? Theme.Warn : Theme.InputBg;
-        _btnZone.ForeColor = _zoneMode ? Color.Black : Theme.Text;
-        _btnZone.Text = _zoneMode ? "Обведите зону… (Esc)" : "Выделить зону";
-        _canvas.Cursor = _zoneMode ? Cursors.Cross : Cursors.Default;
-        UpdateStatus(_zoneMode
-            ? "Режим зоны: зажмите и растяните рамку вокруг строк игроков."
-            : "Обычный режим: тяните панель, угол — масштаб.");
+        if (_image == null || _imgW <= 0 || _imgH <= 0)
+            return null;
+
+        Rectangle src;
+        if (item == SelKiller)
+        {
+            var z = KillerZoneImage();
+            src = new Rectangle((int)z.X, (int)z.Y, (int)z.Width, (int)z.Height);
+        }
+        else
+        {
+            var z = SurvivorsZoneImage();
+            int step = Math.Max(1, (int)(z.Height / Math.Max(1, L.Rows)));
+            src = new Rectangle((int)z.X, (int)(z.Y + item * step), (int)z.Width, step);
+        }
+        src.Intersect(new Rectangle(0, 0, _imgW, _imgH));
+        if (src.Width < 2 || src.Height < 2)
+            return null;
+
+        var bmp = new Bitmap(src.Width, src.Height,
+            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+            g.DrawImage(_image, new Rectangle(0, 0, src.Width, src.Height), src, GraphicsUnit.Pixel);
+        return bmp;
+    }
+
+    // ------------------------------------------------------------------ мышь и клавиши
+
+    private void ToggleZoneMode(int target)
+    {
+        if (_zoneMode && _zoneTarget == target)
+        {
+            CancelZoneMode();
+            return;
+        }
+
+        CancelZoneMode(silent: true);
+        _zoneMode = true;
+        _zoneTarget = target;
+
+        var btn = target == SelKillerZone ? _btnZoneKiller : _btnZoneSurvivors;
+        btn.Text = "Обведите область на снимке… (Esc)";
+        btn.BackColor = target == SelKillerZone ? Theme.Killer : Theme.Warn;
+        btn.ForeColor = Color.Black;
+        _canvas.Cursor = Cursors.Cross;
+        UpdateStatus("Режим области: зажмите и растяните рамку.");
     }
 
     private void CancelZoneMode(bool silent = false)
     {
-        if (!_zoneMode)
+        if (!_zoneMode && !_drawingZone)
             return;
         _zoneMode = false;
         _drawingZone = false;
-        _btnZone.BackColor = Theme.InputBg;
-        _btnZone.ForeColor = Theme.Text;
-        _btnZone.Text = "Выделить зону";
+        _zoneTarget = -1;
+
+        _btnZoneSurvivors.Text = "Выделить область выживших";
+        _btnZoneSurvivors.BackColor = Theme.InputBg;
+        _btnZoneSurvivors.ForeColor = Theme.Text;
+
+        _btnZoneKiller.Text = "Выделить область подношения";
+        _btnZoneKiller.BackColor = Theme.InputBg;
+        _btnZoneKiller.ForeColor = Theme.Text;
+
         _canvas.Cursor = Cursors.Default;
         if (!silent)
-            UpdateStatus("Режим зоны отменён.");
+            UpdateStatus("Режим области отменён.");
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -775,7 +925,83 @@ public sealed class LayoutEditorForm : Form
             CancelZoneMode();
             return true;
         }
+
+        Keys key = keyData & Keys.KeyCode;
+        if (key is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+        {
+            int step = (keyData & Keys.Modifiers).HasFlag(Keys.Shift) ? 10 : 1;
+            int dx = key == Keys.Left ? -step : key == Keys.Right ? step : 0;
+            int dy = key == Keys.Up ? -step : key == Keys.Down ? step : 0;
+            if (MoveSelection(dx, dy))
+                return true;
+        }
+
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private bool MoveSelection(int dxPx, int dyPx)
+    {
+        if (_selection == SelNone || _imgW <= 0)
+            return false;
+
+        float fx = (float)dxPx / _imgW;
+        float fy = (float)dyPx / _imgH;
+
+        if (_selection == SelSurvivorsZone)
+        {
+            L.CaptLeft = Math.Clamp(L.CaptLeft + fx, 0f, 1f);
+            L.CaptTop = Math.Clamp(L.CaptTop + fy, 0f, 1f);
+        }
+        else if (_selection == SelKillerZone)
+        {
+            var k = L.KillerOffering;
+            k.CaptLeft = Math.Clamp(k.CaptLeft + fx, 0f, 1f);
+            k.CaptTop = Math.Clamp(k.CaptTop + fy, 0f, 1f);
+        }
+        else if (_selection == SelKiller)
+        {
+            var k = L.KillerOffering;
+            k.X = Math.Clamp(k.X + fx, 0f, 1f);
+            k.Y = Math.Clamp(k.Y + fy, 0f, 1f);
+        }
+        else
+        {
+            var p = L.Panels[_selection];
+            p.X = Math.Clamp(p.X + fx, 0f, 1f);
+            p.Y = Math.Clamp(p.Y + fy, 0f, 1f);
+        }
+
+        RefreshPositionLabel();
+        _canvas.Invalidate();
+        return true;
+    }
+
+    private void RefreshPositionLabel()
+    {
+        if (_selection == SelNone)
+        {
+            _posLabel.Text = "";
+            return;
+        }
+        if (_selection == SelSurvivorsZone)
+        {
+            _posLabel.Text = ZoneText(L.CaptLeft, L.CaptTop, L.CaptWidth, L.CaptHeight);
+            return;
+        }
+        if (_selection == SelKillerZone)
+        {
+            var k = L.KillerOffering;
+            _posLabel.Text = ZoneText(k.CaptLeft, k.CaptTop, k.CaptWidth, k.CaptHeight);
+            return;
+        }
+        if (_selection == SelKiller)
+        {
+            var k = L.KillerOffering;
+            _posLabel.Text = PosText(k.X, k.Y);
+            return;
+        }
+        var p = L.Panels[_selection];
+        _posLabel.Text = PosText(p.X, p.Y);
     }
 
     private void CanvasMouseDown(object? sender, MouseEventArgs e)
@@ -783,44 +1009,115 @@ public sealed class LayoutEditorForm : Form
         if (_image == null || e.Button != MouseButtons.Left)
             return;
 
-        if (_zoneMode)
+        if (_zoneMode && _zoneTarget >= 0)
         {
             _drawingZone = true;
             var p = ToImage(e.Location);
-            _captureRect = new Rectangle((int)p.X, (int)p.Y, 1, 1);
+            var rect = new Rectangle((int)p.X, (int)p.Y, 1, 1);
+            SetZone(_zoneTarget, rect);
             return;
         }
 
-        // Выбор панели / маркер масштаба / перемещение.
-        for (int i = 0; i < _settings.Layout.Panels.Count; i++)
+        // Маркер выбранного объекта.
+        if (_selection != SelNone)
         {
-            var cfg = _settings.Layout.Panels[i];
-            if (cfg.Hidden)
-                continue;
-            var sr = ToCanvas(PanelRectImage(i));
-            var handle = HandleRect(sr);
-
-            if (i == _selected && handle.Contains(e.Location))
+            var selRect = _selection == SelSurvivorsZone ? ToCanvas(SurvivorsZoneImage())
+                : _selection == SelKillerZone ? ToCanvas(KillerZoneImage())
+                : ToCanvas(PanelRectImage(_selection));
+            if (_selection != SelSurvivorsZone && _selection != SelKillerZone
+                && HandleRect(selRect).Contains(e.Location))
             {
                 _dragMode = 2;
                 _dragStart = e.Location;
-                _dragScaleStart = cfg.Scale;
-                return;
-            }
-            if (sr.Contains(e.Location))
-            {
-                _selected = i;
-                _dragMode = 1;
-                _dragStart = e.Location;
-                _dragPanelStart = new PointF(cfg.X, cfg.Y);
-                _canvas.Cursor = Cursors.SizeAll;
-                _canvas.Invalidate();
+                _dragScaleStart = _selection == SelKiller
+                    ? L.KillerOffering.Scale
+                    : L.Panels[_selection].Scale;
                 return;
             }
         }
 
-        _selected = -1;
-        _canvas.Invalidate();
+        // Панели (сверху зон).
+        for (int i = 3; i >= 0; i--)
+        {
+            if (L.Panels[i].Hidden && _selection != i)
+                continue;
+            if (ToCanvas(PanelRectImage(i)).Contains(e.Location))
+            {
+                SelectItem(i);
+                StartDragMove(e);
+                return;
+            }
+        }
+        if (L.KillerOffering.Enabled && ToCanvas(PanelRectImage(SelKiller)).Contains(e.Location))
+        {
+            SelectItem(SelKiller);
+            StartDragMove(e);
+            return;
+        }
+
+        // Зоны.
+        if (ToCanvas(SurvivorsZoneImage()).Contains(e.Location))
+        {
+            SelectItem(SelSurvivorsZone);
+            StartDragZone(e, SelSurvivorsZone);
+            return;
+        }
+        if (ToCanvas(KillerZoneImage()).Contains(e.Location))
+        {
+            SelectItem(SelKillerZone);
+            StartDragZone(e, SelKillerZone);
+            return;
+        }
+
+        SelectItem(SelNone);
+    }
+
+    private void StartDragMove(MouseEventArgs e)
+    {
+        _dragMode = 1;
+        _dragStart = e.Location;
+        _dragPosStart = _selection == SelKiller
+            ? new PointF(L.KillerOffering.X, L.KillerOffering.Y)
+            : new PointF(L.Panels[_selection].X, L.Panels[_selection].Y);
+        _canvas.Cursor = Cursors.SizeAll;
+    }
+
+    private void StartDragZone(MouseEventArgs e, int zone)
+    {
+        _dragMode = 3;
+        _dragStart = e.Location;
+        _dragRectStart = zone == SelSurvivorsZone
+            ? Rectangle.Round(SurvivorsZoneImage())
+            : Rectangle.Round(KillerZoneImage());
+        _canvas.Cursor = Cursors.SizeAll;
+    }
+
+    private void SetZone(int zone, Rectangle imgRect)
+    {
+        float l = Math.Clamp((float)imgRect.X / _imgW, 0f, 1f);
+        float t = Math.Clamp((float)imgRect.Y / _imgH, 0f, 1f);
+        float w = Math.Clamp((float)imgRect.Width / _imgW, 0.002f, 1f - l);
+        float h = Math.Clamp((float)imgRect.Height / _imgH, 0.002f, 1f - t);
+
+        if (zone == SelSurvivorsZone)
+        {
+            L.CaptLeft = l;
+            L.CaptTop = t;
+            L.CaptWidth = w;
+            L.CaptHeight = h;
+            float step = h / Math.Max(1, L.Rows);
+            L.RowStepFrac = step;
+            L.RowHeightFrac = step * 0.89f;
+        }
+        else
+        {
+            var k = L.KillerOffering;
+            k.CaptLeft = l;
+            k.CaptTop = t;
+            k.CaptWidth = w;
+            k.CaptHeight = h;
+        }
+        RefreshPositionLabel();
     }
 
     private void CanvasMouseMove(object? sender, MouseEventArgs e)
@@ -828,44 +1125,79 @@ public sealed class LayoutEditorForm : Form
         if (_image == null)
             return;
 
-        if (_drawingZone && _captureRect is { } cr)
+        if (_drawingZone && _zoneTarget >= 0)
         {
-            var p = ToImage(e.Location);
-            int x = Math.Min(cr.X, (int)p.X);
-            int y = Math.Min(cr.Y, (int)p.Y);
-            _captureRect = new Rectangle(x, y,
-                Math.Abs(cr.X - (int)p.X), Math.Abs(cr.Y - (int)p.Y));
+            var start = _zoneTarget == SelSurvivorsZone
+                ? Rectangle.Round(SurvivorsZoneImage())
+                : Rectangle.Round(KillerZoneImage());
+            var (lx, ty, w, h) = ZoneStartValues;
+            var cur = ToImage(e.Location);
+            int x = Math.Min(lx, (int)cur.X);
+            int y = Math.Min(ty, (int)cur.Y);
+            var rect = new Rectangle(x, y, Math.Abs(lx - (int)cur.X), Math.Abs(ty - (int)cur.Y));
+            SetZone(_zoneTarget, rect);
             _canvas.Invalidate();
             return;
         }
 
-        if (_dragMode == 1 && _selected >= 0)
+        if (_dragMode == 1 && _selection != SelNone)
         {
-            var cfg = _settings.Layout.Panels[_selected];
             var start = ToImage(_dragStart);
             var cur = ToImage(e.Location);
-            cfg.X = Math.Clamp(_dragPanelStart.X + (cur.X - start.X) / _imgW, 0f, 1f);
-            cfg.Y = Math.Clamp(_dragPanelStart.Y + (cur.Y - start.Y) / _imgH, 0f, 1f);
-            _posLabels[_selected].Text = PosText(cfg);
+            float fx = (cur.X - start.X) / _imgW;
+            float fy = (cur.Y - start.Y) / _imgH;
+
+            if (_selection == SelKiller)
+            {
+                L.KillerOffering.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
+                L.KillerOffering.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
+            }
+            else
+            {
+                var p = L.Panels[_selection];
+                p.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
+                p.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
+            }
+            RefreshPositionLabel();
             _canvas.Invalidate();
             return;
         }
 
-        if (_dragMode == 2 && _selected >= 0)
+        if (_dragMode == 3 && _selection is SelSurvivorsZone or SelKillerZone)
         {
-            var cfg = _settings.Layout.Panels[_selected];
-            var (bw, _) = BasePanelSize();
-            float cur = ToImage(e.Location).X - (cfg.X * _imgW - bw * _dragScaleStart / 2f);
-            float scale = Math.Clamp(cur / Math.Max(1f, bw), 0.5f, 2f);
-            cfg.Scale = scale;
+            var start = ToImage(_dragStart);
+            var cur = ToImage(e.Location);
+            int dx = (int)(cur.X - start.X);
+            int dy = (int)(cur.Y - start.Y);
+
+            var baseRect = _dragRectStart;
+            int nx = Math.Clamp(baseRect.X + dx, 0, Math.Max(0, _imgW - baseRect.Width));
+            int ny = Math.Clamp(baseRect.Y + dy, 0, Math.Max(0, _imgH - baseRect.Height));
+            SetZone(_selection, new Rectangle(nx, ny, baseRect.Width, baseRect.Height));
+            _canvas.Invalidate();
+            return;
+        }
+
+        if (_dragMode == 2 && _selection is not (SelNone or SelSurvivorsZone or SelKillerZone))
+        {
+            var p = ToImage(e.Location);
+            var rect = PanelRectImage(_selection);
+            float baseW = BasePanelSize(_selection).W;
+            float scale = Math.Clamp((p.X - rect.X) / Math.Max(1f, baseW), 0.5f, 3f);
+
+            if (_selection == SelKiller)
+                L.KillerOffering.Scale = scale;
+            else
+                L.Panels[_selection].Scale = scale;
+
             _sync = true;
-            _scales[_selected].Value = Math.Clamp((decimal)(scale * 100), 50, 200);
+            _scaleBox.Value = Math.Clamp((decimal)(scale * 100), 50, 300);
             _sync = false;
             _canvas.Invalidate();
             return;
         }
 
-        // Курсор по контексту.
+        // Курсор.
         if (_zoneMode)
         {
             _canvas.Cursor = Cursors.Cross;
@@ -873,24 +1205,30 @@ public sealed class LayoutEditorForm : Form
         }
 
         Cursor want = Cursors.Default;
-        for (int i = 0; i < _settings.Layout.Panels.Count; i++)
+        for (int i = 0; i < 4; i++)
         {
-            if (_settings.Layout.Panels[i].Hidden)
-                continue;
-            var sr = ToCanvas(PanelRectImage(i));
-            if (i == _selected && HandleRect(sr).Contains(e.Location))
-            {
-                want = Cursors.SizeNWSE;
-                break;
-            }
-            if (sr.Contains(e.Location))
-            {
-                want = Cursors.SizeAll;
-                break;
-            }
+            if (L.Panels[i].Hidden) continue;
+            if (ToCanvas(PanelRectImage(i)).Contains(e.Location)) { want = Cursors.SizeAll; break; }
         }
+        if (L.KillerOffering.Enabled && want == Cursors.Default
+            && ToCanvas(PanelRectImage(SelKiller)).Contains(e.Location))
+            want = Cursors.SizeAll;
+        if (want == Cursors.Default
+            && (ToCanvas(SurvivorsZoneImage()).Contains(e.Location)
+                || ToCanvas(KillerZoneImage()).Contains(e.Location)))
+            want = Cursors.Hand;
+
         if (_canvas.Cursor != want)
             _canvas.Cursor = want;
+    }
+
+    private (int X, int Y, int W, int H) ZoneStartValues
+    {
+        get
+        {
+            var r = _zoneTarget == SelKillerZone ? KillerZoneImage() : SurvivorsZoneImage();
+            return ((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height);
+        }
     }
 
     private void CanvasMouseUp(object? sender, MouseEventArgs e)
@@ -898,15 +1236,15 @@ public sealed class LayoutEditorForm : Form
         if (_drawingZone)
         {
             _drawingZone = false;
-            if (_captureRect is { } cr && cr.Width > 10 && cr.Height > 10)
+            var target = _zoneTarget;
+            CancelZoneMode(silent: true);
+            if (target >= 0)
             {
-                CancelZoneMode(silent: true);
-                UpdateStatus("Зона захвата задана. Проверьте панели и сохраните.");
-            }
-            else
-            {
-                _captureRect = null;
-                UpdateStatus("Слишком маленькая зона — обведите ещё раз.");
+                SelectItem(target);
+                var r = target == SelSurvivorsZone ? SurvivorsZoneImage() : KillerZoneImage();
+                UpdateStatus(r.Width > 10 && r.Height > 10
+                    ? "Область задана."
+                    : "Слишком маленькая область — обведите ещё раз.");
             }
             _canvas.Invalidate();
         }
@@ -921,26 +1259,19 @@ public sealed class LayoutEditorForm : Form
 
     private void SaveAndClose()
     {
-        if (_captureRect is not { } cr || cr.Width < 10 || cr.Height < 10)
+        if (L.CaptWidth < 0.01f || L.CaptHeight < 0.01f)
         {
-            MessageBox.Show(this, "Сначала задайте зону: «Выделить зону» и обведите строки игроков.",
+            MessageBox.Show(this, "Сначала выделите область всех выживших: «Выделить область выживших».",
                 "Редактор раскладки", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
-        var L = _settings.Layout;
-        L.CaptLeft = (float)cr.X / _imgW;
-        L.CaptTop = (float)cr.Y / _imgH;
-        L.CaptWidth = (float)cr.Width / _imgW;
-        L.CaptHeight = (float)cr.Height / _imgH;
         L.Rows = 4;
-
         float step = L.CaptHeight / L.Rows;
         L.RowStepFrac = step;
         L.RowHeightFrac = step * 0.89f;
         L.Normalize();
 
-        // Сохраняем в активный профиль и в конфиг приложения.
         string active = string.IsNullOrWhiteSpace(_settings.ActiveLayout)
             ? LayoutProfiles.BaseName
             : _settings.ActiveLayout;
@@ -957,6 +1288,58 @@ public sealed class LayoutEditorForm : Form
         if (disposing)
             _image?.Dispose();
         base.Dispose(disposing);
+    }
+
+    private static Label Section(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Font = Theme.Section,
+        ForeColor = Theme.Accent,
+        Margin = new Padding(0, 12, 0, 6),
+    };
+
+    private static Label Hint(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        MaximumSize = new Size(360, 0),
+        ForeColor = Theme.Dim,
+        Font = Theme.Small,
+        Margin = new Padding(0, 2, 0, 4),
+    };
+
+    private static FlowLayoutPanel FieldRow(string label, Control input)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+        row.Controls.Add(new Label
+        {
+            Text = label,
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Width = 100,
+            Margin = new Padding(0, 6, 6, 0),
+        });
+        row.Controls.Add(input);
+        return row;
+    }
+
+    private static Button SmallButton(string text, bool primary = false)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Height = 34,
+            AutoSize = false,
+            Width = primary ? 150 : 130,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = primary ? Theme.Accent : Theme.InputBg,
+            ForeColor = primary ? Color.White : Theme.Text,
+            Margin = new Padding(0, 0, 6, 4),
+            Cursor = Cursors.Hand,
+        };
+        b.FlatAppearance.BorderColor = primary ? Theme.Accent : Color.FromArgb(70, 70, 90);
+        return b;
     }
 
     /// <summary>Мини-диалог ввода имени профиля.</summary>
@@ -977,51 +1360,24 @@ public sealed class LayoutEditorForm : Form
                 MinimizeBox = false,
             };
 
-            var label = new Label
-            {
-                Text = caption,
-                AutoSize = true,
-                Left = 16,
-                Top = 14,
-                ForeColor = Theme.Text,
-            };
-
+            var label = new Label { Text = caption, AutoSize = true, Left = 16, Top = 14, ForeColor = Theme.Text };
             var box = new TextBox
             {
-                Left = 16,
-                Top = 42,
-                Width = 388,
-                Text = initial,
-                BackColor = Theme.InputBg,
-                ForeColor = Theme.Text,
-                BorderStyle = BorderStyle.FixedSingle,
+                Left = 16, Top = 42, Width = 388, Text = initial,
+                BackColor = Theme.InputBg, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle,
             };
-
             var ok = new Button
             {
-                Text = "Сохранить",
-                DialogResult = DialogResult.OK,
-                Left = 200,
-                Top = 84,
-                Width = 120,
-                Height = 32,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Accent,
-                ForeColor = Color.White,
+                Text = "Сохранить", DialogResult = DialogResult.OK,
+                Left = 200, Top = 84, Width = 120, Height = 32,
+                FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White,
             };
             ok.FlatAppearance.BorderColor = Theme.Accent;
-
             var cancel = new Button
             {
-                Text = "Отмена",
-                DialogResult = DialogResult.Cancel,
-                Left = 330,
-                Top = 84,
-                Width = 74,
-                Height = 32,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.InputBg,
-                ForeColor = Theme.Text,
+                Text = "Отмена", DialogResult = DialogResult.Cancel,
+                Left = 330, Top = 84, Width = 74, Height = 32,
+                FlatStyle = FlatStyle.Flat, BackColor = Theme.InputBg, ForeColor = Theme.Text,
             };
 
             form.Controls.Add(label);
