@@ -39,6 +39,7 @@ public static class Loc
         ["Язык / Language"] = "Language",
         ["Интерфейс:"] = "Interface:",
         ["Эта клавиша не подходит — нажмите другую"] = "This key is not supported — press another one",
+        ["Очистить хоткей (Delete)"] = "Clear hotkey (Delete)",
         ["Русский"] = "Russian",
         ["Поведение"] = "Behavior",
         ["Запускать свёрнутым в трей"] = "Start minimized to tray",

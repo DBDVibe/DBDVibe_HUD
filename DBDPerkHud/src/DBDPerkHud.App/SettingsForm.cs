@@ -51,8 +51,9 @@ public sealed class SettingsForm : Form
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = Theme.Font;
-        ClientSize = new Size(620, 660);
+        ClientSize = new Size(640, 760);
         AutoScroll = true;
+        AutoScrollMargin = new Size(0, 24);
 
         Build();
     }
@@ -80,7 +81,25 @@ public sealed class SettingsForm : Form
         root.Controls.Add(BehaviorCard(), 0, 6);
         root.Controls.Add(Footer(), 0, 7);
 
-        Controls.Add(root);
+        // Прокручиваемый контейнер: если содержимое выше окна — появляется полоса прокрутки,
+        // низ (кнопки «Сохранить»/«Отмена») не обрезается и не «пляшет».
+        var scroller = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = Theme.Bg,
+        };
+        var boxHost = new Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            BackColor = Theme.Bg,
+        };
+        boxHost.Controls.Add(root);
+        scroller.Controls.Add(boxHost);
+
+        Controls.Add(scroller);
     }
 
     /// <summary>
@@ -89,16 +108,20 @@ public sealed class SettingsForm : Form
     /// </summary>
     private Control LogoAndIntro()
     {
-        var box = new FlowLayoutPanel
+        var box = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
+            AutoSize = false,
+            Width = 584,
+            Height = 272,
+            ColumnCount = 1,
+            RowCount = 2,
             BackColor = Theme.Bg,
             Margin = new Padding(0, 0, 0, 6),
         };
+        box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
 
         Bitmap logo;
         try
@@ -116,25 +139,12 @@ public sealed class SettingsForm : Form
         {
             Image = logo,
             SizeMode = PictureBoxSizeMode.Zoom,
-            Width = 176,
-            Height = 176,
-            Margin = new Padding(0),
-            BackColor = Theme.Bg,
-        };
-        var picHost = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 180,
+            Dock = DockStyle.Fill,
+            Anchor = AnchorStyles.None,
             BackColor = Theme.Bg,
             Margin = new Padding(0),
         };
-        picHost.Controls.Add(pic);
-        picHost.Resize += (_, _) =>
-        {
-            pic.Left = Math.Max(0, (picHost.ClientSize.Width - pic.Width) / 2);
-            pic.Top = Math.Max(0, (picHost.ClientSize.Height - pic.Height) / 2);
-        };
-        box.Controls.Add(picHost);
+        box.Controls.Add(pic, 0, 0);
 
         var text = new Label
         {
@@ -143,17 +153,16 @@ public sealed class SettingsForm : Form
                 "Инжекты в игру не используются. Принцип работы: вы открываете таблицу счёта,\n" +
                 "программа захватывает экран, вырезает по шаблону перки, предметы, подношения,\n" +
                 "ники и имена, и показывает их сверху экрана по хоткею."),
-            Dock = DockStyle.Top,
+            Dock = DockStyle.Fill,
             AutoSize = false,
-            Height = 92,
-            MaximumSize = new Size(580, 0),
             ForeColor = Theme.Dim,
             Font = Theme.Small,
             TextAlign = ContentAlignment.MiddleCenter,
             Margin = new Padding(0),
             Padding = new Padding(8, 0, 8, 0),
         };
-        box.Controls.Add(text);
+        box.Controls.Add(text, 0, 1);
+
         return box;
     }
 
@@ -204,37 +213,42 @@ public sealed class SettingsForm : Form
     }
 
     /// <summary>
-    /// Поле хоткея с кнопкой-мусорной корзиной сбоку: клик по корзине очищает комбинацию.
-    /// Поле компактное, корзина маленькая, не вылезает за край.
+    /// Поле хоткея с кнопкой-крестиком сбоку: клик по кнопке очищает комбинацию.
+    /// Поле и кнопка фиксированной высоты, ничего не растягивается и не «пляшет».
     /// </summary>
     private static TableLayoutPanel HotkeyRow(HotkeyBox box)
     {
         box.Dock = DockStyle.Fill;
         var clear = new Button
         {
-            Text = "🗑",
-            Dock = DockStyle.Fill,
-            Width = 28,
-            Margin = new Padding(4, 2, 0, 2),
+            Text = "✕",
+            Width = 30,
+            Height = 30,
+            Margin = new Padding(2, 0, 0, 0),
             Padding = new Padding(0),
             FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             BackColor = Theme.InputBg,
-            ForeColor = Color.FromArgb(210, 90, 90),
+            ForeColor = Color.FromArgb(214, 96, 96),
             Cursor = Cursors.Hand,
+            TextAlign = ContentAlignment.MiddleCenter,
         };
+        var tooltip = new ToolTip { ShowAlways = true };
+        tooltip.SetToolTip(clear, Loc.T("Очистить хоткей (Delete)"));
         clear.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         clear.Click += (_, _) => box.Clear();
 
         var row = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
             AutoSize = false,
+            Width = 190,
+            Height = 32,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0),
         };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(box, 0, 0);
         row.Controls.Add(clear, 1, 0);
@@ -242,21 +256,12 @@ public sealed class SettingsForm : Form
     }
 
     /// <summary>
-    /// Ячейка хоткея без растягивания по ширине: поле остаётся компактным (не тянется
-    /// на всю колонку), корзина рядом.
+    /// Ячейка хоткея: поле фиксированной компактной ширины с крестиком рядом.
     /// </summary>
     private static Control HotkeyCell(TableLayoutPanel row)
     {
-        var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
         row.Anchor = AnchorStyles.Left;
-        host.Controls.Add(row);
-        host.Layout += (_, _) =>
-        {
-            row.Width = Math.Min(210, Math.Max(150, host.ClientSize.Width - 8));
-            row.Left = 0;
-            row.Top = Math.Max(0, (host.ClientSize.Height - row.Height) / 2);
-        };
-        return host;
+        return row;
     }
 
     private Control LanguageCard()
