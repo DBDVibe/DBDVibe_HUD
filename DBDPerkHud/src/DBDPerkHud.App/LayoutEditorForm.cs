@@ -39,8 +39,10 @@ public sealed class LayoutEditorForm : Form
     private readonly AppSettings _settings;
     private readonly Action _apply;
     private readonly Action? _playPreview;
-    private readonly LayoutSettings _originalLayout;
-    private readonly string _originalActive;
+
+    // Снимки состояния профиля на момент загрузки/сохранения — для dirty-трекинга.
+    private LayoutSettings _savedLayout;
+    private bool _dirty;
     private readonly float _originalOpacity;
     private readonly int _originalDuration;
 
@@ -82,6 +84,7 @@ public sealed class LayoutEditorForm : Form
     private readonly Label _status = new();
     private readonly Label _killerInfo = new();
     private readonly Button _btnPlay = new();
+    private readonly Button _btnSave = new();
     private readonly NumericUpDown _sizeW = new();
     private readonly NumericUpDown _sizeH = new();
     private readonly TrackBar _opacity = new();
@@ -95,8 +98,7 @@ public sealed class LayoutEditorForm : Form
         _playPreview = playPreview;
 
         _settings.Layout.Normalize();
-        _originalLayout = _settings.Layout.Clone();
-        _originalActive = _settings.ActiveLayout;
+        _savedLayout = _settings.Layout.Clone();
         _originalOpacity = _settings.Opacity;
         _originalDuration = _settings.ShowDurationMs;
 
@@ -153,15 +155,16 @@ public sealed class LayoutEditorForm : Form
         btnNew.Width = 150;
         btnNew.Click += (_, _) => CreateNewProfile();
         profBtns.Controls.Add(btnNew);
-        var btnSave = SmallButton(Loc.T("Сохранить"));
-        btnSave.Width = 90;
-        btnSave.Click += (_, _) => SaveProfile();
-        profBtns.Controls.Add(btnSave);
+        _btnSave.Text = Loc.T("Сохранить");
+        _btnSave.Width = 90;
+        _btnSave.Click += (_, _) => SaveProfile();
+        profBtns.Controls.Add(_btnSave);
         var btnDelete = SmallButton(Loc.T("Удалить"));
         btnDelete.Width = 90;
         btnDelete.Click += (_, _) => DeleteProfile();
         profBtns.Controls.Add(btnDelete);
         stack.Controls.Add(profBtns);
+        RefreshDirty();
 
         // Снимок.
         stack.Controls.Add(Section(Loc.T("Снимок")));
@@ -674,12 +677,6 @@ private void SelectItem(int item)
         return (Math.Max(1, (int)r.Width), Math.Max(1, (int)r.Height));
     }
 
-    /// <summary>Раньше уводило правку «Базового» в новый профиль; теперь профили создаются явно.</summary>
-    private void Touch()
-    {
-        // Авто-создание профилей убрано: правки идут в активный профиль как есть.
-    }
-
     /// <summary>Плей: демонстрация анимации по текущему снимку и областям (через MainForm).</summary>
     private void PlayPreview()
     {
@@ -799,6 +796,8 @@ private void SelectItem(int item)
         _settings.Layout = layout;
         _settings.Layout.Normalize();
         _settings.ActiveLayout = name;
+        _savedLayout = layout.Clone();
+        RefreshDirty();
 
         _sync = true;
         for (int i = 0; i < 4; i++)
@@ -819,6 +818,8 @@ private void SelectItem(int item)
     private void SaveProfile()
     {
         LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
+        _savedLayout = L.Clone();
+        RefreshDirty();
         ReloadProfiles();
         UpdateStatus(Loc.F("Профиль «{0}» сохранён.", _settings.ActiveLayout));
     }
@@ -833,6 +834,8 @@ private void SelectItem(int item)
         name = name.Trim();
         LayoutProfiles.Save(name, L.Clone());
         _settings.ActiveLayout = name;
+        _savedLayout = L.Clone();
+        RefreshDirty();
         ReloadProfiles();
         UpdateStatus(Loc.F("Профиль «{0}» создан.", name));
     }
@@ -869,7 +872,7 @@ private void SelectItem(int item)
             return;
         if (LayoutProfiles.IsBase(name))
         {
-            MessageBox.Show(this, Loc.T("«Базовый» профиль не редактируется."), Text,
+            MessageBox.Show(this, Loc.T("«Базовый» профиль нельзя удалить."), Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -879,16 +882,38 @@ private void SelectItem(int item)
 
         LayoutProfiles.Delete(name);
         _settings.ActiveLayout = LayoutProfiles.BaseName;
-        ReloadProfiles();
         var baseLayout = LayoutProfiles.Load(LayoutProfiles.BaseName);
         if (baseLayout != null)
         {
             _settings.Layout = baseLayout;
             _settings.Layout.Normalize();
+            _savedLayout = _settings.Layout.Clone();
         }
+        RefreshDirty();
+        ReloadProfiles();
         RestoreZoneFromLayout();
         SelectItem(_selection);
         _canvas.Invalidate();
+    }
+
+    /// <summary>
+    /// Помечает раскладку изменённой после любого действия в редакторе.
+    /// «Сохранить» включается, только когда есть реальные несохранённые правки.
+    /// </summary>
+    private void Touch()
+    {
+        _dirty = true;
+        RefreshDirty();
+    }
+
+    /// <summary>Обновляет активность кнопки «Сохранить» и статус по dirty-флагу.</summary>
+    private void RefreshDirty()
+    {
+        if (_btnSave == null)
+            return;
+        _btnSave.Enabled = _dirty;
+        _btnSave.BackColor = _dirty ? Theme.Ok : Theme.InputBg;
+        _btnSave.ForeColor = _dirty ? Color.Black : Theme.Dim;
     }
 
     // ------------------------------------------------------------------ снимок
@@ -1643,6 +1668,8 @@ private void SelectItem(int item)
         L.Normalize();
 
         LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
+        _savedLayout = L.Clone();
+        _dirty = false;
 
         _settings.Save();
         _apply();
@@ -1651,10 +1678,14 @@ private void SelectItem(int item)
 
     private void CancelAndClose()
     {
-        _settings.Layout = _originalLayout;
-        _settings.ActiveLayout = _originalActive;
+        // Откат несохранённых правок: возвращаемся к последнему сохранённому состоянию профиля.
+        LayoutProfiles.Save(_settings.ActiveLayout, _savedLayout.Clone());
+        LayoutProfiles.EnsureBase(_savedLayout);
+        _settings.Layout = _savedLayout.Clone();
         _settings.Opacity = _originalOpacity;
         _settings.ShowDurationMs = _originalDuration;
+        _settings.Save();
+        _apply();
         Close();
     }
 

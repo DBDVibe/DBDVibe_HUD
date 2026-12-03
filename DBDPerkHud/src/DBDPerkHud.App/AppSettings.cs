@@ -52,13 +52,32 @@ public sealed class AppSettings
             settings = new AppSettings();
         }
 
-        // 4 панели (Пользователь скрыт) + базовый профиль из текущего конфига.
+        // Раскладка в config — legacy/migration. Источник истины — файл активного профиля.
         settings.Layout ??= new LayoutSettings();
         settings.Layout.Normalize();
         if (string.IsNullOrWhiteSpace(settings.ActiveLayout))
             settings.ActiveLayout = LayoutProfiles.BaseName;
+
         Loc.Lang = string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+
+        // «Базовый» создаётся из текущего (legacy) Layout при первом запуске.
         LayoutProfiles.EnsureBase(settings.Layout);
+
+        // Загружаем активный профиль из файла — это и есть рабочая раскладка (не фантом из config).
+        var active = LayoutProfiles.Load(settings.ActiveLayout);
+        if (active != null)
+        {
+            settings.Layout = active;
+        }
+        else
+        {
+            // Активный профиль удалён/не найден — откатываемся на «Базовый».
+            settings.ActiveLayout = LayoutProfiles.BaseName;
+            var fallback = LayoutProfiles.Load(LayoutProfiles.BaseName);
+            if (fallback != null)
+                settings.Layout = fallback;
+        }
+
         return settings;
     }
 
