@@ -45,8 +45,7 @@ public partial class MainForm : Form
     private sealed class AnimState
     {
         public bool ShowPhase;        // true = появление, false = скрытие
-        public double Progress;       // 0..1
-        public double DurationMs;
+        public double MaxMs;          // максимальная длительность среди панелей
         public List<(int X, int Y, int W, int H)> TargetRects = new(); // финальные rect панелей
         public DateTime StartedAt;
     }
@@ -334,11 +333,11 @@ public partial class MainForm : Form
         var rects = BuildRects(panels);
         _animPanels = panels;
 
-        // При скорости 100 анимации нет — сразу показываем финальную сцену.
-        bool instant = _settings.AnimateSpeed >= 100;
-        if (instant)
+        double maxShow = MaxPhaseDuration(panels, show: true);
+        if (maxShow <= 0)
         {
-            RenderPanelsAtTime(panels, rects, progress: 1f, hidePhase: false);
+            // Все панели появляются мгновенно.
+            RenderPanelsAtTime(panels, rects, double.MaxValue, hidePhase: false);
             _overlay.SetVisible(true);
             ScheduleAutoHide(demo);
             return;
@@ -347,16 +346,15 @@ public partial class MainForm : Form
         _anim = new AnimState
         {
             ShowPhase = true,
-            Progress = 0,
-            DurationMs = DurationForSpeed(_settings.AnimateSpeed),
+            MaxMs = maxShow,
             TargetRects = rects,
             StartedAt = DateTime.UtcNow,
         };
         _isAnimating = true;
         _animTimer.Start();
 
-        // Сразу рисуем первый кадр (прогресс 0).
-        RenderPanelsAtTime(panels, rects, progress: 0f, hidePhase: false);
+        // Сразу рисуем первый кадр.
+        RenderPanelsAtTime(panels, rects, 0.0, hidePhase: false);
         _overlay.SetVisible(true);
         ScheduleAutoHide(demo);
     }
@@ -483,28 +481,46 @@ public partial class MainForm : Form
         return (p.AnimShow, p.AnimHide, p.SlideFrom);
     }
 
-    /// <summary>Длительность анимации по скорости (0..100, 100 = мгновенно).</summary>
-    private double DurationForSpeed(int speed)
+    /// <summary>Длительность фазы элемента (мс): длительность × зазор скорости (100 = мгновенно).</summary>
+    private double PhaseDuration(int item, bool show)
     {
+        int durMs, speed;
+        if (item == KillerIndex)
+        {
+            var k = _settings.Layout.KillerOffering;
+            durMs = show ? k.ShowDurationMs : k.HideDurationMs;
+            speed = show ? k.ShowSpeed : k.HideSpeed;
+        }
+        else
+        {
+            var p = _settings.Layout.Panels[item];
+            durMs = show ? p.ShowDurationMs : p.HideDurationMs;
+            speed = show ? p.ShowSpeed : p.HideSpeed;
+        }
+        durMs = Math.Clamp(durMs, 0, 5000);
         speed = Math.Clamp(speed, 0, 100);
-        // Линейная шкала: 0 -> 500 мс, 100 -> 0 мс.
-        return 500.0 * (1.0 - speed / 100.0);
+        return durMs * (100 - speed) / 100.0;
+    }
+
+    /// <summary>Максимальная длительность фазы среди панелей (0 — все мгновенно).</summary>
+    private double MaxPhaseDuration(
+        List<(byte[] Bgra, int W, int H, int Player)> panels, bool show)
+    {
+        double max = 0;
+        foreach (var p in panels)
+            max = Math.Max(max, PhaseDuration(p.Player, show));
+        return max;
     }
 
     /// <summary>
-    /// Рисует текущее состояние анимации: для каждой панели считает Fade (прозрачность),
-    /// Slide (сдвиг) и Pop (масштаб) от прогресса. hidePhase=true — скрытие (обратно).
+    /// Рисует кадр анимации: для каждой панели — своя длительность появления/исчезания,
+    /// Fade (прозрачность), Slide (сдвиг), Pop/Zoom3D (масштаб). hidePhase=true — скрытие.
     /// </summary>
     private void RenderPanelsAtTime(
         List<(byte[] Bgra, int W, int H, int Player)> panels,
         List<(int X, int Y, int W, int H)> rects,
-        float progress, bool hidePhase)
+        double elapsedMs, bool hidePhase)
     {
-        float raw = Math.Clamp(progress, 0f, 1f);
-        // vis — насколько элемент виден: 0 = скрыт, 1 = полностью показан.
-        float vis = hidePhase ? 1f - raw : raw;
-        float ev = 1f - (1f - vis) * (1f - vis); // ease-out
-
         var layers = new List<OverlayWindow.PanelLayer>();
         for (int i = 0; i < panels.Count; i++)
         {
@@ -512,6 +528,13 @@ public partial class MainForm : Form
             var rect = rects[i];
             var (animShow, animHide, slideFrom) = ItemAnim(p.Player);
             int anim = hidePhase ? animHide : animShow;
+
+            // Прогресс данной панели в своей шкале времени.
+            double dur = PhaseDuration(p.Player, show: !hidePhase);
+            double raw = dur <= 0 ? 1.0 : Math.Clamp(elapsedMs / dur, 0.0, 1.0);
+            // vis — насколько элемент виден: 0 = скрыт, 1 = полностью показан.
+            float vis = hidePhase ? (float)(1.0 - raw) : (float)raw;
+            float ev = 1f - (1f - vis) * (1f - vis); // ease-out
 
             float alpha = ev;
             float scaleW = 1f, scaleH = 1f;
@@ -600,7 +623,7 @@ public partial class MainForm : Form
         _overlay.UpdateScene(layers);
     }
 
-    /// <summary>Тик таймера анимации: обновляем прогресс и рисуем кадр; по завершении — стоп/скрытие.</summary>
+    /// <summary>Тик таймера анимации: рисуем кадр по прошедшему времени; по завершении — стоп/скрытие.</summary>
     private void AnimTimerTick()
     {
         var anim = _anim;
@@ -608,38 +631,33 @@ public partial class MainForm : Form
             return;
 
         double elapsed = (DateTime.UtcNow - anim.StartedAt).TotalMilliseconds;
-        double dur = anim.DurationMs <= 0 ? 1 : anim.DurationMs;
-        anim.Progress = Math.Clamp(elapsed / dur, 0.0, 1.0);
+        double max = anim.MaxMs <= 0 ? 1 : anim.MaxMs;
 
-        if (anim.Progress >= 1.0)
-        {
-            // Окончание текущей фазы.
-            if (anim.ShowPhase)
-            {
-                // Появление завершено — ждём таймер автоскрытия.
-                _animTimer.Stop();
-                _isAnimating = false;
-                _anim = null;
-                RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, progress: 1f, hidePhase: false);
-            }
-            else
-            {
-                // Скрытие завершено — прячем окно и очищаем буфер по настройке.
-                _animTimer.Stop();
-                _isAnimating = false;
-                _anim = null;
-                _animPanels = null;
-                _overlay.SetVisible(false);
-                if (_settings.AutoClearBuffer)
-                    ClearSnapshot();
-            }
+        // Рисуем текущий кадр (hidePhase = !ShowPhase, иначе фазы инвертированы).
+        RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, elapsed, hidePhase: !anim.ShowPhase);
+
+        if (elapsed < max)
             return;
-        }
 
-        // ВАЖНО: параметр — hidePhase, а не ShowPhase. Иначе фазы инвертированы
-        // (при показе рисовалось скрытие и наоборот).
-        RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, (float)anim.Progress,
-            hidePhase: !anim.ShowPhase);
+        if (anim.ShowPhase)
+        {
+            // Появление завершено — ждём таймер автоскрытия.
+            _animTimer.Stop();
+            _isAnimating = false;
+            _anim = null;
+            RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, double.MaxValue, hidePhase: false);
+        }
+        else
+        {
+            // Скрытие завершено — прячем окно и очищаем буфер по настройке.
+            _animTimer.Stop();
+            _isAnimating = false;
+            _anim = null;
+            _animPanels = null;
+            _overlay.SetVisible(false);
+            if (_settings.AutoClearBuffer)
+                ClearSnapshot();
+        }
     }
 
     /// <summary>Панели текущей анимации: демо-набор из снимка или буфер, собранный на F4.</summary>
@@ -655,14 +673,6 @@ public partial class MainForm : Form
     private void AnimatedHide()
     {
         _showTimeout.Stop();
-        if (_settings.AnimateSpeed >= 100)
-        {
-            _overlay.SetVisible(false);
-            _animPanels = null;
-            if (_settings.AutoClearBuffer)
-                ClearSnapshot();
-            return;
-        }
 
         var panels = CurrentAnimPanels();
         if (panels.Count == 0)
@@ -673,15 +683,25 @@ public partial class MainForm : Form
         }
         var rects = BuildRects(panels);
 
+        double maxHide = MaxPhaseDuration(panels, show: false);
+        if (maxHide <= 0)
+        {
+            _animPanels = null;
+            _overlay.SetVisible(false);
+            if (_settings.AutoClearBuffer)
+                ClearSnapshot();
+            return;
+        }
+
         _anim = new AnimState
         {
             ShowPhase = false,
-            Progress = 0,
-            DurationMs = DurationForSpeed(_settings.AnimateSpeed),
+            MaxMs = maxHide,
             TargetRects = rects,
             StartedAt = DateTime.UtcNow,
         };
         _isAnimating = true;
+        RenderPanelsAtTime(panels, rects, 0.0, hidePhase: true);
         _animTimer.Start();
     }
 

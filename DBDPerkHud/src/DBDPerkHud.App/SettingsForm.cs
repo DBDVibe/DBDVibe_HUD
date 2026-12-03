@@ -28,11 +28,11 @@ public sealed class SettingsForm : Form
 
     private readonly HotkeyBox _hotkeyCapture = new();
     private readonly HotkeyBox _hotkeyShow = new();
-    private readonly ComboBox _language = new();
+    private readonly Button _btnRu = new();
+    private readonly Button _btnEn = new();
     private readonly CheckBox _startMinimized = new();
     private readonly CheckBox _hideFromCapture = new();
     private readonly CheckBox _autoClearBuffer = new();
-    private bool _sync;
 
     /// <summary>Окно просит переоткрыть себя (после смены языка).</summary>
     public bool ReopenRequested { get; private set; }
@@ -128,40 +128,85 @@ public sealed class SettingsForm : Form
         return card;
     }
 
-    private Control LanguageCard()
+private Control LanguageCard()
     {
-        _sync = true;
-        _language.Items.Clear();
-        _language.Items.Add("Русский");
-        _language.Items.Add("English");
-        _language.DropDownStyle = ComboBoxStyle.DropDownList;
-        _language.Width = 200;
-        _language.BackColor = Theme.InputBg;
-        _language.ForeColor = Theme.Text;
-        _language.FlatStyle = FlatStyle.Flat;
-        _language.SelectedIndex = Loc.IsEn ? 1 : 0;
-        _sync = false;
-        _language.SelectedIndexChanged += (_, _) => OnLanguageChanged();
+        StyleLangButton(_btnRu, "Ru", active: !Loc.IsEn);
+        _btnRu.Click += (_, _) => OnLanguageSelected("ru");
+        StyleLangButton(_btnEn, "Eng", active: Loc.IsEn);
+        _btnEn.Click += (_, _) => OnLanguageSelected("en");
+
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        row.Controls.Add(_btnRu);
+        row.Controls.Add(_btnEn);
 
         var card = Card(1, 44);
         card.Controls.Add(LabelCell(Loc.T("Интерфейс:")), 0, 0);
-        card.Controls.Add(InputCell(_language), 1, 0);
+        card.Controls.Add(InputCell(row), 1, 0);
         return card;
+    }
+
+    private static void StyleLangButton(Button b, string text, bool active)
+    {
+        b.Text = text;
+        b.Width = 70;
+        b.Height = 34;
+        b.FlatStyle = FlatStyle.Flat;
+        b.Cursor = Cursors.Hand;
+        b.Margin = new Padding(0, 0, 8, 0);
+        if (active)
+        {
+            b.BackColor = Theme.Accent;
+            b.ForeColor = Color.White;
+            b.FlatAppearance.BorderColor = Theme.Accent;
+            b.FlatAppearance.BorderSize = 2;
+        }
+        else
+        {
+            b.BackColor = Theme.InputBg;
+            b.ForeColor = Theme.Text;
+            b.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+            b.FlatAppearance.BorderSize = 1;
+        }
+    }
+
+    private void OnLanguageSelected(string lang)
+    {
+        if (string.Equals(lang, _settings.Language, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        // Применяем введённое, переключаем язык и просим MainForm открыть окно заново.
+        SaveValues();
+        _settings.Language = lang;
+        Loc.Lang = lang;
+        _settings.Save();
+        _apply();
+        ReopenRequested = true;
+        Close();
+    }
+
+    private void SaveValues()
+    {
+        _settings.HotkeyCapture = _hotkeyCapture.Combo;
+        _settings.HotkeyShow = _hotkeyShow.Combo;
+        _settings.StartMinimized = _startMinimized.Checked;
+        _settings.HideFromCapture = _hideFromCapture.Checked;
+        _settings.AutoClearBuffer = _autoClearBuffer.Checked;
+        _settings.Save();
+    }
+
+    private void SaveAndClose()
+    {
+        SaveValues();
+        _apply();
+        Close();
     }
 
     private Control BehaviorCard()
     {
-        _startMinimized.Checked = _settings.StartMinimized;
-        _startMinimized.Text = Loc.T("Запускать свёрнутым в трей");
-        StyleCheck(_startMinimized);
-
-        _hideFromCapture.Checked = _settings.HideFromCapture;
-        _hideFromCapture.Text = Loc.T("Скрывать панель от записи (OBS, стрим)");
-        StyleCheck(_hideFromCapture);
-
-        _autoClearBuffer.Checked = _settings.AutoClearBuffer;
-        _autoClearBuffer.Text = Loc.T("Очищать снимок после показа (для повторного показа — снова F4)");
-        StyleCheck(_autoClearBuffer);
+        StyleCheck(_startMinimized, Loc.T("Запускать свёрнутым в трей"), _settings.StartMinimized);
+        StyleCheck(_hideFromCapture, Loc.T("Скрывать панель от записи (OBS, стрим)"), _settings.HideFromCapture);
+        StyleCheck(_autoClearBuffer,
+            Loc.T("Очищать снимок после показа (для повторного показа — снова F4)"), _settings.AutoClearBuffer);
 
         var card = Card(3, 34, 34, 34);
         card.Controls.Add(_startMinimized, 0, 0);
@@ -173,8 +218,10 @@ public sealed class SettingsForm : Form
         return card;
     }
 
-    private static void StyleCheck(CheckBox check)
+    private static void StyleCheck(CheckBox check, string text, bool checkedValue)
     {
+        check.Text = text;
+        check.Checked = checkedValue;
         check.ForeColor = Theme.Text;
         check.BackColor = Theme.Card;
         check.AutoSize = true;
@@ -280,41 +327,5 @@ public sealed class SettingsForm : Form
             input.Top = Math.Max(0, (host.ClientSize.Height - input.Height) / 2);
         };
         return host;
-    }
-
-    private void OnLanguageChanged()
-    {
-        if (_sync)
-            return;
-
-        string lang = _language.SelectedIndex == 1 ? "en" : "ru";
-        if (string.Equals(lang, _settings.Language, StringComparison.OrdinalIgnoreCase))
-            return;
-
-        // Применяем введённое, переключаем язык и просим MainForm открыть окно заново.
-        SaveValues();
-        _settings.Language = lang;
-        Loc.Lang = lang;
-        _settings.Save();
-        _apply();
-        ReopenRequested = true;
-        Close();
-    }
-
-    private void SaveValues()
-    {
-        _settings.HotkeyCapture = _hotkeyCapture.Combo;
-        _settings.HotkeyShow = _hotkeyShow.Combo;
-        _settings.StartMinimized = _startMinimized.Checked;
-        _settings.HideFromCapture = _hideFromCapture.Checked;
-        _settings.AutoClearBuffer = _autoClearBuffer.Checked;
-        _settings.Save();
-    }
-
-    private void SaveAndClose()
-    {
-        SaveValues();
-        _apply();
-        Close();
     }
 }

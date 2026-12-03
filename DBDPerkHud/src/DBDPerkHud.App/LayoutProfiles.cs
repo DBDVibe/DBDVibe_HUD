@@ -107,6 +107,33 @@ public static class LayoutProfiles
         }
     }
 
+    /// <summary>Переименовывает профиль. Возвращает false, если имя занято или пустое.</summary>
+    public static bool Rename(string oldName, string newName)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(newName))
+                return false;
+            oldName = Sanitize(oldName);
+            string newCleaned = Sanitize(newName);
+            if (string.Equals(oldName, newCleaned, StringComparison.CurrentCultureIgnoreCase))
+                return true; // без изменений
+
+            string oldPath = Path.Combine(Dir, oldName + ".json");
+            if (!File.Exists(oldPath))
+                return false;
+            string newPath = Path.Combine(Dir, newCleaned + ".json");
+            if (File.Exists(newPath))
+                return false; // целевое имя занято
+            File.Move(oldPath, newPath);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Гарантирует, что «Базовый» существует и равен переданному конфигу (создаёт один раз).</summary>
     public static void EnsureBase(LayoutSettings current)
     {

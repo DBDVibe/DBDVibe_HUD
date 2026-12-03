@@ -43,7 +43,6 @@ public sealed class LayoutEditorForm : Form
     private readonly string _originalActive;
     private readonly float _originalOpacity;
     private readonly int _originalDuration;
-    private readonly int _originalSpeed;
 
     private Bitmap? _image;
     private float _zoom = 1f;
@@ -71,7 +70,14 @@ public sealed class LayoutEditorForm : Form
     private readonly ComboBox _animHide = new();
     private readonly ComboBox _slideCombo = new();
     private readonly NumericUpDown _scaleBox = new();
-    private readonly Label _posLabel = new();
+    private readonly NumericUpDown _posX = new();
+    private readonly NumericUpDown _posY = new();
+    private readonly NumericUpDown _showDur = new();
+    private readonly TrackBar _showSpd = new();
+    private readonly Label _showSpdVal = new();
+    private readonly NumericUpDown _hideDur = new();
+    private readonly TrackBar _hideSpd = new();
+    private readonly Label _hideSpdVal = new();
     private readonly Label _detailsTitle = new();
     private readonly Label _status = new();
     private readonly Label _killerInfo = new();
@@ -81,8 +87,6 @@ public sealed class LayoutEditorForm : Form
     private readonly TrackBar _opacity = new();
     private readonly Label _opacityValue = new();
     private readonly NumericUpDown _duration = new();
-    private readonly TrackBar _speed = new();
-    private readonly Label _speedValue = new();
 
     public LayoutEditorForm(AppSettings settings, Action apply, Action? playPreview = null)
     {
@@ -95,7 +99,6 @@ public sealed class LayoutEditorForm : Form
         _originalActive = _settings.ActiveLayout;
         _originalOpacity = _settings.Opacity;
         _originalDuration = _settings.ShowDurationMs;
-        _originalSpeed = _settings.AnimateSpeed;
 
         Text = Loc.T("Редактор захвата");
         BackColor = Theme.Bg;
@@ -136,21 +139,29 @@ public sealed class LayoutEditorForm : Form
 
         // Профиль.
         stack.Controls.Add(Section(Loc.T("Профиль")));
-        var profRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
-        _profileCombo.Width = 170;
+        _profileCombo.Width = 330;
         _profileCombo.DropDownStyle = ComboBoxStyle.DropDownList;
         _profileCombo.BackColor = Theme.InputBg;
         _profileCombo.ForeColor = Theme.Text;
         _profileCombo.FlatStyle = FlatStyle.Flat;
         _profileCombo.SelectedIndexChanged += (_, _) => OnProfileChanged();
-        profRow.Controls.Add(_profileCombo);
-        var btnSaveAs = SmallButton(Loc.T("Сохранить как…"));
-        btnSaveAs.Click += (_, _) => SaveAsProfile();
-        profRow.Controls.Add(btnSaveAs);
+        _profileCombo.DoubleClick += (_, _) => RenameProfile();
+        stack.Controls.Add(_profileCombo);
+
+        var profBtns = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var btnNew = SmallButton(Loc.T("Создать новый"));
+        btnNew.Width = 150;
+        btnNew.Click += (_, _) => CreateNewProfile();
+        profBtns.Controls.Add(btnNew);
+        var btnSave = SmallButton(Loc.T("Сохранить"));
+        btnSave.Width = 90;
+        btnSave.Click += (_, _) => SaveProfile();
+        profBtns.Controls.Add(btnSave);
         var btnDelete = SmallButton(Loc.T("Удалить"));
+        btnDelete.Width = 90;
         btnDelete.Click += (_, _) => DeleteProfile();
-        profRow.Controls.Add(btnDelete);
-        stack.Controls.Add(profRow);
+        profBtns.Controls.Add(btnDelete);
+        stack.Controls.Add(profBtns);
 
         // Снимок.
         stack.Controls.Add(Section(Loc.T("Снимок")));
@@ -207,7 +218,6 @@ public sealed class LayoutEditorForm : Form
         _animShow.ForeColor = Theme.Text;
         _animShow.FlatStyle = FlatStyle.Flat;
         _animShow.SelectedIndexChanged += (_, _) => ApplyDetails();
-        stack.Controls.Add(FieldRow(Loc.T("Появление:"), _animShow));
 
         _animHide.Items.AddRange(AnimKind.Names.Select(n => (object)Loc.T(n)).ToArray());
         _animHide.Width = 190;
@@ -215,7 +225,6 @@ public sealed class LayoutEditorForm : Form
         _animHide.ForeColor = Theme.Text;
         _animHide.FlatStyle = FlatStyle.Flat;
         _animHide.SelectedIndexChanged += (_, _) => ApplyDetails();
-        stack.Controls.Add(FieldRow(Loc.T("Исчезание:"), _animHide));
 
         _slideCombo.Items.AddRange(new object[]
         {
@@ -226,7 +235,6 @@ public sealed class LayoutEditorForm : Form
         _slideCombo.ForeColor = Theme.Text;
         _slideCombo.FlatStyle = FlatStyle.Flat;
         _slideCombo.SelectedIndexChanged += (_, _) => ApplyDetails();
-        stack.Controls.Add(FieldRow(Loc.T("Slide из:"), _slideCombo));
 
         _scaleBox.Minimum = 50;
         _scaleBox.Maximum = 300;
@@ -235,7 +243,6 @@ public sealed class LayoutEditorForm : Form
         _scaleBox.BackColor = Theme.InputBg;
         _scaleBox.ForeColor = Theme.Text;
         _scaleBox.ValueChanged += (_, _) => ApplyDetails();
-        stack.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
 
         _sizeW.Minimum = 1;
         _sizeW.Maximum = 4000;
@@ -243,7 +250,6 @@ public sealed class LayoutEditorForm : Form
         _sizeW.BackColor = Theme.InputBg;
         _sizeW.ForeColor = Theme.Text;
         _sizeW.ValueChanged += (_, _) => OnSizeChanged();
-        stack.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _sizeW));
 
         _sizeH.Minimum = 1;
         _sizeH.Maximum = 4000;
@@ -251,13 +257,68 @@ public sealed class LayoutEditorForm : Form
         _sizeH.BackColor = Theme.InputBg;
         _sizeH.ForeColor = Theme.Text;
         _sizeH.ValueChanged += (_, _) => OnSizeChanged();
-        stack.Controls.Add(FieldRow(Loc.T("Высота, px:"), _sizeH));
 
-        _posLabel.ForeColor = Theme.Dim;
-        _posLabel.Font = Theme.Small;
-        _posLabel.AutoSize = true;
-        _posLabel.MaximumSize = new Size(360, 0);
-        stack.Controls.Add(_posLabel);
+        foreach (var num in new[] { _posX, _posY })
+        {
+            num.Minimum = 0;
+            num.Maximum = 4000;
+            num.Width = 90;
+            num.BackColor = Theme.InputBg;
+            num.ForeColor = Theme.Text;
+        }
+        _posX.ValueChanged += (_, _) => OnPosChanged(x: true);
+        _posY.ValueChanged += (_, _) => OnPosChanged(x: false);
+
+        foreach (var num in new[] { _showDur, _hideDur })
+        {
+            num.Minimum = 0;
+            num.Maximum = 3000;
+            num.Increment = 50;
+            num.Width = 90;
+            num.BackColor = Theme.InputBg;
+            num.ForeColor = Theme.Text;
+        }
+        _showDur.ValueChanged += (_, _) => ApplyDetails();
+        _hideDur.ValueChanged += (_, _) => ApplyDetails();
+
+        foreach (var bar in new[] { _showSpd, _hideSpd })
+        {
+            bar.Minimum = 0;
+            bar.Maximum = 100;
+            bar.TickStyle = TickStyle.None;
+            bar.AutoSize = false;
+            bar.Height = 26;
+            bar.Width = 120;
+            bar.BackColor = Theme.Card;
+        }
+        _showSpd.ValueChanged += (_, _) => { _showSpdVal.Text = $"{_showSpd.Value}%"; ApplyDetails(); };
+        _hideSpd.ValueChanged += (_, _) => { _hideSpdVal.Text = $"{_hideSpd.Value}%"; ApplyDetails(); };
+        _showSpdVal.AutoSize = false;
+        _showSpdVal.Width = 44;
+        _showSpdVal.Height = 26;
+        _showSpdVal.ForeColor = Theme.Dim;
+        _showSpdVal.Font = Theme.Small;
+        _showSpdVal.TextAlign = ContentAlignment.MiddleLeft;
+        _hideSpdVal.AutoSize = false;
+        _hideSpdVal.Width = 44;
+        _hideSpdVal.Height = 26;
+        _hideSpdVal.ForeColor = Theme.Dim;
+        _hideSpdVal.Font = Theme.Small;
+        _hideSpdVal.TextAlign = ContentAlignment.MiddleLeft;
+
+        // Порядок полей: масштаб, размеры, позиция, появление (длит. + скорость), исчезание.
+        stack.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
+        stack.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _sizeW));
+        stack.Controls.Add(FieldRow(Loc.T("Высота, px:"), _sizeH));
+        stack.Controls.Add(FieldRow(Loc.T("Позиция X:"), _posX));
+        stack.Controls.Add(FieldRow(Loc.T("Позиция Y:"), _posY));
+        stack.Controls.Add(FieldRow(Loc.T("Появление:"), _animShow));
+        stack.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _showDur));
+        stack.Controls.Add(FieldRow(Loc.T("Скорость:"), SliderPair(_showSpd, _showSpdVal)));
+        stack.Controls.Add(FieldRow(Loc.T("Slide из:"), _slideCombo));
+        stack.Controls.Add(FieldRow(Loc.T("Исчезание:"), _animHide));
+        stack.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _hideDur));
+        stack.Controls.Add(FieldRow(Loc.T("Скорость:"), SliderPair(_hideSpd, _hideSpdVal)));
 
         // Отображение (перенесено из настроек).
         stack.Controls.Add(Section(Loc.T("Отображение")));
@@ -388,7 +449,7 @@ public sealed class LayoutEditorForm : Form
 
     // ------------------------------------------------------------------ выбор и детали
 
-    private void SelectItem(int item)
+private void SelectItem(int item)
     {
         _selection = item;
         _sync = true;
@@ -401,6 +462,10 @@ public sealed class LayoutEditorForm : Form
         _animHide.Enabled = item != SelNone && !isZone;
         _slideCombo.Enabled = item != SelNone && !isZone && item != SelKiller;
         _scaleBox.Enabled = item != SelNone && !isZone;
+        _showDur.Enabled = item != SelNone && !isZone;
+        _hideDur.Enabled = item != SelNone && !isZone;
+        _showSpd.Enabled = item != SelNone && !isZone;
+        _hideSpd.Enabled = item != SelNone && !isZone;
 
         if (item == SelKiller)
         {
@@ -410,7 +475,12 @@ public sealed class LayoutEditorForm : Form
             _animHide.SelectedIndex = Math.Clamp(k.AnimHide, 0, AnimKind.Names.Length - 1);
             _slideCombo.SelectedIndex = 0;
             _scaleBox.Value = Math.Clamp((decimal)(k.Scale * 100), 50, 300);
-            _posLabel.Text = PosText(k.X, k.Y);
+            _showDur.Value = k.ShowDurationMs;
+            _hideDur.Value = k.HideDurationMs;
+            _showSpd.Value = k.ShowSpeed;
+            _hideSpd.Value = k.HideSpeed;
+            _posX.Value = Math.Clamp((int)(k.X * _imgW), 0, (int)_posX.Maximum);
+            _posY.Value = Math.Clamp((int)(k.Y * _imgH), 0, (int)_posY.Maximum);
         }
         else if (item >= 0 && item < 4)
         {
@@ -423,25 +493,27 @@ public sealed class LayoutEditorForm : Form
                 "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
             };
             _scaleBox.Value = Math.Clamp((decimal)(p.Scale * 100), 50, 300);
-            _posLabel.Text = PosText(p.X, p.Y);
+            _showDur.Value = p.ShowDurationMs;
+            _hideDur.Value = p.HideDurationMs;
+            _showSpd.Value = p.ShowSpeed;
+            _hideSpd.Value = p.HideSpeed;
+            _posX.Value = Math.Clamp((int)(p.X * _imgW), 0, (int)_posX.Maximum);
+            _posY.Value = Math.Clamp((int)(p.Y * _imgH), 0, (int)_posY.Maximum);
         }
         else if (item == SelSurvivorsZone)
         {
             _detailsTitle.Text = Loc.T("Область всех выживших");
-            _posLabel.Text = ZoneText(L.CaptLeft, L.CaptTop, L.CaptWidth, L.CaptHeight);
         }
         else if (item == SelKillerZone)
         {
             _detailsTitle.Text = Loc.T("Область подношения киллера");
-            var k = L.KillerOffering;
-            _posLabel.Text = ZoneText(k.CaptLeft, k.CaptTop, k.CaptWidth, k.CaptHeight);
         }
         else
         {
             _detailsTitle.Text = Loc.T("ничего не выбрано");
-            _posLabel.Text = "";
         }
 
+        RefreshPositionLabel();
         _sync = false;
         UpdateSizeFields();
         _canvas.Invalidate();
@@ -459,6 +531,10 @@ public sealed class LayoutEditorForm : Form
             1 => "bottom", 2 => "left", 3 => "right", _ => "top",
         };
         float scale = (float)_scaleBox.Value / 100f;
+        int showDur = (int)_showDur.Value;
+        int showSpd = _showSpd.Value;
+        int hideDur = (int)_hideDur.Value;
+        int hideSpd = _hideSpd.Value;
 
         if (_selection == SelKiller)
         {
@@ -466,6 +542,10 @@ public sealed class LayoutEditorForm : Form
             k.AnimShow = animShow;
             k.AnimHide = animHide;
             k.Scale = scale;
+            k.ShowDurationMs = showDur;
+            k.ShowSpeed = showSpd;
+            k.HideDurationMs = hideDur;
+            k.HideSpeed = hideSpd;
         }
         else
         {
@@ -474,10 +554,57 @@ public sealed class LayoutEditorForm : Form
             p.AnimHide = animHide;
             p.SlideFrom = slide;
             p.Scale = scale;
+            p.ShowDurationMs = showDur;
+            p.ShowSpeed = showSpd;
+            p.HideDurationMs = hideDur;
+            p.HideSpeed = hideSpd;
         }
         UpdateSizeFields();
         Touch();
         _canvas.Invalidate();
+    }
+
+    /// <summary>Поля позиции X/Y (px) <-> доли экспрана.</summary>
+    private void SetPosFields(float x, float y)
+    {
+        if (_imgW <= 0 || _imgH <= 0)
+            return;
+        _sync = true;
+        _posX.Value = Math.Clamp((int)(x * _imgW), (int)_posX.Minimum, (int)_posX.Maximum);
+        _posY.Value = Math.Clamp((int)(y * _imgH), (int)_posY.Minimum, (int)_posY.Maximum);
+        _sync = false;
+    }
+
+    private void OnPosChanged(bool x)
+    {
+        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone || _imgW <= 0 || _imgH <= 0)
+            return;
+        if (_selection == SelKiller)
+        {
+            var k = L.KillerOffering;
+            if (x) k.X = Math.Clamp((float)_posX.Value / _imgW, 0f, 1f);
+            else k.Y = Math.Clamp((float)_posY.Value / _imgH, 0f, 1f);
+        }
+        else
+        {
+            var p = L.Panels[_selection];
+            if (x) p.X = Math.Clamp((float)_posX.Value / _imgW, 0f, 1f);
+            else p.Y = Math.Clamp((float)_posY.Value / _imgH, 0f, 1f);
+        }
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    private void SetPhaseFields(int showDur, int showSpd, int hideDur, int hideSpd)
+    {
+        _sync = true;
+        _showDur.Value = Math.Clamp(showDur, 0, 3000);
+        _showSpd.Value = Math.Clamp(showSpd, 0, 100);
+        _showSpdVal.Text = $"{_showSpd.Value}%";
+        _hideDur.Value = Math.Clamp(hideDur, 0, 3000);
+        _hideSpd.Value = Math.Clamp(hideSpd, 0, 100);
+        _hideSpdVal.Text = $"{_hideSpd.Value}%";
+        _sync = false;
     }
 
     /// <summary>Изменение размеров (px): зоны — размер снимка, объекты — размер вывода.</summary>
@@ -547,21 +674,10 @@ public sealed class LayoutEditorForm : Form
         return (Math.Max(1, (int)r.Width), Math.Max(1, (int)r.Height));
     }
 
-    /// <summary>«Базовый» — эталон: первое изменение уводит правку в новый профиль «Профиль N».</summary>
+    /// <summary>Раньше уводило правку «Базового» в новый профиль; теперь профили создаются явно.</summary>
     private void Touch()
     {
-        if (!LayoutProfiles.IsBase(_settings.ActiveLayout))
-            return;
-
-        string name = LayoutProfiles.NextFreeName();
-        _settings.ActiveLayout = name;
-
-        _sync = true;
-        _profileCombo.Items.Add(name);
-        _profileCombo.SelectedItem = name;
-        _sync = false;
-
-        UpdateStatus(Loc.F("Базовый профиль не редактируется — создан «{0}». Нажмите «Сохранить», чтобы сохранить его.", name));
+        // Авто-создание профилей убрано: правки идут в активный профиль как есть.
     }
 
     /// <summary>Плей: демонстрация анимации по текущему снимку и областям (через MainForm).</summary>
@@ -577,7 +693,7 @@ public sealed class LayoutEditorForm : Form
         UpdateStatus(Loc.T("Демонстрация: анимация по снимку и областям."));
     }
 
-    /// <summary>Раздел «Отображение»: прозрачность, длительность показа, скорость анимации.</summary>
+    /// <summary>Раздел «Отображение»: только прозрачность и длительность показа на экране (без скорости анимации).</summary>
     private Control BuildDisplaySection()
     {
         _opacity.Minimum = 0;
@@ -611,23 +727,6 @@ public sealed class LayoutEditorForm : Form
         _duration.Value = Math.Clamp((_settings.ShowDurationMs + 999) / 1000, 0, 600);
         _duration.ValueChanged += (_, _) => _settings.ShowDurationMs = (int)_duration.Value * 1000;
 
-        _speed.Minimum = 0;
-        _speed.Maximum = 100;
-        _speed.TickStyle = TickStyle.None;
-        _speed.AutoSize = false;
-        _speed.Height = 28;
-        _speed.Width = 200;
-        _speed.BackColor = Theme.Card;
-        _speed.Value = Math.Clamp(_settings.AnimateSpeed, 0, 100);
-        _speed.ValueChanged += (_, _) => _speedValue.Text = SpeedText();
-        _speedValue.Text = SpeedText();
-        _speedValue.AutoSize = false;
-        _speedValue.Width = 140;
-        _speedValue.Height = 28;
-        _speedValue.ForeColor = Theme.Dim;
-        _speedValue.Font = Theme.Small;
-        _speedValue.TextAlign = ContentAlignment.MiddleLeft;
-
         var stack = new FlowLayoutPanel
         {
             FlowDirection = FlowDirection.TopDown,
@@ -640,7 +739,6 @@ public sealed class LayoutEditorForm : Form
         };
         stack.Controls.Add(DisplayRow(Loc.T("Непрозрачность (0 = прозрачно):"), SliderPair(_opacity, _opacityValue)));
         stack.Controls.Add(DisplayRow(Loc.T("Показ на экране, сек (0 = всегда):"), _duration));
-        stack.Controls.Add(DisplayRow(Loc.T("Скорость анимации:"), SliderPair(_speed, _speedValue)));
         return stack;
     }
 
@@ -667,23 +765,6 @@ public sealed class LayoutEditorForm : Form
         row.Controls.Add(input);
         return row;
     }
-
-    private string SpeedText()
-    {
-        int v = _speed.Value;
-        if (v >= 100) return Loc.T("100% — без анимации");
-        if (v >= 60) return Loc.F("{0}% — быстрая", v);
-        if (v >= 30) return Loc.F("{0}% — средняя", v);
-        return Loc.F("{0}% — медленная", v);
-    }
-
-    private string PosText(float x, float y) =>
-        Loc.F("позиция: X {0:0} px ({1:0.0}%) · Y {2:0} px ({3:0.0}%)",
-            x * _imgW, x * 100, y * _imgH, y * 100);
-
-    private string ZoneText(float x, float y, float w, float h) =>
-        Loc.F("зона: X {0:0} px ({1:0.0}%) · Y {2:0} px ({3:0.0}%) · {4:0}×{5:0} px",
-            x * _imgW, x * 100, y * _imgH, y * 100, w * _imgW, h * _imgH);
 
     private void RefreshKillerInfo()
     {
@@ -735,26 +816,51 @@ public sealed class LayoutEditorForm : Form
         UpdateStatus(Loc.F("Профиль «{0}» загружен.", name));
     }
 
-    private void SaveAsProfile()
+    private void SaveProfile()
     {
-        string initial = LayoutProfiles.IsBase(_settings.ActiveLayout)
-            ? LayoutProfiles.NextFreeName()
-            : _settings.ActiveLayout;
-        string? name = Prompt.Show(Loc.T("Название профиля"), Loc.T("Сохранить раскладку как"), initial);
+        LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
+        ReloadProfiles();
+        UpdateStatus(Loc.F("Профиль «{0}» сохранён.", _settings.ActiveLayout));
+    }
+
+    private void CreateNewProfile()
+    {
+        string initial = LayoutProfiles.NextFreeName();
+        string? name = Prompt.Show(Loc.T("Название профиля"), Loc.T("Создать новый профиль"), initial);
         if (string.IsNullOrWhiteSpace(name))
             return;
 
         name = name.Trim();
-        if (LayoutProfiles.IsBase(name))
-        {
-            MessageBox.Show(this, Loc.T("«Базовый» профиль не редактируется."), Text,
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
         LayoutProfiles.Save(name, L.Clone());
         _settings.ActiveLayout = name;
         ReloadProfiles();
-        UpdateStatus(Loc.F("Профиль «{0}» сохранён.", name));
+        UpdateStatus(Loc.F("Профиль «{0}» создан.", name));
+    }
+
+    private void RenameProfile()
+    {
+        if (_profileCombo.SelectedItem is not string old)
+            return;
+        if (LayoutProfiles.IsBase(old))
+        {
+            MessageBox.Show(this, Loc.T("«Базовый» профиль нельзя переименовать."), Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        string? name = Prompt.Show(Loc.T("Название профиля"), Loc.T("Переименовать профиль"), old);
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        name = name.Trim();
+        if (!LayoutProfiles.Rename(old, name))
+        {
+            MessageBox.Show(this, Loc.T("Профиль с таким именем уже существует."), Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        _settings.ActiveLayout = name;
+        ReloadProfiles();
+        UpdateStatus(Loc.F("Профиль переименован в «{0}».", name));
     }
 
     private void DeleteProfile()
@@ -1241,29 +1347,17 @@ public sealed class LayoutEditorForm : Form
     private void RefreshPositionLabel()
     {
         if (_selection == SelNone)
-        {
-            _posLabel.Text = "";
             return;
-        }
-        if (_selection == SelSurvivorsZone)
-        {
-            _posLabel.Text = ZoneText(L.CaptLeft, L.CaptTop, L.CaptWidth, L.CaptHeight);
-            return;
-        }
-        if (_selection == SelKillerZone)
-        {
-            var k = L.KillerOffering;
-            _posLabel.Text = ZoneText(k.CaptLeft, k.CaptTop, k.CaptWidth, k.CaptHeight);
-            return;
-        }
         if (_selection == SelKiller)
         {
             var k = L.KillerOffering;
-            _posLabel.Text = PosText(k.X, k.Y);
-            return;
+            SetPosFields(k.X, k.Y);
         }
-        var p = L.Panels[_selection];
-        _posLabel.Text = PosText(p.X, p.Y);
+        else if (_selection >= 0 && _selection < 4)
+        {
+            var p = L.Panels[_selection];
+            SetPosFields(p.X, p.Y);
+        }
     }
 
     private void CanvasMouseDown(object? sender, MouseEventArgs e)
@@ -1548,9 +1642,7 @@ public sealed class LayoutEditorForm : Form
         L.RowHeightFrac = step * 0.89f;
         L.Normalize();
 
-        // «Базовый» — эталон: сохраняем правку только в собственный профиль.
-        if (!LayoutProfiles.IsBase(_settings.ActiveLayout))
-            LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
+        LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
 
         _settings.Save();
         _apply();
@@ -1563,7 +1655,6 @@ public sealed class LayoutEditorForm : Form
         _settings.ActiveLayout = _originalActive;
         _settings.Opacity = _originalOpacity;
         _settings.ShowDurationMs = _originalDuration;
-        _settings.AnimateSpeed = _originalSpeed;
         Close();
     }
 

@@ -50,6 +50,18 @@ public sealed class PanelConfig
     /// <summary>Анимация исчезания (AnimKind).</summary>
     public int AnimHide { get; set; } = AnimKind.Fade;
 
+    /// <summary>Длительность появления, мс.</summary>
+    public int ShowDurationMs { get; set; } = 400;
+
+    /// <summary>Скорость появления: 0..100 (100 — мгновенно).</summary>
+    public int ShowSpeed { get; set; } = 50;
+
+    /// <summary>Длительность исчезания, мс.</summary>
+    public int HideDurationMs { get; set; } = 400;
+
+    /// <summary>Скорость исчезания: 0..100 (100 — мгновенно).</summary>
+    public int HideSpeed { get; set; } = 50;
+
     public string SlideFrom { get; set; } = "top";
 
     public bool Hidden { get; set; }
@@ -83,6 +95,18 @@ public sealed class AreaConfig
 
     public int AnimShow { get; set; } = AnimKind.Zoom3D;
     public int AnimHide { get; set; } = AnimKind.Fade;
+
+    /// <summary>Длительность появления, мс.</summary>
+    public int ShowDurationMs { get; set; } = 400;
+
+    /// <summary>Скорость появления: 0..100 (100 — мгновенно).</summary>
+    public int ShowSpeed { get; set; } = 50;
+
+    /// <summary>Длительность исчезания, мс.</summary>
+    public int HideDurationMs { get; set; } = 400;
+
+    /// <summary>Скорость исчезания: 0..100 (100 — мгновенно).</summary>
+    public int HideSpeed { get; set; } = 50;
 
     public AreaConfig Clone() => (AreaConfig)MemberwiseClone();
 }
@@ -159,6 +183,10 @@ public sealed class LayoutSettings
             p.OutH = Math.Clamp(p.OutH, 0, 4000);
             p.AnimShow = Math.Clamp(p.AnimShow, 0, AnimKind.Names.Length - 1);
             p.AnimHide = Math.Clamp(p.AnimHide, 0, AnimKind.Names.Length - 1);
+            p.ShowDurationMs = Math.Clamp(p.ShowDurationMs, 0, 5000);
+            p.HideDurationMs = Math.Clamp(p.HideDurationMs, 0, 5000);
+            p.ShowSpeed = Math.Clamp(p.ShowSpeed, 0, 100);
+            p.HideSpeed = Math.Clamp(p.HideSpeed, 0, 100);
             if (p.SlideFrom is not ("top" or "bottom" or "left" or "right"))
                 p.SlideFrom = "top";
         }
@@ -184,6 +212,10 @@ public sealed class LayoutSettings
         k.OutH = Math.Clamp(k.OutH, 0, 4000);
         k.AnimShow = Math.Clamp(k.AnimShow, 0, AnimKind.Names.Length - 1);
         k.AnimHide = Math.Clamp(k.AnimHide, 0, AnimKind.Names.Length - 1);
+        k.ShowDurationMs = Math.Clamp(k.ShowDurationMs, 0, 5000);
+        k.HideDurationMs = Math.Clamp(k.HideDurationMs, 0, 5000);
+        k.ShowSpeed = Math.Clamp(k.ShowSpeed, 0, 100);
+        k.HideSpeed = Math.Clamp(k.HideSpeed, 0, 100);
 
         if (Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal) && Panels.Skip(1).All(p => p.Hidden))
             Panels[0].Hidden = true;
@@ -201,6 +233,8 @@ public sealed class LayoutSettings
             Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale,
             OutW = p.OutW, OutH = p.OutH,
             AnimShow = p.AnimShow, AnimHide = p.AnimHide,
+            ShowDurationMs = p.ShowDurationMs, ShowSpeed = p.ShowSpeed,
+            HideDurationMs = p.HideDurationMs, HideSpeed = p.HideSpeed,
             SlideFrom = p.SlideFrom, Hidden = p.Hidden,
         }).ToList(),
     };

@@ -18,8 +18,6 @@ public sealed class AppSettings
     public int ShowDurationMs { get; set; } = 5000;
     /// <summary>После автоскрытия очищать буфер захвата (повторный F2 не покажет старое).</summary>
     public bool AutoClearBuffer { get; set; }
-    /// <summary>Скорость анимации появления/скрытия: 0..100. 100 = мгновенно, без анимации.</summary>
-    public int AnimateSpeed { get; set; } = 50;
 
     /// <summary>Раскладка: зона строк scoreboard + 4 панели (Пользователь + игроки 2..4).</summary>
     public LayoutSettings Layout { get; set; } = new();
