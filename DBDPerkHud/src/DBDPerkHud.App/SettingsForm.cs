@@ -166,9 +166,9 @@ public sealed class SettingsForm : Form
         var card = Card(4, 44, 44, 30, 46);
 
         card.Controls.Add(LabelCell(Loc.T("Захват:")), 0, 0);
-        card.Controls.Add(InputCell(HotkeyRow(_hotkeyCapture)), 1, 0);
+        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyCapture)), 1, 0);
         card.Controls.Add(LabelCell(Loc.T("Показ:")), 0, 1);
-        card.Controls.Add(InputCell(HotkeyRow(_hotkeyShow)), 1, 1);
+        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyShow)), 1, 1);
 
         var profile = new Label
         {
@@ -185,7 +185,7 @@ public sealed class SettingsForm : Form
 
         var btn = new Button
         {
-            Text = Loc.T("Открыть редактор захвата…"),
+            Text = Loc.T("Открыть Координатор…"),
             Width = 320,
             Height = 38,
             FlatStyle = FlatStyle.Flat,
@@ -205,10 +205,7 @@ public sealed class SettingsForm : Form
 
     /// <summary>
     /// Поле хоткея с кнопкой-мусорной корзиной сбоку: клик по корзине очищает комбинацию.
-    /// </summary>
-    /// <summary>
-    /// Поле хоткея с кнопкой-мусорной корзиной сбоку: клик по корзине очищает комбинацию.
-    /// Поле растягивается на всю доступную ширину, корзина — фиксированная, не вылезает за край.
+    /// Поле компактное, корзина маленькая, не вылезает за край.
     /// </summary>
     private static TableLayoutPanel HotkeyRow(HotkeyBox box)
     {
@@ -217,8 +214,9 @@ public sealed class SettingsForm : Form
         {
             Text = "🗑",
             Dock = DockStyle.Fill,
-            Width = 40,
-            Margin = new Padding(6, 0, 0, 0),
+            Width = 28,
+            Margin = new Padding(4, 2, 0, 2),
+            Padding = new Padding(0),
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.InputBg,
             ForeColor = Color.FromArgb(210, 90, 90),
@@ -236,11 +234,29 @@ public sealed class SettingsForm : Form
             Margin = new Padding(0),
         };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(box, 0, 0);
         row.Controls.Add(clear, 1, 0);
         return row;
+    }
+
+    /// <summary>
+    /// Ячейка хоткея без растягивания по ширине: поле остаётся компактным (не тянется
+    /// на всю колонку), корзина рядом.
+    /// </summary>
+    private static Control HotkeyCell(TableLayoutPanel row)
+    {
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
+        row.Anchor = AnchorStyles.Left;
+        host.Controls.Add(row);
+        host.Layout += (_, _) =>
+        {
+            row.Width = Math.Min(210, Math.Max(150, host.ClientSize.Width - 8));
+            row.Left = 0;
+            row.Top = Math.Max(0, (host.ClientSize.Height - row.Height) / 2);
+        };
+        return host;
     }
 
     private Control LanguageCard()

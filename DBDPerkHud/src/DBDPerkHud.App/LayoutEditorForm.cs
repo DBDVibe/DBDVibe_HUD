@@ -63,6 +63,7 @@ public sealed class LayoutEditorForm : Form
     private bool _drawingZone;
     private bool _zoneMode;
     private int _dragMode;             // 1 = перемещение, 2 = масштаб/размер
+    private bool _dragging;          // идёт перетаскивание: снимок для Undo берём один раз
     private Point _dragStart;
     private PointF _dragPosStart;
     private Rectangle _dragRectStart;
@@ -81,13 +82,13 @@ public sealed class LayoutEditorForm : Form
     private readonly ComboBox _animHide = new();
     private readonly ComboBox _slideCombo = new();
     private readonly ComboBox _hideSlideCombo = new();
-    private readonly NumericUpDown _scaleBox = new();
-    private readonly NumericUpDown _posX = new();
-    private readonly NumericUpDown _posY = new();
-    private readonly NumericUpDown _showDur = new();
-    private readonly NumericUpDown _showSpd = new();
-    private readonly NumericUpDown _hideDur = new();
-    private readonly NumericUpDown _hideSpd = new();
+    private readonly FocusWheel _scaleBox = new();
+    private readonly FocusWheel _posX = new();
+    private readonly FocusWheel _posY = new();
+    private readonly FocusWheel _showDur = new();
+    private readonly FocusWheel _showSpd = new();
+    private readonly FocusWheel _hideDur = new();
+    private readonly FocusWheel _hideSpd = new();
     private readonly Label _detailsTitle = new();
     private readonly Label _status = new();
     private readonly Label _killerInfo = new();
@@ -95,11 +96,11 @@ public sealed class LayoutEditorForm : Form
     private readonly Button _btnSave = new();
     private readonly Button _btnUndo = new();
     private readonly Button _btnRedo = new();
-    private readonly NumericUpDown _sizeW = new();
-    private readonly NumericUpDown _sizeH = new();
+    private readonly FocusWheel _sizeW = new();
+    private readonly FocusWheel _sizeH = new();
     private readonly TrackBar _opacity = new();
     private readonly Label _opacityValue = new();
-    private readonly NumericUpDown _duration = new();
+    private readonly FocusWheel _duration = new();
 
     public LayoutEditorForm(AppSettings settings, Action apply, Action? playPreview = null)
     {
@@ -112,7 +113,7 @@ public sealed class LayoutEditorForm : Form
         _originalOpacity = _settings.Opacity;
         _originalDuration = _settings.ShowDurationMs;
 
-        Text = Loc.T("Редактор захвата");
+        Text = Loc.T("Координатор");
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = Theme.Font;
@@ -186,6 +187,10 @@ public sealed class LayoutEditorForm : Form
         btnDelete.Width = 90;
         btnDelete.Click += (_, _) => DeleteProfile();
         profBtns.Controls.Add(btnDelete);
+        var btnCancel = SmallButton(Loc.T("Отмена"));
+        btnCancel.Width = 90;
+        btnCancel.Click += (_, _) => CancelAndClose();
+        profBtns.Controls.Add(btnCancel);
         stack.Controls.Add(profBtns);
 
         // Подсказка: как переименовать.
@@ -406,16 +411,6 @@ public sealed class LayoutEditorForm : Form
         _status.MaximumSize = new Size(360, 0);
         _status.Margin = new Padding(0, 8, 0, 0);
         stack.Controls.Add(_status);
-
-        // Единственная кнопка «Сохранить» — в блоке профилей (_btnSave, активна только при правках).
-        // Здесь — только «Отмена».
-        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
-        var cancel = SmallButton(Loc.T("Отмена"));
-        cancel.Width = 120;
-        cancel.Height = 40;
-        cancel.Click += (_, _) => CancelAndClose();
-        buttons.Controls.Add(cancel);
-        stack.Controls.Add(buttons);
 
         side.Controls.Add(stack);
 
@@ -1084,7 +1079,8 @@ private void SelectItem(int item)
     /// «Сохранить» включается, только когда есть реальные несохранённые правки.
     /// Если активен профиль «Базовый», первая правка автоматически создаёт новый
     /// пользовательский профиль «Профиль N» и переключается на него.
-    /// Заодно делает снимок состояния для Undo (Ctrl+Z).
+    /// Снимок для Undo (Ctrl+Z) кладётся один раз в начале перетаскивания/изменения,
+    /// а не на каждое движение мыши.
     /// </summary>
     private void Touch()
     {
@@ -1092,8 +1088,11 @@ private void SelectItem(int item)
         EnsureEditableProfile();
 
         _dirty = true;
-        PushUndo();
         RefreshDirty();
+
+        // Во время перетаскивания снимок уже сделан в StartDrag* — не пушем повторно.
+        if (!_dragging)
+            PushUndo();
     }
 
     /// <summary>Сохраняет текущее состояние раскладки в стек Undo (с ограничением истории).</summary>
@@ -1403,8 +1402,12 @@ private void SelectItem(int item)
         }
 
         var (bw, bh) = BasePanelSize(item);
-        int outW = item == SelKiller ? L.KillerOffering.OutW : L.Panels[item].OutW;
-        int outH = item == SelKiller ? L.KillerOffering.OutH : L.Panels[item].OutH;
+        int outW = item == SelKiller ? L.KillerOffering.OutW
+            : item == SelMy ? L.MyOffering.OutW
+            : L.Panels[item].OutW;
+        int outH = item == SelKiller ? L.KillerOffering.OutH
+            : item == SelMy ? L.MyOffering.OutH
+            : L.Panels[item].OutH;
         float w = outW > 0 ? outW : bw * scale;
         float h = outH > 0 ? outH : bh * scale;
         return new RectangleF(x * _imgW - w / 2f, y * _imgH - h / 2f, w, h);
@@ -1733,6 +1736,9 @@ private void SelectItem(int item)
                 _dragScaleStart = _selection is SelKiller or SelMy
                     ? (_selection == SelKiller ? L.KillerOffering.Scale : L.MyOffering.Scale)
                     : L.Panels[_selection].Scale;
+                // Снимок для Undo — один раз в начале масштабирования.
+                _dragging = true;
+                PushUndo();
                 return;
             }
         }
@@ -1794,6 +1800,9 @@ private void SelectItem(int item)
                 _selection == SelKiller ? L.KillerOffering.X : L.MyOffering.X,
                 _selection == SelKiller ? L.KillerOffering.Y : L.MyOffering.Y)
             : new PointF(L.Panels[_selection].X, L.Panels[_selection].Y);
+        // Снимок для Undo — один раз в начале перемещения.
+        _dragging = true;
+        PushUndo();
         _canvas.Cursor = Cursors.SizeAll;
     }
 
@@ -1807,6 +1816,9 @@ private void SelectItem(int item)
             SelMyZone => Rectangle.Round(MyZoneImage()),
             _ => Rectangle.Round(SurvivorsZoneImage()),
         };
+        // Снимок для Undo — один раз в начале перемещения области.
+        _dragging = true;
+        PushUndo();
         _canvas.Cursor = Cursors.SizeAll;
     }
 
@@ -2005,6 +2017,7 @@ private void SelectItem(int item)
             _canvas.Invalidate();
         }
         _dragMode = 0;
+        _dragging = false;
         if (_canvas.Cursor == Cursors.SizeAll)
             _canvas.Cursor = Cursors.Default;
     }
@@ -2115,18 +2128,32 @@ private void SelectItem(int item)
         Margin = new Padding(0, 2, 0, 4),
     };
 
-    private static FlowLayoutPanel FieldRow(string label, Control input)
+    private static TableLayoutPanel FieldRow(string label, Control input)
     {
-        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
+        var row = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Height = 34,
+            Width = 350,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0, 2, 0, 2),
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(new Label
         {
             Text = label,
-            AutoSize = true,
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Theme.Text,
-            Width = 100,
-            Margin = new Padding(0, 6, 6, 0),
-        });
-        row.Controls.Add(input);
+            Margin = new Padding(0),
+        }, 0, 0);
+        input.Dock = DockStyle.Left;
+        input.Anchor = AnchorStyles.Left;
+        row.Controls.Add(input, 1, 0);
         return row;
     }
 
@@ -2195,5 +2222,22 @@ private void SelectItem(int item)
 
             return form.ShowDialog() == DialogResult.OK ? box.Text : null;
         }
+    }
+}
+
+/// <summary>
+/// NumericUpDown, который реагирует на колесо мыши только когда у него есть фокус.
+/// Иначе прокрутка страницы колёсиком не меняет значение поля.
+/// </summary>
+public sealed class FocusWheel : NumericUpDown
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x020A) // WM_MOUSEWHEEL
+        {
+            if (!Focused)
+                return; // не меняем значение, когда поле не в фокусе
+        }
+        base.WndProc(ref m);
     }
 }

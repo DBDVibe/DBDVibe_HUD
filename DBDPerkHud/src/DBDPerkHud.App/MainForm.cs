@@ -134,7 +134,7 @@ public partial class MainForm : Form
         _trayMenu.Items.Add(Loc.T("Захват Tab (F4)"), null, (_, _) => CaptureSnapshot());
         _trayMenu.Items.Add(Loc.T("Показать панель (F2)"), null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add(Loc.T("Скрыть панель"), null, (_, _) => _overlay.SetVisible(false));
-        _trayMenu.Items.Add(Loc.T("Раскладка…"), null, (_, _) => OpenLayoutEditor());
+        _trayMenu.Items.Add(Loc.T("Координатор…"), null, (_, _) => OpenLayoutEditor());
         _trayMenu.Items.Add(Loc.T("Настройки"), null, (_, _) => OpenSettings());
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(Loc.T("Выход"), null, (_, _) => { _tray.Visible = false; Application.Exit(); });
@@ -820,10 +820,8 @@ public partial class MainForm : Form
 
     private void OpenLayoutEditor()
     {
-        if (_dialogOpen)
-            return; // уже открыто одно окно
-        _dialogOpen = true;
-
+        // Модальное окно само блокирует повторное открытие; guard не нужен — иначе
+        // кнопка «Открыть редактор…» из настроек (где _dialogOpen уже true) не сработает.
         _hotKeys.UnregisterAll();
         try
         {
@@ -833,7 +831,6 @@ public partial class MainForm : Form
         finally
         {
             RegisterAllHotKeys();
-            _dialogOpen = false;
         }
     }
 

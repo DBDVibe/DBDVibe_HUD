@@ -19,7 +19,7 @@ public sealed class HotkeyBox : TextBox
         BackColor = Color.FromArgb(46, 46, 60);
         ForeColor = Color.FromArgb(235, 235, 242);
         Font = new Font("Segoe UI", 10.5f);
-        Width = 240;
+        Width = 170;
         Cursor = Cursors.Hand;
         TabStop = true;
 

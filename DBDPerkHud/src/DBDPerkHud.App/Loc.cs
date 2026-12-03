@@ -34,7 +34,7 @@ public static class Loc
         ["Захват:"] = "Capture:",
         ["Показ:"] = "Show:",
         ["Горячие клавиши"] = "Hotkeys",
-        ["Открыть редактор захвата…"] = "Open capture editor…",
+        ["Открыть Координатор…"] = "Open Coordinator…",
         ["Текущий профиль: {0}"] = "Current profile: {0}",
         ["Язык / Language"] = "Language",
         ["Интерфейс:"] = "Interface:",
@@ -50,7 +50,7 @@ public static class Loc
         ["не задано — нажмите"] = "not set — click",
 
         // --- редактор
-        ["Редактор захвата"] = "Capture editor",
+        ["Координатор"] = "Coordinator",
         ["Профиль"] = "Profile",
         ["Снимок"] = "Snapshot",
         ["Снять экран"] = "Capture screen",
@@ -147,7 +147,7 @@ public static class Loc
         ["Захват Tab (F4)"] = "Capture Tab (F4)",
         ["Показать панель (F2)"] = "Show overlay (F2)",
         ["Скрыть панель"] = "Hide overlay",
-        ["Раскладка…"] = "Layout…",
+        ["Координатор…"] = "Coordinator…",
         ["Настройки"] = "Settings",
         ["Выход"] = "Exit",
         ["Откройте Tab и нажмите F4 — захват. F2 — показать."] =
