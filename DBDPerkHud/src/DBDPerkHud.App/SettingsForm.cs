@@ -118,10 +118,23 @@ public sealed class SettingsForm : Form
             SizeMode = PictureBoxSizeMode.Zoom,
             Width = 176,
             Height = 176,
-            Margin = new Padding(0, 0, 0, 4),
+            Margin = new Padding(0),
             BackColor = Theme.Bg,
         };
-        box.Controls.Add(pic);
+        var picHost = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 180,
+            BackColor = Theme.Bg,
+            Margin = new Padding(0),
+        };
+        picHost.Controls.Add(pic);
+        picHost.Resize += (_, _) =>
+        {
+            pic.Left = Math.Max(0, (picHost.ClientSize.Width - pic.Width) / 2);
+            pic.Top = Math.Max(0, (picHost.ClientSize.Height - pic.Height) / 2);
+        };
+        box.Controls.Add(picHost);
 
         var text = new Label
         {
@@ -130,12 +143,15 @@ public sealed class SettingsForm : Form
                 "Инжекты в игру не используются. Принцип работы: вы открываете таблицу счёта,\n" +
                 "программа захватывает экран, вырезает по шаблону перки, предметы, подношения,\n" +
                 "ники и имена, и показывает их сверху экрана по хоткею."),
-            AutoSize = true,
-            MaximumSize = new Size(560, 0),
+            Dock = DockStyle.Top,
+            AutoSize = false,
+            Height = 92,
+            MaximumSize = new Size(580, 0),
             ForeColor = Theme.Dim,
             Font = Theme.Small,
             TextAlign = ContentAlignment.MiddleCenter,
-            Margin = new Padding(0, 0, 0, 6),
+            Margin = new Padding(0),
+            Padding = new Padding(8, 0, 8, 0),
         };
         box.Controls.Add(text);
         return box;
@@ -190,24 +206,40 @@ public sealed class SettingsForm : Form
     /// <summary>
     /// Поле хоткея с кнопкой-мусорной корзиной сбоку: клик по корзине очищает комбинацию.
     /// </summary>
-    private static FlowLayoutPanel HotkeyRow(HotkeyBox box)
+    /// <summary>
+    /// Поле хоткея с кнопкой-мусорной корзиной сбоку: клик по корзине очищает комбинацию.
+    /// Поле растягивается на всю доступную ширину, корзина — фиксированная, не вылезает за край.
+    /// </summary>
+    private static TableLayoutPanel HotkeyRow(HotkeyBox box)
     {
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        box.Dock = DockStyle.Fill;
         var clear = new Button
         {
             Text = "🗑",
-            Width = 36,
-            Height = 26,
+            Dock = DockStyle.Fill,
+            Width = 40,
+            Margin = new Padding(6, 0, 0, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.InputBg,
             ForeColor = Color.FromArgb(210, 90, 90),
             Cursor = Cursors.Hand,
-            Margin = new Padding(6, 0, 0, 0),
         };
         clear.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         clear.Click += (_, _) => box.Clear();
-        row.Controls.Add(box);
-        row.Controls.Add(clear);
+
+        var row = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        row.Controls.Add(box, 0, 0);
+        row.Controls.Add(clear, 1, 0);
         return row;
     }
 

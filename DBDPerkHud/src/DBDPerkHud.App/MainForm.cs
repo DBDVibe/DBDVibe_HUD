@@ -38,6 +38,10 @@ public partial class MainForm : Form
 
     private bool _hasSnapshot;
 
+    // Пока открыт диалог (настройки/редактор), повторные вызовы из трея игнорируем,
+    // чтобы не плодить несколько окон.
+    private bool _dialogOpen;
+
     // Готовые панели игроков, собранные на F4. Player — индекс в Layout.Panels (0 = Пользователь).
     private readonly List<(byte[] Bgra, int W, int H, int Player)> _panels = new();
 
@@ -789,6 +793,10 @@ public partial class MainForm : Form
 
     private void OpenSettings()
     {
+        if (_dialogOpen)
+            return; // уже открыто одно окно настроек/редактора — не плодим дополнительные
+        _dialogOpen = true;
+
         // Смена языка требует пересборки окна — настройки могут попросить открыть себя заново.
         // Пока открыто окно, глобальные хоткеи снимаем: иначе F2/F4 перехватываются самим
         // приложением и не доходят до полей переназначения.
@@ -806,11 +814,16 @@ public partial class MainForm : Form
         finally
         {
             RegisterAllHotKeys();
+            _dialogOpen = false;
         }
     }
 
     private void OpenLayoutEditor()
     {
+        if (_dialogOpen)
+            return; // уже открыто одно окно
+        _dialogOpen = true;
+
         _hotKeys.UnregisterAll();
         try
         {
@@ -820,6 +833,7 @@ public partial class MainForm : Form
         finally
         {
             RegisterAllHotKeys();
+            _dialogOpen = false;
         }
     }
 
