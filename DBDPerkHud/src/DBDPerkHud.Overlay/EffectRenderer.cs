@@ -18,17 +18,18 @@ public static class EffectRenderer
 
     /// <summary>
     /// Строит слой эффекта для панели размером panelW×panelH, стоящей в (x, y).
-    /// t — прогресс фазы 0..1 (1 = панель полностью видна). alphaScale — базовая
-    /// прозрачность слоя (для появления прогресс растёт, для исчезания убывает).
+    /// t — фаза эффекта 0..1 (зациклена; частицы анимируются непрерывно, пока панель видна).
+    /// intensity — базовая яркость эффекта 0..1 (растёт при появлении, гаснет при исчезании).
     /// </summary>
     public static OverlayWindow.PanelLayer? Build(
         byte[] panelBgra, int panelW, int panelH, int x, int y,
-        int kind, float t, int seed)
+        int kind, float t, float intensity, int seed)
     {
         if (panelW <= 0 || panelH <= 0)
             return null;
 
-        float k = Math.Clamp(t, 0f, 1f);
+        float k = t - (float)Math.Floor(t); // 0..1 зацикленно
+        float inten = Math.Clamp(intensity, 0f, 1f);
         int w = panelW + Padding * 2;
         int h = panelH + Padding * 2;
 
@@ -42,13 +43,13 @@ public static class EffectRenderer
             switch (kind)
             {
                 case Stars:
-                    DrawStars(g, w, h, k, rnd);
+                    DrawStars(g, w, h, k, inten, rnd);
                     break;
                 case Sparks:
-                    DrawSparks(g, w, h, k, rnd);
+                    DrawSparks(g, w, h, k, inten, rnd);
                     break;
                 case Smoke:
-                    DrawSmoke(g, w, h, k, rnd);
+                    DrawSmoke(g, w, h, k, inten, rnd);
                     break;
                 default:
                     return null;
@@ -59,18 +60,17 @@ public static class EffectRenderer
         return new OverlayWindow.PanelLayer(bytes, w, h, x - Padding, y - Padding, 1f);
     }
 
-    // Эффект живёт и на появлении, и на исчезании: используем двухфазную кривую,
-    // чтобы частиц было достаточно в середине фазы и они не «проваливались» в начале/конце.
-    private static float PhaseEnvelope(float k)
+    // Зацикленная обёртка: 0 на краях фазы, 1 в середине — эффект «вспыхивает» в такт.
+    private static float LoopEnvelope(float k)
     {
-        // 0 на краях, 1 в середине: 4*k*(1-k). Плюс подъём в первые 30% фазы.
-        return Math.Clamp(4f * k * (1f - k) + 0.35f * Math.Min(1f, k * 3.0f), 0f, 1f);
+        k = k - (float)Math.Floor(k);
+        return Math.Clamp(2.2f * k * (1f - k), 0f, 1f); // максимум 0.55 в середине
     }
 
-    private static void DrawStars(Graphics g, int w, int h, float k, Random rnd)
+    private static void DrawStars(Graphics g, int w, int h, float k, float inten, Random rnd)
     {
         int count = 26;
-        float env = PhaseEnvelope(k);
+        float env = LoopEnvelope(k);
         for (int i = 0; i < count; i++)
         {
             float px = (float)(rnd.NextDouble() * w);
@@ -78,9 +78,8 @@ public static class EffectRenderer
             float phase = (float)(rnd.NextDouble() * Math.PI * 2);
             float size = 1.2f + (float)rnd.NextDouble() * 3.0f;
 
-            // Мерцание; яркость завязана на обёртку фазы.
-            float twinkle = 0.6f + 0.4f * (float)Math.Sin(phase + k * Math.PI * 5);
-            float alpha = Math.Clamp(env * twinkle, 0f, 1f);
+            float twinkle = 0.6f + 0.4f * (float)Math.Sin(phase + k * Math.PI * 6);
+            float alpha = Math.Clamp(inten * (0.25f + 0.75f * env) * twinkle, 0f, 1f);
             if (alpha <= 0.02f)
                 continue;
 
@@ -108,10 +107,10 @@ public static class EffectRenderer
         g.FillPath(brush, path);
     }
 
-    private static void DrawSparks(Graphics g, int w, int h, float k, Random rnd)
+    private static void DrawSparks(Graphics g, int w, int h, float k, float inten, Random rnd)
     {
         int count = 34;
-        float env = PhaseEnvelope(k);
+        float env = LoopEnvelope(k);
         for (int i = 0; i < count; i++)
         {
             float startX = (float)(rnd.NextDouble() * w);
@@ -126,7 +125,7 @@ public static class EffectRenderer
 
             float py = startY - p * h * 0.95f;
             float px = startX + drift * p;
-            float alpha = env * (1f - p) * 1.3f;
+            float alpha = Math.Clamp(inten * (0.3f + 0.7f * env) * (1f - p) * 1.2f, 0f, 1f);
             if (alpha <= 0.02f)
                 continue;
 
@@ -136,10 +135,10 @@ public static class EffectRenderer
         }
     }
 
-    private static void DrawSmoke(Graphics g, int w, int h, float k, Random rnd)
+    private static void DrawSmoke(Graphics g, int w, int h, float k, float inten, Random rnd)
     {
         int count = 14;
-        float env = PhaseEnvelope(k);
+        float env = LoopEnvelope(k);
         for (int i = 0; i < count; i++)
         {
             float cx = (float)(rnd.NextDouble() * w);
@@ -151,8 +150,7 @@ public static class EffectRenderer
             float radius = baseR * (0.5f + p * 1.7f);
             float px = cx + drift * p;
             float py = cy - p * h * 0.55f;
-            float alpha = env * 0.55f;
-            alpha = Math.Clamp(alpha, 0f, 0.55f);
+            float alpha = Math.Clamp(inten * (0.15f + 0.45f * env), 0f, 0.55f);
             if (alpha <= 0.01f)
                 continue;
 

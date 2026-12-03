@@ -53,6 +53,9 @@ public partial class MainForm : Form
     private AnimState? _anim;
     private bool _isAnimating;
 
+    // Точка отсчёта для непрерывной фазы частиц (звёзды/искры/дым крутятся и в статичном показе).
+    private DateTime _particleClock;
+
     /// <summary>Признак, что на F4 был собран хотя бы один комплект панелей.</summary>
     private bool PanelsReady => _panels.Count == 3;
 
@@ -332,17 +335,9 @@ public partial class MainForm : Form
     {
         var rects = BuildRects(panels);
         _animPanels = panels;
+        _particleClock = DateTime.UtcNow; // сброс фазы частиц для этого показа
 
         double maxShow = MaxPhaseDuration(panels, show: true);
-        if (maxShow <= 0)
-        {
-            // Все панели появляются мгновенно.
-            RenderPanelsAtTime(panels, rects, double.MaxValue, hidePhase: false);
-            _overlay.SetVisible(true);
-            ScheduleAutoHide(demo);
-            return;
-        }
-
         _anim = new AnimState
         {
             ShowPhase = true,
@@ -353,7 +348,7 @@ public partial class MainForm : Form
         _isAnimating = true;
         _animTimer.Start();
 
-        // Сразу рисуем первый кадр.
+        // Сразу рисуем первый кадр (при maxShow<=0 длительность 0 → ev=1, панель сразу видна).
         RenderPanelsAtTime(panels, rects, 0.0, hidePhase: false);
         _overlay.SetVisible(true);
         ScheduleAutoHide(demo);
@@ -614,7 +609,11 @@ public partial class MainForm : Form
             // Частицы вокруг панели (звёзды / искры / дым).
             if (AnimKind.HasParticles(anim))
             {
-                var fx = EffectRenderer.Build(p.Bgra, w, h, x, y, anim, ev, p.Player * 7919 + 31);
+                // t — непрерывно растущая фаза (зациклена в EffectRenderer), чтобы частицы
+                // продолжили анимироваться даже в статичном показе (ev=1), когда панель видна.
+                // intensity — яркость слоя (0 → 1 по мере появления).
+                float particleSeconds = (float)((DateTime.UtcNow - _particleClock).TotalSeconds * 3.0);
+                var fx = EffectRenderer.Build(p.Bgra, w, h, x, y, anim, particleSeconds, ev, p.Player * 7919 + 31);
                 if (fx != null)
                     layers.Add(fx);
             }
@@ -633,31 +632,44 @@ public partial class MainForm : Form
         double elapsed = (DateTime.UtcNow - anim.StartedAt).TotalMilliseconds;
         double max = anim.MaxMs <= 0 ? 1 : anim.MaxMs;
 
-        // Рисуем текущий кадр (hidePhase = !ShowPhase, иначе фазы инвертированы).
-        RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, elapsed, hidePhase: !anim.ShowPhase);
+        if (anim.ShowPhase)
+        {
+            // Показ/удержание: появление анимируем до max; после панель полностью видна (ev=1),
+            // но таймер продолжает тикать, чтобы крутились частицы до автоскрытия по _showTimeout.
+            double showElapsed = Math.Min(elapsed, max);
+            RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, showElapsed, hidePhase: false);
 
+            // Если у панелей нет частиц — после появления можно остановить таймер и ждать автоскрытия,
+            // чтобы не гонять 60 FPS впустую.
+            if (elapsed >= max && !AnyParticles())
+                _animTimer.Stop();
+            return;
+        }
+
+        // Скрытие.
+        RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, elapsed, hidePhase: true);
         if (elapsed < max)
             return;
 
-        if (anim.ShowPhase)
+        _animTimer.Stop();
+        _isAnimating = false;
+        _anim = null;
+        _animPanels = null;
+        _overlay.SetVisible(false);
+        if (_settings.AutoClearBuffer)
+            ClearSnapshot();
+    }
+
+    /// <summary>Есть ли среди панелей текущей анимации эффект частиц (звёзды/искры/дым).</summary>
+    private bool AnyParticles()
+    {
+        foreach (var p in CurrentAnimPanels())
         {
-            // Появление завершено — ждём таймер автоскрытия.
-            _animTimer.Stop();
-            _isAnimating = false;
-            _anim = null;
-            RenderPanelsAtTime(CurrentAnimPanels(), anim.TargetRects, double.MaxValue, hidePhase: false);
+            var (animShow, animHide, _) = ItemAnim(p.Player);
+            if (AnimKind.HasParticles(animShow) || AnimKind.HasParticles(animHide))
+                return true;
         }
-        else
-        {
-            // Скрытие завершено — прячем окно и очищаем буфер по настройке.
-            _animTimer.Stop();
-            _isAnimating = false;
-            _anim = null;
-            _animPanels = null;
-            _overlay.SetVisible(false);
-            if (_settings.AutoClearBuffer)
-                ClearSnapshot();
-        }
+        return false;
     }
 
     /// <summary>Панели текущей анимации: демо-набор из снимка или буфер, собранный на F4.</summary>
