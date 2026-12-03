@@ -25,6 +25,9 @@ public partial class MainForm : Form
     /// <summary>Служебный индекс «панели» для области подношения киллера.</summary>
     private const int KillerIndex = 4;
 
+    /// <summary>Служебный индекс «панели» для области «Ваше подношение» (выжившего).</summary>
+    private const int MyIndex = 5;
+
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
@@ -148,8 +151,10 @@ public partial class MainForm : Form
         var results = new List<string>();
         AppendHotKeyResult(results, Loc.T("Фиксация (F4)"), _settings.HotkeyCapture,
             _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
+        // Клавиша «Показать» срабатывает даже при удержанном Shift (бег в игре) — регистрируем
+        // все комбинации модификаторов, сопоставляя по virtual key.
         AppendHotKeyResult(results, Loc.T("Показать (F2)"), _settings.HotkeyShow,
-            _hotKeys.TryRegister("show", HotkeyIdShow, _settings.HotkeyShow));
+            _hotKeys.TryRegisterIgnoringMods("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
             _tray.ShowBalloonTip(4000, "DBD Perk HUD", string.Join("\n", results), ToolTipIcon.Warning);
     }
@@ -270,6 +275,25 @@ public partial class MainForm : Form
                 composed = ApplyOutputSize(composed, killer.OutW, killer.OutH);
                 if (composed != null)
                     panels.Add((composed.Bgra, composed.Width, composed.Height, KillerIndex));
+            }
+        }
+
+        // Отдельная область «Ваше подношение» (выжившего), по образцу подношения киллера.
+        var my = _settings.Layout.MyOffering;
+        if (my.Enabled && my.CaptWidth > 0.001f && my.CaptHeight > 0.001f)
+        {
+            int mx = (int)(my.CaptLeft * w);
+            int my_ = (int)(my.CaptTop * h);
+            int mw = Math.Max(1, (int)(my.CaptWidth * w));
+            int mh = Math.Max(1, (int)(my.CaptHeight * h));
+            var mcrop = CropArea(frame, w, h, mx, my_, mw, mh);
+            if (mcrop != null)
+            {
+                var mcut = new TabStripCut.RowCut(mcrop, mw, mh);
+                var mcomposed = StripRenderer.ComposeAt(mcut, my.Scale <= 0 ? 1f : my.Scale);
+                mcomposed = ApplyOutputSize(mcomposed, my.OutW, my.OutH);
+                if (mcomposed != null)
+                    panels.Add((mcomposed.Bgra, mcomposed.Width, mcomposed.Height, MyIndex));
             }
         }
 
@@ -452,7 +476,7 @@ public partial class MainForm : Form
         return rects;
     }
 
-    /// <summary>Центр вывода элемента: панель игрока или область подношения киллера.</summary>
+    /// <summary>Центр вывода элемента: панель игрока или область подношения киллера/своего.</summary>
     private (float X, float Y) ItemCenter(int item)
     {
         if (item == KillerIndex)
@@ -460,29 +484,34 @@ public partial class MainForm : Form
             var k = _settings.Layout.KillerOffering;
             return (k.X, k.Y);
         }
+        if (item == MyIndex)
+        {
+            var m = _settings.Layout.MyOffering;
+            return (m.X, m.Y);
+        }
         var p = _settings.Layout.Panels[item];
         return (p.X, p.Y);
     }
 
-    /// <summary>Свойства анимации элемента: тип появления/исчезания и направление Slide.</summary>
-    private (int Show, int Hide, string SlideFrom) ItemAnim(int item)
+    /// <summary>Свойства анимации элемента: типы появления/исчезания и направление Slide в обе стороны.</summary>
+    private (int Show, int Hide, string SlideFrom, string HideSlideFrom) ItemAnim(int item)
     {
-        if (item == KillerIndex)
+        if (item is KillerIndex or MyIndex)
         {
-            var k = _settings.Layout.KillerOffering;
-            return (k.AnimShow, k.AnimHide, "top");
+            var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
+            return (k.AnimShow, k.AnimHide, "top", "top");
         }
         var p = _settings.Layout.Panels[item];
-        return (p.AnimShow, p.AnimHide, p.SlideFrom);
+        return (p.AnimShow, p.AnimHide, p.SlideFrom, p.HideSlideFrom);
     }
 
-    /// <summary>Длительность фазы элемента (мс): длительность × зазор скорости (100 = мгновенно).</summary>
+    /// <summary>Длительность фазы элемента (мс): длительность × нелинейный зазор скорости (100 = мгновенно).</summary>
     private double PhaseDuration(int item, bool show)
     {
         int durMs, speed;
-        if (item == KillerIndex)
+        if (item is KillerIndex or MyIndex)
         {
-            var k = _settings.Layout.KillerOffering;
+            var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
             durMs = show ? k.ShowDurationMs : k.HideDurationMs;
             speed = show ? k.ShowSpeed : k.HideSpeed;
         }
@@ -494,7 +523,15 @@ public partial class MainForm : Form
         }
         durMs = Math.Clamp(durMs, 0, 5000);
         speed = Math.Clamp(speed, 0, 100);
-        return durMs * (100 - speed) / 100.0;
+
+        // speed — доля «скорости»: 100 = мгновенно, 0 = максимально медленно при заданной длительности.
+        // Квадратичная кривая: низкие значения дают заметно более длинную анимацию (внятно различимую),
+        // а не почти мгновенную, как при линейной формуле durMs*(100-speed)/100.
+        if (durMs <= 0)
+            return 0;
+        double factor = (100 - speed) / 100.0;
+        factor = factor * factor;
+        return System.Math.Max(50, durMs * factor);
     }
 
     /// <summary>Максимальная длительность фазы среди панелей (0 — все мгновенно).</summary>
@@ -521,8 +558,9 @@ public partial class MainForm : Form
         {
             var p = panels[i];
             var rect = rects[i];
-            var (animShow, animHide, slideFrom) = ItemAnim(p.Player);
+            var (animShow, animHide, slideFrom, hideSlideFrom) = ItemAnim(p.Player);
             int anim = hidePhase ? animHide : animShow;
+            string slideDir = hidePhase ? hideSlideFrom : slideFrom;
 
             // Прогресс данной панели в своей шкале времени.
             double dur = PhaseDuration(p.Player, show: !hidePhase);
@@ -549,7 +587,7 @@ public partial class MainForm : Form
                 {
                     alpha = ev;
                     float off = 1f - ev;
-                    switch (slideFrom)
+                    switch (slideDir)
                     {
                         case "left": dx = -rect.W * off; break;
                         case "right": dx = rect.W * off; break;
@@ -603,6 +641,14 @@ public partial class MainForm : Form
             int cx = rect.X + rect.W / 2;
             int x = cx - w / 2 + (int)dx;
             int y = rect.Y + (int)dy + (rect.H - h) / 2;
+
+            // Анимация не должна уводить панель за границы основного экрана.
+            var bounds = Screen.PrimaryScreen?.Bounds;
+            if (bounds.HasValue)
+            {
+                x = Math.Clamp(x, bounds.Value.Left, Math.Max(bounds.Value.Left, bounds.Value.Right - w));
+                y = Math.Clamp(y, bounds.Value.Top, Math.Max(bounds.Value.Top, bounds.Value.Bottom - h));
+            }
 
             layers.Add(new OverlayWindow.PanelLayer(p.Bgra, w, h, x, y, _settings.Opacity * alpha));
 
@@ -665,7 +711,7 @@ public partial class MainForm : Form
     {
         foreach (var p in CurrentAnimPanels())
         {
-            var (animShow, animHide, _) = ItemAnim(p.Player);
+            var (animShow, animHide, _, _) = ItemAnim(p.Player);
             if (AnimKind.HasParticles(animShow) || AnimKind.HasParticles(animHide))
                 return true;
         }

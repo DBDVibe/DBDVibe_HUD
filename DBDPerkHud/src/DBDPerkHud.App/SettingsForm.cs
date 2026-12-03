@@ -71,15 +71,74 @@ public sealed class SettingsForm : Form
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
 
-        root.Controls.Add(Header(Loc.T("Захват")), 0, 0);
-        root.Controls.Add(CaptureCard(), 0, 1);
-        root.Controls.Add(Header(Loc.T("Язык / Language")), 0, 2);
-        root.Controls.Add(LanguageCard(), 0, 3);
-        root.Controls.Add(Header(Loc.T("Поведение")), 0, 4);
-        root.Controls.Add(BehaviorCard(), 0, 5);
-        root.Controls.Add(Footer(), 0, 6);
+        root.Controls.Add(LogoAndIntro(), 0, 0);
+        root.Controls.Add(Header(Loc.T("Захват")), 0, 1);
+        root.Controls.Add(CaptureCard(), 0, 2);
+        root.Controls.Add(Header(Loc.T("Язык / Language")), 0, 3);
+        root.Controls.Add(LanguageCard(), 0, 4);
+        root.Controls.Add(Header(Loc.T("Поведение")), 0, 5);
+        root.Controls.Add(BehaviorCard(), 0, 6);
+        root.Controls.Add(Footer(), 0, 7);
 
         Controls.Add(root);
+    }
+
+    /// <summary>
+    /// Логотип по центру сверху окна и краткий текст о работе программы (инжект не используется —
+    /// только захват экрана и вырезка по шаблону).
+    /// </summary>
+    private Control LogoAndIntro()
+    {
+        var box = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Theme.Bg,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+
+        Bitmap logo;
+        try
+        {
+            using var s = typeof(SettingsForm).Assembly
+                .GetManifestResourceStream("DBDPerkHud.App.Resources.logo.png");
+            logo = s == null ? new Bitmap(1, 1) : new Bitmap(s);
+        }
+        catch (Exception)
+        {
+            logo = new Bitmap(1, 1);
+        }
+
+        var pic = new PictureBox
+        {
+            Image = logo,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Width = 176,
+            Height = 176,
+            Margin = new Padding(0, 0, 0, 4),
+            BackColor = Theme.Bg,
+        };
+        box.Controls.Add(pic);
+
+        var text = new Label
+        {
+            Text = Loc.T(
+                "DBD Perk HUD — программа для показа перков и предметов с таблицы счёта (Tab).\n" +
+                "Инжекты в игру не используются. Принцип работы: вы открываете таблицу счёта,\n" +
+                "программа захватывает экран, вырезает по шаблону перки, предметы, подношения,\n" +
+                "ники и имена, и показывает их сверху экрана по хоткею."),
+            AutoSize = true,
+            MaximumSize = new Size(560, 0),
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+        box.Controls.Add(text);
+        return box;
     }
 
     /// <summary>Хоткеи, текущий профиль и кнопка «Открыть редактор захвата…».</summary>

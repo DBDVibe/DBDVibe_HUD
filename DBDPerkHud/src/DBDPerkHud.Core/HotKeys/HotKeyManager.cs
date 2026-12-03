@@ -91,6 +91,40 @@ public sealed class HotKeyManager : IDisposable
         return info;
     }
 
+    /// <summary>
+    /// Регистрирует клавишу так, чтобы срабатывала независимо от удержанных модификаторов
+    /// (Shift/Ctrl/Alt): глобальный хоткей без модов не срабатывает, если игрок удерживает
+    /// Shift (например, бег в игре). Для этого регистрируем ту же клавишу со всеми комбинациями
+    /// модификаторов, мапя их на один id. Сопоставление в WndProc — только по virtual key.
+    /// </summary>
+    public HotKeyInfo TryRegisterIgnoringMods(string name, int id, string combo)
+    {
+        var parsed = Parse(combo);
+        if (parsed is null)
+            return new HotKeyInfo(-1, name, 0, 0);
+
+        uint baseMods = parsed.Value.Mods & ~(MOD_SHIFT | MOD_CONTROL | MOD_ALT); // без Shift/Ctrl/Alt
+        uint vk = parsed.Value.Vk;
+        bool anyOk = false;
+
+        // Все комбинации модов (0..7) для той же клавиши.
+        for (int mask = 0; mask < 8; mask++)
+        {
+            uint mods = baseMods;
+            if ((mask & 1) != 0) mods |= MOD_SHIFT;
+            if ((mask & 2) != 0) mods |= MOD_CONTROL;
+            if ((mask & 4) != 0) mods |= MOD_ALT;
+            mods |= MOD_NOREPEAT;
+            if (Native.RegisterHotKey(_hwnd, id, mods, vk))
+                anyOk = true;
+        }
+
+        var info = new HotKeyInfo(id, name, baseMods, vk) { IsRegistered = anyOk };
+        if (anyOk)
+            _registered[id] = info;
+        return info;
+    }
+
     /// <summary>Найти зарегистрированный id по virtual key и модификаторам (для WM_HOTKEY).</summary>
     public int? FindId(uint vk, uint mods)
     {

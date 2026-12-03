@@ -18,4 +18,8 @@
     <ProjectReference Include="..\DBDPerkHud.Overlay\DBDPerkHud.Overlay.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\logo.png" />
+  </ItemGroup>
+
 </Project>

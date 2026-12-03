@@ -64,6 +64,9 @@ public sealed class PanelConfig
 
     public string SlideFrom { get; set; } = "top";
 
+    /// <summary>Направление Slide при исчезании (в какую сторону «улетает» панель).</summary>
+    public string HideSlideFrom { get; set; } = "top";
+
     public bool Hidden { get; set; }
 
     /// <summary>Старое поле (единая анимация); используется только для миграции.</summary>
@@ -131,9 +134,12 @@ public sealed class LayoutSettings
     /// <summary>Подношение киллера — отдельный квадрат снимка.</summary>
     public AreaConfig KillerOffering { get; set; } = new();
 
+    /// <summary>Ваше подношение (выжившего) — отдельный квадрат снимка; по умолчанию выключено.</summary>
+    public AreaConfig MyOffering { get; set; } = new() { Enabled = false };
+
     public static List<PanelConfig> DefaultPanels() => new()
     {
-        new PanelConfig { Name = "Пользователь", X = 0.5f, Y = 0.10f, Hidden = true },
+        new PanelConfig { Name = "Игрок 1", X = 0.5f, Y = 0.10f, Hidden = true },
         new PanelConfig { Name = "Игрок 2", X = 0.5f, Y = 0.26f },
         new PanelConfig { Name = "Игрок 3", X = 0.5f, Y = 0.42f },
         new PanelConfig { Name = "Игрок 4", X = 0.5f, Y = 0.58f },
@@ -189,6 +195,9 @@ public sealed class LayoutSettings
             p.HideSpeed = Math.Clamp(p.HideSpeed, 0, 100);
             if (p.SlideFrom is not ("top" or "bottom" or "left" or "right"))
                 p.SlideFrom = "top";
+            if (string.IsNullOrWhiteSpace(p.HideSlideFrom)
+                || p.HideSlideFrom is not ("top" or "bottom" or "left" or "right"))
+                p.HideSlideFrom = p.SlideFrom;
         }
 
         KillerOffering ??= new AreaConfig();
@@ -217,8 +226,49 @@ public sealed class LayoutSettings
         k.ShowSpeed = Math.Clamp(k.ShowSpeed, 0, 100);
         k.HideSpeed = Math.Clamp(k.HideSpeed, 0, 100);
 
+        // Третья область «Ваше подношение»: включается пользователем, клонируем настройки килера.
+        MyOffering ??= new AreaConfig { Enabled = false };
+        var m = MyOffering;
+        if (m.CaptWidth <= 0.001f && m.CaptHeight <= 0.001f)
+        {
+            m.CaptLeft = k.CaptLeft;
+            m.CaptTop = k.CaptTop;
+            m.CaptWidth = k.CaptWidth;
+            m.CaptHeight = k.CaptHeight;
+            m.X = k.X;
+            m.Y = k.Y - 0.12f;
+            m.Scale = k.Scale;
+            m.OutW = k.OutW;
+            m.OutH = k.OutH;
+            m.AnimShow = k.AnimShow;
+            m.AnimHide = k.AnimHide;
+            m.ShowDurationMs = k.ShowDurationMs;
+            m.ShowSpeed = k.ShowSpeed;
+            m.HideDurationMs = k.HideDurationMs;
+            m.HideSpeed = k.HideSpeed;
+        }
+        m.CaptLeft = Math.Clamp(m.CaptLeft, 0f, 1f);
+        m.CaptTop = Math.Clamp(m.CaptTop, 0f, 1f);
+        m.CaptWidth = Math.Clamp(m.CaptWidth, 0.005f, 1f);
+        m.CaptHeight = Math.Clamp(m.CaptHeight, 0.005f, 1f);
+        m.X = Math.Clamp(m.X, 0f, 1f);
+        m.Y = Math.Clamp(m.Y, 0f, 1f);
+        m.Scale = Math.Clamp(m.Scale <= 0 ? 1f : m.Scale, 0.5f, 3f);
+        m.OutW = Math.Clamp(m.OutW, 0, 4000);
+        m.OutH = Math.Clamp(m.OutH, 0, 4000);
+        m.AnimShow = Math.Clamp(m.AnimShow, 0, AnimKind.Names.Length - 1);
+        m.AnimHide = Math.Clamp(m.AnimHide, 0, AnimKind.Names.Length - 1);
+        m.ShowDurationMs = Math.Clamp(m.ShowDurationMs, 0, 5000);
+        m.HideDurationMs = Math.Clamp(m.HideDurationMs, 0, 5000);
+        m.ShowSpeed = Math.Clamp(m.ShowSpeed, 0, 100);
+        m.HideSpeed = Math.Clamp(m.HideSpeed, 0, 100);
+
         if (Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal) && Panels.Skip(1).All(p => p.Hidden))
             Panels[0].Hidden = true;
+
+        // «Пользователь» → «Игрок 1» (единое именование панелей).
+        if (Panels.Count > 0 && Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal))
+            Panels[0].Name = "Игрок 1";
     }
 
     public LayoutSettings Clone() => new()
@@ -228,6 +278,7 @@ public sealed class LayoutSettings
         RowHeightFrac = RowHeightFrac, RowStepFrac = RowStepFrac,
         Rows = Rows,
         KillerOffering = KillerOffering.Clone(),
+        MyOffering = MyOffering.Clone(),
         Panels = Panels.Select(p => new PanelConfig
         {
             Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale,
@@ -236,6 +287,7 @@ public sealed class LayoutSettings
             ShowDurationMs = p.ShowDurationMs, ShowSpeed = p.ShowSpeed,
             HideDurationMs = p.HideDurationMs, HideSpeed = p.HideSpeed,
             SlideFrom = p.SlideFrom, Hidden = p.Hidden,
+            HideSlideFrom = p.HideSlideFrom,
         }).ToList(),
     };
 }
