@@ -1894,6 +1894,11 @@ private void SelectItem(int item)
                 L.KillerOffering.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
                 L.KillerOffering.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
             }
+            else if (_selection == SelMy)
+            {
+                L.MyOffering.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
+                L.MyOffering.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
+            }
             else
             {
                 var p = L.Panels[_selection];
@@ -1934,6 +1939,12 @@ private void SelectItem(int item)
                 // Угловой маркер — масштаб; явный размер (OutW/OutH) сбрасываем на авто.
                 L.KillerOffering.OutW = 0;
                 L.KillerOffering.OutH = 0;
+            }
+            else if (_selection == SelMy)
+            {
+                L.MyOffering.Scale = scale;
+                L.MyOffering.OutW = 0;
+                L.MyOffering.OutH = 0;
             }
             else
             {
