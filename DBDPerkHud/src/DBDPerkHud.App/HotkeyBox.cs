@@ -96,6 +96,14 @@ public sealed class HotkeyBox : TextBox
             return;
         }
 
+        // Удаление хоткея: Delete/Backspace очищают комбинацию (галочка «не назначать»).
+        if (key is Keys.Delete or Keys.Back)
+        {
+            _combo = "";
+            StopCapture(apply: true);
+            return;
+        }
+
         // Чистые модификаторы — ждём основную клавишу.
         if (key is Keys.ControlKey or Keys.ShiftKey or Keys.Menu
             or Keys.LWin or Keys.RWin or Keys.LControlKey or Keys.RControlKey

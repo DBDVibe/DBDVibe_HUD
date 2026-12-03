@@ -17,6 +17,9 @@ public sealed class HotKeyManager : IDisposable
 
     private readonly IntPtr _hwnd;
     private readonly Dictionary<int, HotKeyInfo> _registered = new();
+    // Каждая успешно зарегистрированная комбинация (id + моды + клавиша). Один id может
+    // держать несколько комбинаций (TryRegisterIgnoringMods) — снимаем каждую отдельно.
+    private readonly List<(int Id, uint Mods, uint Vk)> _activeRegs = new();
 
     public HotKeyManager(IntPtr hwnd)
     {
@@ -87,7 +90,10 @@ public sealed class HotKeyManager : IDisposable
         bool ok = Native.RegisterHotKey(_hwnd, id, parsed.Value.Mods, parsed.Value.Vk);
         var info = new HotKeyInfo(id, name, parsed.Value.Mods, parsed.Value.Vk) { IsRegistered = ok };
         if (ok)
+        {
             _registered[id] = info;
+            _activeRegs.Add((id, parsed.Value.Mods, parsed.Value.Vk));
+        }
         return info;
     }
 
@@ -116,7 +122,10 @@ public sealed class HotKeyManager : IDisposable
             if ((mask & 4) != 0) mods |= MOD_ALT;
             mods |= MOD_NOREPEAT;
             if (Native.RegisterHotKey(_hwnd, id, mods, vk))
+            {
                 anyOk = true;
+                _activeRegs.Add((id, mods, vk));
+            }
         }
 
         var info = new HotKeyInfo(id, name, baseMods, vk) { IsRegistered = anyOk };
@@ -138,8 +147,9 @@ public sealed class HotKeyManager : IDisposable
 
     public void UnregisterAll()
     {
-        foreach (int id in _registered.Keys)
+        foreach (var (id, mods, vk) in _activeRegs)
             Native.UnregisterHotKey(_hwnd, id);
+        _activeRegs.Clear();
         _registered.Clear();
     }
 
