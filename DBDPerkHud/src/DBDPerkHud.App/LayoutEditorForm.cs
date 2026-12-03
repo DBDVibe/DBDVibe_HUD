@@ -547,6 +547,12 @@ public sealed class LayoutEditorForm : Form
 
 private void SelectItem(int item)
     {
+        // Подтверждаем незавершённый ввод в числовых полях: иначе при переключении
+        // выбора введённое значение теряется/заменяется данными из модели.
+        foreach (var num in new[] { _scaleBox, _posX, _posY, _showDur, _showSpd,
+                                   _hideDur, _hideSpd, _sizeW, _sizeH, _duration })
+            num.CommitEdit();
+
         _selection = item;
         _sync = true;
 
@@ -974,6 +980,7 @@ private void SelectItem(int item)
 
         LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
         _savedLayout = L.Clone();
+        _dirty = false;
         RefreshDirty();
         ReloadProfiles();
         UpdateStatus(Loc.F("Профиль «{0}» сохранён.", _settings.ActiveLayout));
@@ -2242,6 +2249,9 @@ private void SelectItem(int item)
 /// </summary>
 public sealed class FocusWheel : NumericUpDown
 {
+    /// <summary>Подтверждает незавершённый ввод с клавиатуры, чтобы значение не терялось при переключении выбора.</summary>
+    public void CommitEdit() => ValidateEditText();
+
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x020A) // WM_MOUSEWHEEL

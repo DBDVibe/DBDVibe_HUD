@@ -560,7 +560,8 @@ public partial class MainForm : Form
         double elapsedMs, bool hidePhase)
     {
         var layers = new List<OverlayWindow.PanelLayer>();
-        for (int i = 0; i < panels.Count; i++)
+        int count = Math.Min(panels.Count, rects.Count);
+        for (int i = 0; i < count; i++)
         {
             var p = panels[i];
             var rect = rects[i];

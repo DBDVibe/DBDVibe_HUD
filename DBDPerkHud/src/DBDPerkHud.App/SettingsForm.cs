@@ -140,9 +140,8 @@ public sealed class SettingsForm : Form
             Image = logo,
             SizeMode = PictureBoxSizeMode.Zoom,
             Dock = DockStyle.Fill,
-            Anchor = AnchorStyles.None,
-            BackColor = Theme.Bg,
             Margin = new Padding(0),
+            BackColor = Theme.Bg,
         };
         box.Controls.Add(pic, 0, 0);
 
