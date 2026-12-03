@@ -41,6 +41,15 @@ public sealed class HotkeyBox : TextBox
         RefreshText();
     }
 
+    /// <summary>Очищает комбинацию (удаляет хоткей) и оповещает слушателя.</summary>
+    public new void Clear()
+    {
+        _capturing = false;
+        _combo = "";
+        RefreshText();
+        OnComboChanged?.Invoke(_combo);
+    }
+
     private void RefreshText()
     {
         if (_capturing)
@@ -93,14 +102,6 @@ public sealed class HotkeyBox : TextBox
         if (key == Keys.Escape)
         {
             StopCapture(apply: false);
-            return;
-        }
-
-        // Удаление хоткея: Delete/Backspace очищают комбинацию (галочка «не назначать»).
-        if (key is Keys.Delete or Keys.Back)
-        {
-            _combo = "";
-            StopCapture(apply: true);
             return;
         }
 

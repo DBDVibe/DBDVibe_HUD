@@ -175,6 +175,11 @@ public sealed class LayoutEditorForm : Form
         profBtns.Controls.Add(btnRename);
         _btnSave.Text = Loc.T("Сохранить");
         _btnSave.Width = 90;
+        _btnSave.Height = 34;
+        _btnSave.AutoSize = false;
+        _btnSave.FlatStyle = FlatStyle.Flat;
+        _btnSave.Cursor = Cursors.Hand;
+        _btnSave.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         _btnSave.Click += (_, _) => SaveProfile();
         profBtns.Controls.Add(_btnSave);
         var btnDelete = SmallButton(Loc.T("Удалить"));

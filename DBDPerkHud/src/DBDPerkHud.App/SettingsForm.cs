@@ -150,9 +150,9 @@ public sealed class SettingsForm : Form
         var card = Card(4, 44, 44, 30, 46);
 
         card.Controls.Add(LabelCell(Loc.T("Захват:")), 0, 0);
-        card.Controls.Add(InputCell(_hotkeyCapture), 1, 0);
+        card.Controls.Add(InputCell(HotkeyRow(_hotkeyCapture)), 1, 0);
         card.Controls.Add(LabelCell(Loc.T("Показ:")), 0, 1);
-        card.Controls.Add(InputCell(_hotkeyShow), 1, 1);
+        card.Controls.Add(InputCell(HotkeyRow(_hotkeyShow)), 1, 1);
 
         var profile = new Label
         {
@@ -187,7 +187,31 @@ public sealed class SettingsForm : Form
         return card;
     }
 
-private Control LanguageCard()
+    /// <summary>
+    /// Поле хоткея с кнопкой-мусорной корзиной сбоку: клик по корзине очищает комбинацию.
+    /// </summary>
+    private static FlowLayoutPanel HotkeyRow(HotkeyBox box)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        var clear = new Button
+        {
+            Text = "🗑",
+            Width = 36,
+            Height = 26,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.InputBg,
+            ForeColor = Color.FromArgb(210, 90, 90),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(6, 0, 0, 0),
+        };
+        clear.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        clear.Click += (_, _) => box.Clear();
+        row.Controls.Add(box);
+        row.Controls.Add(clear);
+        return row;
+    }
+
+    private Control LanguageCard()
     {
         StyleLangButton(_btnRu, "Ru", active: !Loc.IsEn);
         _btnRu.Click += (_, _) => OnLanguageSelected("ru");

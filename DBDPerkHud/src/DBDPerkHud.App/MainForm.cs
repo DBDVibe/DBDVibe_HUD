@@ -173,10 +173,12 @@ public partial class MainForm : Form
         const int WM_HOTKEY = 0x0312;
         if (m.Msg == WM_HOTKEY)
         {
-            int id = m.WParam.ToInt32();
-            if (id == HotkeyIdCapture)
+            // TryRegisterIgnoringMods регистрирует каждую комбинацию под своим физическим id,
+            // поэтому сопоставляем его с логическим действием.
+            int actionId = _hotKeys.ActionIdFor(m.WParam.ToInt32());
+            if (actionId == HotkeyIdCapture)
                 CaptureSnapshot();
-            else if (id == HotkeyIdShow)
+            else if (actionId == HotkeyIdShow)
                 ShowSnapshot();
         }
         base.WndProc(ref m);
@@ -788,19 +790,37 @@ public partial class MainForm : Form
     private void OpenSettings()
     {
         // Смена языка требует пересборки окна — настройки могут попросить открыть себя заново.
-        while (true)
+        // Пока открыто окно, глобальные хоткеи снимаем: иначе F2/F4 перехватываются самим
+        // приложением и не доходят до полей переназначения.
+        _hotKeys.UnregisterAll();
+        try
         {
-            using var form = new SettingsForm(_settings, ApplySettings, OpenLayoutEditor);
-            form.ShowDialog(this);
-            if (!form.ReopenRequested)
-                break;
+            while (true)
+            {
+                using var form = new SettingsForm(_settings, ApplySettings, OpenLayoutEditor);
+                form.ShowDialog(this);
+                if (!form.ReopenRequested)
+                    break;
+            }
+        }
+        finally
+        {
+            RegisterAllHotKeys();
         }
     }
 
     private void OpenLayoutEditor()
     {
-        using var form = new LayoutEditorForm(_settings, ApplySettings, PlayPreview);
-        form.ShowDialog(this);
+        _hotKeys.UnregisterAll();
+        try
+        {
+            using var form = new LayoutEditorForm(_settings, ApplySettings, PlayPreview);
+            form.ShowDialog(this);
+        }
+        finally
+        {
+            RegisterAllHotKeys();
+        }
     }
 
     private void ApplySettings()
