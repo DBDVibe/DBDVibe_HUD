@@ -211,6 +211,7 @@ public sealed class LayoutEditorForm : Form
         _btnSave.BackColor = Theme.Ok;
         _btnSave.ForeColor = Color.Black;
         _btnSave.Cursor = Cursors.Hand;
+        _btnSave.Margin = new Padding(0, 0, 6, 4); // как у соседних кнопок — не «прыгает»
         _btnSave.FlatAppearance.BorderColor = Theme.Ok;
         _btnSave.Click += (_, _) => SaveProfile();
         profRow2.Controls.Add(_btnSave);
@@ -1055,8 +1056,9 @@ private void SelectItem(int item)
             L.Opacity = v;
             _settings.Opacity = v;
             _opacityValue.Text = $"{_opacity.Value}%";
-            // Непрозрачность — часть профиля: обновляем и активный профиль, и конфиг.
-            SyncProfileNow();
+            // Непрозрачность — часть профиля: помечаем профиль изменённым, чтобы
+            // сохранение произошло кнопкой «Сохранить» (а не молча при движении).
+            MarkProfileDirty();
         };
         _opacityValue.Text = $"{_opacity.Value}%";
         _opacityValue.AutoSize = false;
@@ -1079,7 +1081,7 @@ private void SelectItem(int item)
             int ms = (int)_duration.Value * 1000;
             L.ShowDurationMs = ms;
             _settings.ShowDurationMs = ms;
-            SyncProfileNow();
+            MarkProfileDirty();
         };
 
         _btnPlay.Text = Loc.T("▶ Воспроизвести");
@@ -1392,8 +1394,7 @@ private void SelectItem(int item)
         if (!EnsureEditableProfile())
             return;
 
-        SyncProfileNow();
-        LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
+        SyncProfileNow(); // пишет и активный профиль, и конфиг (непрозрачность/время показа)
         _savedLayout = L.Clone();
         _dirty = false;
         RefreshDirty();
@@ -1402,10 +1403,31 @@ private void SelectItem(int item)
     }
 
     /// <summary>
+    /// Помечает профиль изменённым: на «Базовом» заводит новый редактируемый профиль
+    /// и переключается на него. Файл НЕ записывается — запись произойдёт по «Сохранить».
+    /// Используется для изменений «Отображения» (непрозрачность, время показа),
+    /// чтобы они триггерили обычное сохранение профиля.
+    /// </summary>
+    private void MarkProfileDirty()
+    {
+        // Первая правка на «Базовом» уводит в новый профиль (как и другие правки).
+        if (LayoutProfiles.IsBase(_settings.ActiveLayout))
+            EnsureEditableProfile();
+        else
+            MarkDirty();
+    }
+
+    /// <summary>Помечает профиль изменённым (кнопка «Сохранить» активируется), без undo-снимков.</summary>
+    private void MarkDirty()
+    {
+        _dirty = true;
+        RefreshDirty();
+    }
+
+    /// <summary>
     /// Синхронизирует непрозрачность и время показа активного профиля с настройками
-    /// приложения и сразу сохраняет активный профиль и конфиг (изменения «Отображения»
-    /// считаются правкой профиля и сохраняются профилем). «Базовый» — эталон, файл
-    /// профиля не перезаписываем: обновляем только текущие настройки и конфиг.
+    /// приложения (источник истины — профиль) и сразу сохраняет профиль и конфиг.
+    /// Вызывается из «Сохранить»; «Базовый» — эталон, его файл не перезаписываем.
     /// </summary>
     private void SyncProfileNow()
     {
@@ -2779,37 +2801,47 @@ public sealed class FocusWheel : NumericUpDown
     {
         if (m.Msg == 0x020A) // WM_MOUSEWHEEL
         {
+            // Без фокуса числовое поле не меняет значение — прокручиваем панель.
             if (!Focused)
-                return; // не меняем значение, когда поле не в фокусе
+            {
+                WheelForward.Forward(this, m);
+                return;
+            }
         }
         base.WndProc(ref m);
     }
 }
 
 /// <summary>
-/// ComboBox, колесо мыши над которым не меняет выбранное значение без фокуса:
-/// вместо этого прокручивается панель редактора.
+/// ComboBox, колесо мыши над которым НИКОГДА не меняет выбранное значение:
+/// всегда прокручивается панель редактора (ползунки/списки не «задеваются» скроллом).
 /// </summary>
 public sealed class WheelBox : ComboBox
 {
     protected override void WndProc(ref Message m)
     {
-        if (WheelForward.TryForward(this, m))
-            return;
+        if (m.Msg == 0x020A)
+        {
+            WheelForward.Forward(this, m);
+            return; // не трогаем значение
+        }
         base.WndProc(ref m);
     }
 }
 
 /// <summary>
-/// TrackBar, колесо мыши над которым не меняет значение без фокуса:
-/// вместо этого прокручивается панель редактора.
+/// TrackBar, колесо мыши над которым НИКОГДА не меняет значение:
+/// всегда прокручивается панель редактора.
 /// </summary>
 public sealed class WheelBar : TrackBar
 {
     protected override void WndProc(ref Message m)
     {
-        if (WheelForward.TryForward(this, m))
-            return;
+        if (m.Msg == 0x020A)
+        {
+            WheelForward.Forward(this, m);
+            return; // не трогаем значение
+        }
         base.WndProc(ref m);
     }
 }
@@ -2822,20 +2854,13 @@ internal static class WheelForward
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
-    /// <summary>
-    /// Возвращает true, если колесо перехвачено и передано контейнеру с AutoScroll
-    /// (контрол без фокуса не меняет значение, страница прокручивается).
-    /// </summary>
-    public static bool TryForward(Control c, Message m)
+    /// <summary>Прокручивает ближайший контейнер с AutoScroll (если он есть).</summary>
+    public static void Forward(Control c, Message m)
     {
-        if (m.Msg != WM_MOUSEWHEEL || c.Focused)
-            return false;
         var parent = c.Parent;
         while (parent != null && !(parent is ScrollableControl { AutoScroll: true }))
             parent = parent.Parent;
-        if (parent == null)
-            return false;
-        SendMessage(parent.Handle, WM_MOUSEWHEEL, m.WParam, m.LParam);
-        return true;
+        if (parent != null)
+            SendMessage(parent.Handle, WM_MOUSEWHEEL, m.WParam, m.LParam);
     }
 }
