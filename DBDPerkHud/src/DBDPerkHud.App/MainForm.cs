@@ -50,6 +50,11 @@ public partial class MainForm : Form
     private readonly CheckBox _startMinimized = new();
     private readonly CheckBox _hideFromCapture = new();
     private readonly CheckBox _autoClearBuffer = new();
+    private readonly CheckBox _chkShowLogo = new();
+    private readonly CheckBox _chkStartupSound = new();
+
+    /// <summary>Запускать в трей без показа окна (читает Program.Main до Application.Run).</summary>
+    public bool StartInTray => _settings.StartMinimized;
 
     private bool _hasSnapshot;
 
@@ -120,12 +125,92 @@ public partial class MainForm : Form
 
         // Запуск сразу в трей: окно не показываем — ни мерцания, ни лишней панели задач.
         // Пользователь вернёт окно из трея (клик/двойной клик/повторный запуск).
+        // Основной механизм — Program.Main вызывает Application.Run() без формы,
+        // чтобы сама форма гарантированно не показывалась; здесь дублируем на случай
+        // прямого запуска окна в других сценариях.
         if (_settings.StartMinimized)
             Hide();
 
-        // «Запущено»: короткий приятный сигнал + растворяющийся логотип (см. ShowStartupSplash).
-        System.Media.SystemSounds.Asterisk.Play();
-        ShowStartupSplash();
+        // «Запущено»: приятный сигнал + растворяющийся логотип (по настройкам).
+        if (_settings.StartupSound)
+            PlayStartupSound();
+        if (_settings.ShowStartupLogo)
+            ShowStartupSplash();
+    }
+
+    /// <summary>Короткий приятный двухтоновый сигнал (мягкий «дзынь»), не блокирует UI.</summary>
+    private void PlayStartupSound()
+    {
+        try
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    using var wav = BuildStartupWav();
+                    using var player = new System.Media.SoundPlayer(wav);
+                    player.PlaySync();
+                }
+                catch (Exception)
+                {
+                    // звук — не критичен
+                }
+            });
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+    }
+
+    /// <summary>Синтезирует мягкий двухтоновый сигнал (C6 → E6, с затуханием) как WAV в памяти.</summary>
+    private static Stream BuildStartupWav()
+    {
+        int sampleRate = 44100;
+        var ms = new MemoryStream();
+        using (var writer = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            int dataLen = 0;
+            var data = new List<byte>(sampleRate * 2);
+            void EmitTone(double freq, double seconds, double amp)
+            {
+                double attack = Math.Min(0.01, seconds / 4);
+                int total = (int)(sampleRate * seconds);
+                for (int i = 0; i < total; i++)
+                {
+                    double t = i / (double)sampleRate;
+                    double env = 1.0;
+                    if (t < attack) env = t / attack;
+                    else env = Math.Exp(-(t - attack) * 5.0);
+                    double v = Math.Sin(2 * Math.PI * freq * t) * env * amp;
+                    short s = (short)(Math.Clamp(v, -1.0, 1.0) * short.MaxValue);
+                    data.Add((byte)(s & 0xFF));
+                    data.Add((byte)((s >> 8) & 0xFF));
+                }
+            }
+
+            EmitTone(1046.5, 0.09, 0.30);   // C6
+            EmitTone(1318.5, 0.22, 0.30);   // E6, чуть дольше — «дзынь»
+
+            dataLen = data.Count;
+            // WAV header (PCM 16-bit mono)
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+            writer.Write(36 + dataLen);
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
+            writer.Write(16);
+            writer.Write((short)1);          // PCM
+            writer.Write((short)1);          // mono
+            writer.Write(sampleRate);
+            writer.Write(sampleRate * 2);    // byte rate
+            writer.Write((short)2);          // block align
+            writer.Write((short)16);         // bits
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+            writer.Write(dataLen);
+            writer.Write(data.ToArray());
+        }
+        ms.Position = 0;
+        return ms;
     }
 
     /// <summary>
@@ -1282,18 +1367,26 @@ public partial class MainForm : Form
         StyleCheck(_hideFromCapture, Loc.T("Скрывать панель от записи (OBS, стрим)"), _settings.HideFromCapture);
         StyleCheck(_autoClearBuffer,
             Loc.T("Очищать снимок после показа (для повторного показа — снова F4)"), _settings.AutoClearBuffer);
+        StyleCheck(_chkShowLogo, Loc.T("Показывать логотип при запуске"), _settings.ShowStartupLogo);
+        StyleCheck(_chkStartupSound, Loc.T("Звук при запуске"), _settings.StartupSound);
 
         _startMinimized.CheckedChanged += (_, _) => { _settings.StartMinimized = _startMinimized.Checked; _settings.Save(); };
         _hideFromCapture.CheckedChanged += (_, _) => { _settings.HideFromCapture = _hideFromCapture.Checked; _settings.Save(); ApplySettings(); };
         _autoClearBuffer.CheckedChanged += (_, _) => { _settings.AutoClearBuffer = _autoClearBuffer.Checked; _settings.Save(); };
+        _chkShowLogo.CheckedChanged += (_, _) => { _settings.ShowStartupLogo = _chkShowLogo.Checked; _settings.Save(); };
+        _chkStartupSound.CheckedChanged += (_, _) => { _settings.StartupSound = _chkStartupSound.Checked; _settings.Save(); };
 
-        var card = Card(3, 30, 30, 30);
+        var card = Card(5, 30, 30, 30);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
         card.SetColumnSpan(_hideFromCapture, 2);
         card.Controls.Add(_autoClearBuffer, 0, 2);
         card.SetColumnSpan(_autoClearBuffer, 2);
+        card.Controls.Add(_chkShowLogo, 0, 3);
+        card.SetColumnSpan(_chkShowLogo, 2);
+        card.Controls.Add(_chkStartupSound, 0, 4);
+        card.SetColumnSpan(_chkStartupSound, 2);
         return card;
     }
 
@@ -1371,6 +1464,8 @@ public partial class MainForm : Form
         _settings.StartMinimized = false;
         _settings.HideFromCapture = false;
         _settings.AutoClearBuffer = false;
+        _settings.ShowStartupLogo = true;
+        _settings.StartupSound = true;
         _settings.Opacity = 1f;
         _settings.Scale = 1f;
         _settings.ShowDurationMs = 5000;

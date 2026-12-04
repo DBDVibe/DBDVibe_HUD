@@ -19,6 +19,11 @@ public sealed class AppSettings
     /// <summary>После автоскрытия очищать буфер захвата (повторный F2 не покажет старое).</summary>
     public bool AutoClearBuffer { get; set; }
 
+    /// <summary>Показывать растворяющийся логотип при запуске.</summary>
+    public bool ShowStartupLogo { get; set; } = true;
+    /// <summary>Играть приятный короткий сигнал при запуске.</summary>
+    public bool StartupSound { get; set; } = true;
+
     /// <summary>Раскладка: зона строк scoreboard + 4 панели (Пользователь + игроки 2..4).</summary>
     public LayoutSettings Layout { get; set; } = new();
 

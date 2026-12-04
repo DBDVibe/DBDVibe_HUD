@@ -28,7 +28,16 @@ static class Program
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
             {
                 var form = new MainForm(show);
-                Application.Run(form);
+                if (form.StartInTray)
+                {
+                    // Запуск сразу в трей: форму НЕ показываем вообще (ни мерцания, ни окна).
+                    form.Hide();
+                    Application.Run();
+                }
+                else
+                {
+                    Application.Run(form);
+                }
             }
 
             // Mutex освободится при выходе из using.
