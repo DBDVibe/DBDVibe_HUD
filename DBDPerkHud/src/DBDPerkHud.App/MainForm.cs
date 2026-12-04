@@ -95,7 +95,7 @@ public partial class MainForm : Form
         SetupOverlay();
 
         Text = "DBD Perk HUD";
-        ShowInTaskbar = false;
+        ShowInTaskbar = true; // системное сворачивание — штатно через панель задач
         WindowState = FormWindowState.Normal;
         _tray.Visible = true;
 

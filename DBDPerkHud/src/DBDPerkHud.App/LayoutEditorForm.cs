@@ -1366,6 +1366,8 @@ private void SelectItem(int item)
         _settings.Layout.Normalize();
         _settings.ActiveLayout = name;
         _savedLayout = layout.Clone();
+        // Смена профиля — загрузка: несохранённых правок больше нет.
+        _dirty = false;
         // Непрозрачность/время показа — часть профиля: применяем к настройкам приложения.
         _settings.Opacity = L.Opacity;
         _settings.ShowDurationMs = L.ShowDurationMs;
@@ -1390,9 +1392,28 @@ private void SelectItem(int item)
 
     private void SaveProfile()
     {
-        // «Базовый» — эталон: сохранять его нельзя, правки уводим в новый профиль.
-        if (!EnsureEditableProfile())
+        // «Базовый» — эталон: сохранить его нельзя. Спрашиваем, куда сохранить правки:
+        // в новый профиль (создаём) или отмена. Никаких автоматических профилей.
+        if (LayoutProfiles.IsBase(_settings.ActiveLayout))
+        {
+            string newName = LayoutProfiles.NextFreeName();
+            var r = MessageBox.Show(this,
+                Loc.F("«Базовый» — эталон, сохранить его нельзя.\nСоздать профиль «{0}» и сохранить правки в него?",
+                    newName),
+                Loc.T("Сохранить как новый профиль"),
+                MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (r != DialogResult.Yes)
+                return;
+            if (!LayoutProfiles.Save(newName, L.Clone()))
+                return;
+            _settings.ActiveLayout = newName;
+            _savedLayout = L.Clone();
+            _dirty = false;
+            RefreshDirty();
+            ReloadProfiles();
+            UpdateStatus(Loc.F("Профиль «{0}» создан и сохранён.", newName));
             return;
+        }
 
         SyncProfileNow(); // пишет и активный профиль, и конфиг (непрозрачность/время показа)
         _savedLayout = L.Clone();
@@ -1403,22 +1424,11 @@ private void SelectItem(int item)
     }
 
     /// <summary>
-    /// Помечает профиль изменённым: на «Базовом» заводит новый редактируемый профиль
-    /// и переключается на него. Файл НЕ записывается — запись произойдёт по «Сохранить».
-    /// Используется для изменений «Отображения» (непрозрачность, время показа),
-    /// чтобы они триггерили обычное сохранение профиля.
+    /// Помечает профиль изменённым (кнопка «Сохранить» активируется), без undo-снимков.
+    /// Никаких автосозданий профилей: «Базовый» тоже помечается изменённым,
+    /// а при «Сохранить» пользователь сам решает, в какой профиль писать.
     /// </summary>
     private void MarkProfileDirty()
-    {
-        // Первая правка на «Базовом» уводит в новый профиль (как и другие правки).
-        if (LayoutProfiles.IsBase(_settings.ActiveLayout))
-            EnsureEditableProfile();
-        else
-            MarkDirty();
-    }
-
-    /// <summary>Помечает профиль изменённым (кнопка «Сохранить» активируется), без undo-снимков.</summary>
-    private void MarkDirty()
     {
         _dirty = true;
         RefreshDirty();
@@ -1443,29 +1453,6 @@ private void SelectItem(int item)
         _settings.Save();
     }
 
-    /// <summary>
-    /// Если активен «Базовый», создаёт новый пользовательский профиль «Профиль N»
-    /// (копию текущей раскладки) и переключается на него. Возвращает true, если
-    /// профиль теперь редактируемый, иначе false (сохранять/редактировать некуда).
-    /// </summary>
-    private bool EnsureEditableProfile()
-    {
-        if (!LayoutProfiles.IsBase(_settings.ActiveLayout))
-            return true;
-
-        string newName = LayoutProfiles.NextFreeName();
-        if (!LayoutProfiles.Save(newName, L.Clone()))
-            return false;
-
-        _settings.ActiveLayout = newName;
-        _savedLayout = L.Clone();
-        ReloadProfiles();
-        UpdateStatus(Loc.F(
-            "«Базовый» не редактируется — создан профиль «{0}». Вносите правки в него.",
-            newName));
-        return true;
-    }
-
     private void CreateNewProfile()
     {
         string initial = LayoutProfiles.NextFreeName();
@@ -1477,6 +1464,7 @@ private void SelectItem(int item)
         LayoutProfiles.Save(name, L.Clone());
         _settings.ActiveLayout = name;
         _savedLayout = L.Clone();
+        _dirty = false; // новый профиль уже сохранён на диске — кнопка «Сохранить» гаснет
         RefreshDirty();
         ReloadProfiles();
         UpdateStatus(Loc.F("Профиль «{0}» создан.", name));
@@ -1541,16 +1529,11 @@ private void SelectItem(int item)
     /// <summary>
     /// Помечает раскладку изменённой после любого действия в редакторе.
     /// «Сохранить» включается, только когда есть реальные несохранённые правки.
-    /// Если активен профиль «Базовый», первая правка автоматически создаёт новый
-    /// пользовательский профиль «Профиль N» и переключается на него.
     /// Снимок для Undo (Ctrl+Z) кладётся один раз в начале перетаскивания/изменения,
     /// а не на каждое движение мыши.
     /// </summary>
     private void Touch()
     {
-        // Если активен «Базовый» — первая правка уводит в новый профиль.
-        EnsureEditableProfile();
-
         _dirty = true;
         RefreshDirty();
 
@@ -2573,13 +2556,18 @@ private void SelectItem(int item)
         L.RowHeightFrac = step * 0.89f;
         L.Normalize();
 
-        // «Базовый» — эталон: сохранить в него нельзя, правки уводим в новый профиль.
-        if (!EnsureEditableProfile())
-            return; // нет доступного профиля — не закрываем
+        // «Базовый» — эталон: сохранить в него нельзя. Сохранение уходит через SaveProfile
+        // (там диалог «создать новый профиль»), чтобы не создавать профили автоматически.
+        if (!_dirty && !LayoutProfiles.IsBase(_settings.ActiveLayout))
+        {
+            _apply();
+            Close();
+            return;
+        }
 
-        LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
-        _savedLayout = L.Clone();
-        _dirty = false;
+        SaveProfile();
+        if (_dirty)
+            return; // пользователь отменил сохранение — не закрываем
 
         _settings.Save();
         _apply();
