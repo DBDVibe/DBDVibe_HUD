@@ -163,25 +163,23 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>Синтезирует мягкий двухтоновый сигнал (C6 → E6, с затуханием) как WAV в памяти.</summary>
+    /// <summary>Синтезирует мягкий «динь-дон» (D5 → G5) с плавным затуханием как WAV в памяти.</summary>
     private static Stream BuildStartupWav()
     {
         int sampleRate = 44100;
         var ms = new MemoryStream();
         using (var writer = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
         {
-            int dataLen = 0;
             var data = new List<byte>(sampleRate * 2);
             void EmitTone(double freq, double seconds, double amp)
             {
-                double attack = Math.Min(0.01, seconds / 4);
+                double attack = 0.015;                 // мягкий вход, без клика
+                double decay = 3.2;                    // плавное затухание (ниже — дольше гудит)
                 int total = (int)(sampleRate * seconds);
                 for (int i = 0; i < total; i++)
                 {
                     double t = i / (double)sampleRate;
-                    double env = 1.0;
-                    if (t < attack) env = t / attack;
-                    else env = Math.Exp(-(t - attack) * 5.0);
+                    double env = t < attack ? t / attack : Math.Exp(-(t - attack) * decay);
                     double v = Math.Sin(2 * Math.PI * freq * t) * env * amp;
                     short s = (short)(Math.Clamp(v, -1.0, 1.0) * short.MaxValue);
                     data.Add((byte)(s & 0xFF));
@@ -189,10 +187,11 @@ public partial class MainForm : Form
                 }
             }
 
-            EmitTone(1046.5, 0.09, 0.30);   // C6
-            EmitTone(1318.5, 0.22, 0.30);   // E6, чуть дольше — «дзынь»
+            // «динь» — D5, затем «дон» — G5 (на октаву ниже тёплый), тихий и мягкий
+            EmitTone(587.33, 0.45, 0.20);
+            EmitTone(392.00, 0.70, 0.16);
 
-            dataLen = data.Count;
+            int dataLen = data.Count;
             // WAV header (PCM 16-bit mono)
             writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
             writer.Write(36 + dataLen);
@@ -1099,13 +1098,24 @@ public partial class MainForm : Form
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
+        // root ДОЛЖЕН быть docked-top, а скролл формы иначе. Чтобы контент не обрезался
+        // при невысоком экране, форма использует AutoScroll, а root позиционируется сверху.
+        // Docked-контролы не прокручиваются — поэтому root помещаем в обёртку с Anchoring.
+        var scrollHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = Theme.Bg,
+        };
+        root.Location = new Point(0, 0);
+        root.Margin = new Padding(0);
         root.Controls.Add(LogoAndIntro(), 0, 0);
         root.Controls.Add(BuildCaptureCard(), 0, 1);
         root.Controls.Add(BuildLanguageCard(), 0, 2);
         root.Controls.Add(BuildBehaviorCard(), 0, 3);
         root.Controls.Add(BuildFooter(), 0, 4);
-
-        Controls.Add(root);
+        scrollHost.Controls.Add(root);
+        Controls.Add(scrollHost);
     }
 
     /// <summary>Логотип по центру и краткое описание программы (инжекты не используются).</summary>
