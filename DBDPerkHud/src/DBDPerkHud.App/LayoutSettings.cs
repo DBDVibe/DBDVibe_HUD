@@ -37,7 +37,20 @@ public sealed class PanelEffect
     /// <summary>Сила эффекта: 0..100 (100 — максимально выраженный).</summary>
     public int Intensity { get; set; } = 100;
 
-    public PanelEffect Clone() => new() { Kind = Kind, SlideFrom = SlideFrom, Intensity = Intensity };
+    /// <summary>Длительность фазы эффекта, мс (по умолчанию — как у панели).</summary>
+    public int ShowDurationMs { get; set; } = 0;
+
+    /// <summary>Скорость фазы эффекта: 0..100 (100 — мгновенно; по умолчанию — как у панели).</summary>
+    public int ShowSpeed { get; set; } = 0;
+
+    public PanelEffect Clone() => new()
+    {
+        Kind = Kind,
+        SlideFrom = SlideFrom,
+        Intensity = Intensity,
+        ShowDurationMs = ShowDurationMs,
+        ShowSpeed = ShowSpeed,
+    };
 }
 
 /// <summary>Панель игрока (строка из Tab) и её вывод на экран.</summary>

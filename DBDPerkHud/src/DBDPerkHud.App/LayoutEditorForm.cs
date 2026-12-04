@@ -57,6 +57,7 @@ public sealed class LayoutEditorForm : Form
 
     private int _selection = SelNone;
     private bool _showHelp;            // HELP-подсказка поверх картинки (слева сверху)
+    private bool _showGrid;            // пиксельная сетка поверх снимка (для центровки)
     private int _zoneTarget = -1;      // SelSurvivorsZone / SelKillerZone при рисовании
     private bool _drawingZone;
     private bool _zoneMode;
@@ -263,23 +264,9 @@ public sealed class LayoutEditorForm : Form
         RefreshUndoButtons();
         RefreshDirty();
 
-        // Снимок.
+// Снимок.
         stack.Controls.Add(Section(Loc.T("Снимок")));
-        var srcRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 4) };
-        var btnCapture = SmallButton(Loc.T("Снять экран"));
-        btnCapture.Click += (_, _) => CaptureScreen();
-        srcRow.Controls.Add(btnCapture);
-        var btnOpen = SmallButton(Loc.T("Открыть PNG…"));
-        btnOpen.Click += (_, _) => OpenPng();
-        srcRow.Controls.Add(btnOpen);
-        var btnHelp = SmallButton(Loc.T("?"));
-        btnHelp.Width = 40;
-        btnHelp.Click += (_, _) => ToggleHelp();
-        srcRow.Controls.Add(btnHelp);
-        var btnResetView = SmallButton(Loc.T("Сбросить вид"));
-        btnResetView.Click += (_, _) => FitZoomButton();
-        srcRow.Controls.Add(btnResetView);
-        stack.Controls.Add(srcRow);
+        stack.Controls.Add(BuildSnapshotRow());
 
         // Области + объекты — одна компактная секция (по 2 в ряд).
         stack.Controls.Add(Section(Loc.T("Области и объекты")));
@@ -470,6 +457,35 @@ public sealed class LayoutEditorForm : Form
         _canvas.GetType().GetProperty("DoubleBuffered",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
             ?.SetValue(_canvas, true);
+    }
+
+    /// <summary>Ряд кнопок секции «Снимок»: захват, открыть PNG, справка, сброс вида, сетка.</summary>
+    private Control BuildSnapshotRow()
+    {
+        var srcRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        var btnCapture = SmallButton(Loc.T("Снять экран"));
+        btnCapture.Click += (_, _) => CaptureScreen();
+        srcRow.Controls.Add(btnCapture);
+        var btnOpen = SmallButton(Loc.T("Открыть PNG…"));
+        btnOpen.Click += (_, _) => OpenPng();
+        srcRow.Controls.Add(btnOpen);
+        var btnHelp = SmallButton(Loc.T("?"));
+        btnHelp.Width = 40;
+        btnHelp.Click += (_, _) => ToggleHelp();
+        srcRow.Controls.Add(btnHelp);
+        var btnResetView = SmallButton(Loc.T("Сбросить вид"));
+        btnResetView.Click += (_, _) => FitZoomButton();
+        srcRow.Controls.Add(btnResetView);
+        var btnGrid = SmallButton(Loc.T("Сетка"), primary: false);
+        btnGrid.Click += (_, _) =>
+        {
+            _showGrid = !_showGrid;
+            btnGrid.BackColor = _showGrid ? Theme.Accent : Theme.InputBg;
+            btnGrid.ForeColor = _showGrid ? Color.White : Theme.Text;
+            _canvas.Invalidate();
+        };
+        srcRow.Controls.Add(btnGrid);
+        return srcRow;
     }
 
 /// <summary>Единый компактный блок: 3 кнопки-зоны + чекбоксы объектов в 2 колонки.</summary>
@@ -1052,6 +1068,8 @@ private void SelectItem(int item)
         _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
         _opacity.ValueChanged += (_, _) =>
         {
+            if (_sync)
+                return; // программная установка (переключение профиля/отмена) не делает профиль изменённым
             float v = _opacity.Value / 100f;
             L.Opacity = v;
             _settings.Opacity = v;
@@ -1078,6 +1096,8 @@ private void SelectItem(int item)
         _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
         _duration.ValueChanged += (_, _) =>
         {
+            if (_sync)
+                return; // программная установка (переключение профиля/отмена) не делает профиль изменённым
             int ms = (int)_duration.Value * 1000;
             L.ShowDurationMs = ms;
             _settings.ShowDurationMs = ms;
@@ -1167,35 +1187,41 @@ private void SelectItem(int item)
             Margin = new Padding(0, 2, 0, 2),
             BackColor = Theme.Card,
         };
-        if (show)
+        var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
+        btn.Width = 168;
+        btn.Click += (_, _) =>
         {
-            var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
-            btn.Width = 168;
-            btn.Click += (_, _) =>
-            {
-                _detailShowExtras.Add(new PanelEffect { Kind = AnimKind.Fade });
-                ApplyDetails();
-                RebuildExtras();
-            };
-            row.Controls.Add(btn);
-            row.Controls.Add(panel);
-        }
-        else
-        {
-            var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
-            btn.Width = 168;
-            btn.Click += (_, _) =>
-            {
-                _detailHideExtras.Add(new PanelEffect { Kind = AnimKind.Fade });
-                ApplyDetails();
-                RebuildExtras();
-            };
-            row.Controls.Add(btn);
-            row.Controls.Add(panel);
-        }
+            var list = show ? _detailShowExtras : _detailHideExtras;
+            list.Add(new PanelEffect { Kind = AnimKind.Fade });
+            ApplyDetails();
+            // Добавляем блок в конец панели — без полного пересоздания (экран не прыгает).
+            panel.Controls.Add(BuildEffectBlock(panel, list, list.Count - 1, show));
+            RebindDeleteButtons(panel, list, show);
+        };
+        row.Controls.Add(btn);
+        row.Controls.Add(panel);
         return row;
     }
 
+    /// <summary>Переименовывает «Эффект N» и перепривязывает удаление (после +/−).</summary>
+    private void RebindDeleteButtons(FlowLayoutPanel panel, List<PanelEffect> list, bool show)
+    {
+        // Подписи «Эффект N» пересоздаются вместе с блоками; здесь пересобираем без Clear,
+        // только чтобы обновить номера на уже существующих блоках.
+        for (int i = 0; i < list.Count && i < panel.Controls.Count; i++)
+        {
+            var box = panel.Controls[i] as FlowLayoutPanel;
+            if (box == null || box.Controls.Count == 0 || box.Controls[0] is not FlowLayoutPanel head)
+                continue;
+            if (head.Controls.Count > 0 && head.Controls[0] is Label label)
+                label.Text = Loc.F("Эффект {0}", i + 1);
+        }
+    }
+
+    /// <summary>
+    /// Полная пересборка блоков эффектов (при смене выбранного объекта). При +/−
+    /// используется инкрементальное добавление, чтобы окно не прыгало.
+    /// </summary>
     private void RebuildExtras()
     {
         RebuildExtrasPanel(_extrasPanel, _detailShowExtras, show: true);
@@ -1207,12 +1233,12 @@ private void SelectItem(int item)
         panel.SuspendLayout();
         panel.Controls.Clear();
         for (int i = 0; i < list.Count; i++)
-            panel.Controls.Add(BuildEffectBlock(list, i, show));
+            panel.Controls.Add(BuildEffectBlock(panel, list, i, show));
         panel.ResumeLayout(true);
     }
 
     /// <summary>Один блок эффекта: «Эффект N» + тип + направление Slide + кнопка «−».</summary>
-    private Control BuildEffectBlock(List<PanelEffect> list, int index, bool show)
+    private Control BuildEffectBlock(FlowLayoutPanel panel, List<PanelEffect> list, int index, bool show)
     {
         var effect = list[index];
 
@@ -1249,9 +1275,13 @@ private void SelectItem(int item)
         };
         del.Click += (_, _) =>
         {
+            // Удаляем эффект и пересобираем панель: индексы оставшихся блоков сдвинулись,
+            // по-другому корректно перенумеровать кнопки «−» нельзя. Удаление — редкое действие,
+            // пересборка здесь не даёт заметного прыжка.
             list.RemoveAt(index);
             ApplyDetails();
-            RebuildExtras();
+            RebuildExtrasPanel(panel, list, show);
+            RebindDeleteButtons(panel, list, show);
         };
         head.Controls.Add(del);
         box.Controls.Add(head);
@@ -1305,6 +1335,44 @@ private void SelectItem(int item)
         };
         intensityRow.Controls.Add(intensity);
 
+        // Ряд «длительность, мс» (0 = по умолчанию как у панели).
+        var durRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        var lblDur = new Label
+        {
+            Text = Loc.T("Длит., мс:"),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 6, 8, 0),
+        };
+        durRow.Controls.Add(lblDur);
+        var dur = new FocusWheel { Minimum = 0, Maximum = 5000, Increment = 100, Width = 90, Height = 28 };
+        dur.Value = Math.Clamp(effect.ShowDurationMs, 0, 5000);
+        dur.ValueChanged += (_, _) =>
+        {
+            effect.ShowDurationMs = (int)dur.Value;
+            ApplyDetails();
+        };
+        durRow.Controls.Add(dur);
+
+        // Ряд «скорость, %» (0 = по умолчанию как у панели).
+        var speedRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        var lblSpeed = new Label
+        {
+            Text = Loc.T("Скорость:"),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 6, 8, 0),
+        };
+        speedRow.Controls.Add(lblSpeed);
+        var speed = new FocusWheel { Minimum = 0, Maximum = 100, Width = 90, Height = 28 };
+        speed.Value = Math.Clamp(effect.ShowSpeed, 0, 100);
+        speed.ValueChanged += (_, _) =>
+        {
+            effect.ShowSpeed = (int)speed.Value;
+            ApplyDetails();
+        };
+        speedRow.Controls.Add(speed);
+
         // Ряд «тип»: при переключении поля направление Slide показываем/скрываем
         // без пересоздания всего блока (нет дерганья и потери фокуса).
         var kind = new WheelBox();
@@ -1318,13 +1386,15 @@ private void SelectItem(int item)
         {
             effect.Kind = Math.Max(0, kind.SelectedIndex);
             ApplyDetails();
-            RefreshEffectKind(effect, kind, dirRow, intensityRow);
+            RefreshEffectKind(effect, dirRow, intensityRow, durRow, speedRow);
         };
         box.Controls.Add(kind);
         box.Controls.Add(dirRow);
         box.Controls.Add(intensityRow);
+        box.Controls.Add(durRow);
+        box.Controls.Add(speedRow);
 
-        RefreshEffectKind(effect, kind, dirRow, intensityRow);
+        RefreshEffectKind(effect, dirRow, intensityRow, durRow, speedRow);
         return box;
     }
 
@@ -1332,12 +1402,15 @@ private void SelectItem(int item)
     /// Приводит видимость и значения блока эффекта в соответствие с текущим типом.
     /// Не пересоздаёт панель — только скрывает/показывает ряды, поэтому окно не дёргается.
     /// </summary>
-    private static void RefreshEffectKind(PanelEffect effect, WheelBox kind, Control dirRow, Control intensityRow)
+    private static void RefreshEffectKind(PanelEffect effect, Control dirRow, Control intensityRow,
+        Control durRow, Control speedRow)
     {
         bool isSlide = effect.Kind == AnimKind.Slide;
         bool hasSettings = effect.Kind != AnimKind.None && !AnimKind.HasParticles(effect.Kind);
         dirRow.Visible = isSlide;
         intensityRow.Visible = hasSettings;
+        durRow.Visible = hasSettings;
+        speedRow.Visible = hasSettings;
     }
 
     // ------------------------------------------------------------------ профили
@@ -1893,6 +1966,10 @@ private void SelectItem(int item)
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.DrawImage(_image, _offset.X, _offset.Y, _imgW * _zoom, _imgH * _zoom);
 
+        // Пиксельная сетка поверх снимка — помогает центровать элементы по линиям.
+        if (_showGrid)
+            DrawPixelGrid(g);
+
         // Области.
         DrawZone(g, SurvivorsZoneImage(), Theme.Warn, Loc.T("Область всех выживших"), _selection == SelSurvivorsZone);
         if (L.KillerOffering.Enabled || L.KillerOffering.CaptWidth > 0.001f)
@@ -1914,6 +1991,25 @@ private void SelectItem(int item)
 
         // HELP-подсказка поверх картинки — слева сверху.
         DrawHelpOverlay(g);
+    }
+
+    /// <summary>Пиксельная сетка поверх снимка (в координатах канваса): линии через каждые 8 px.</summary>
+    private void DrawPixelGrid(Graphics g)
+    {
+        float left = _offset.X;
+        float top = _offset.Y;
+        float right = left + _imgW * _zoom;
+        float bottom = top + _imgH * _zoom;
+        using var pen = new Pen(Color.FromArgb(70, 255, 255, 255), 1f);
+        float step = 8f * _zoom;
+        if (step < 6f)
+            step = 8f * _zoom < 4f ? 4f : 8f * _zoom;
+        if (step < 4f)
+            step = 8f;
+        for (float x = left + step; x < right; x += step)
+            g.DrawLine(pen, x, top, x, bottom);
+        for (float y = top + step; y < bottom; y += step)
+            g.DrawLine(pen, left, y, right, y);
     }
 
     private void DrawZone(Graphics g, RectangleF imgRect, Color color, string title, bool selected)

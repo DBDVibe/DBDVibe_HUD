@@ -34,8 +34,14 @@ public partial class MainForm : Form
     private readonly OverlayWindow _overlay = new();
     private readonly System.Windows.Forms.Timer _showTimeout = new();
     private readonly System.Windows.Forms.Timer _animTimer = new();
+    private readonly System.Windows.Forms.Timer _splashTimer = new();
     private readonly Thread _showSignalThread;
     private readonly AppSettings _settings = AppSettings.Load();
+
+    // Стартовый сплэш: логотип быстро растворяется в прозрачность.
+    private byte[]? _splashBgra;
+    private int _splashW, _splashH, _splashX, _splashY;
+    private DateTime _splashStart;
 
     private readonly HotkeyBox _hotkeyCapture = new();
     private readonly HotkeyBox _hotkeyShow = new();
@@ -111,6 +117,87 @@ public partial class MainForm : Form
 
         _animTimer.Interval = 16; // ~60 FPS
         _animTimer.Tick += (_, _) => AnimTimerTick();
+
+        // Запуск сразу в трей: окно не показываем — ни мерцания, ни лишней панели задач.
+        // Пользователь вернёт окно из трея (клик/двойной клик/повторный запуск).
+        if (_settings.StartMinimized)
+            Hide();
+
+        // «Запущено»: короткий приятный сигнал + растворяющийся логотип (см. ShowStartupSplash).
+        System.Media.SystemSounds.Asterisk.Play();
+        ShowStartupSplash();
+    }
+
+    /// <summary>
+    /// Логотип по центру экрана, быстро растворяется в прозрачность.
+    /// Даёт понять, что программа запустилась (особенно при запуске в трей).
+    /// </summary>
+    private void ShowStartupSplash()
+    {
+        try
+        {
+            using var logo = LoadLogo();
+            int max = 320;
+            double k = Math.Min(1.0, (double)max / Math.Max(logo.Width, logo.Height));
+            int w = Math.Max(1, (int)(logo.Width * k));
+            int h = Math.Max(1, (int)(logo.Height * k));
+            using var scaled = new Bitmap(logo, w, h);
+            var bgra = new byte[w * h * 4];
+            var data = scaled.LockBits(new Rectangle(0, 0, w, h),
+                ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                var row = new byte[stride];
+                for (int y = 0; y < h; y++)
+                {
+                    Marshal.Copy(data.Scan0 + y * stride, row, 0, stride);
+                    Array.Copy(row, 0, bgra, y * w * 4, w * 4);
+                }
+            }
+            finally
+            {
+                scaled.UnlockBits(data);
+            }
+
+            _splashBgra = bgra;
+            _splashW = w;
+            _splashH = h;
+
+            var scr = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+            int splashX = scr.X + (scr.Width - w) / 2;
+            int splashY = scr.Y + (scr.Height - h) / 2;
+            _splashX = splashX;
+            _splashY = splashY;
+
+            _overlay.UpdateContent(bgra, w, h, splashX, splashY, 1f);
+            _overlay.SetVisible(true);
+            _splashStart = DateTime.UtcNow;
+            _splashTimer.Interval = 33; // ~30 FPS
+            _splashTimer.Tick += (_, _) => SplashTick();
+            _splashTimer.Start();
+        }
+        catch (Exception)
+        {
+            // Не критично: сплэш — украшение, падение не страшно.
+        }
+    }
+
+    private void SplashTick()
+    {
+        double elapsed = (DateTime.UtcNow - _splashStart).TotalSeconds;
+        // 0.4 c — логотип стоит, 0.8 с — растворяется.
+        float alpha = elapsed < 0.4f ? 1f : Math.Max(0f, 1f - (float)(elapsed - 0.4f) / 0.8f);
+        if (_splashBgra != null)
+            _overlay.UpdateContent(_splashBgra, _splashW, _splashH, _splashX, _splashY, alpha);
+
+        if (alpha <= 0f)
+        {
+            _splashTimer.Stop();
+            _overlay.SetVisible(false);
+            _overlay.Clear();
+            _splashBgra = null;
+        }
     }
 
     /// <summary>Иконка трея и повторный запуск просят показать главное окно (приложение живёт в трее).</summary>
@@ -126,9 +213,9 @@ public partial class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        // Если запуск свёрнутым — прячем в трей; иначе главное окно видно сразу.
-        if (_settings.StartMinimized)
-            Hide();
+        // Окно уже скрыто в конструкторе при «запуске в трей» (без мерцания).
+        // Этот обработчик срабатывает только когда окно показывают из трея —
+        // прятать его повторно не нужно.
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -571,6 +658,12 @@ public partial class MainForm : Form
             durMs = show ? p.ShowDurationMs : p.HideDurationMs;
             speed = show ? p.ShowSpeed : p.HideSpeed;
         }
+        return PhaseDurationFor(durMs, speed);
+    }
+
+    /// <summary>Длительность фазы по длительности и скорости (общий расчёт для панели и эффектов).</summary>
+    private static double PhaseDurationFor(int durMs, int speed)
+    {
         durMs = Math.Clamp(durMs, 0, 5000);
         speed = Math.Clamp(speed, 0, 100);
 
@@ -636,7 +729,16 @@ public partial class MainForm : Form
                 if (ex.Kind <= AnimKind.None)
                     continue;
                 float strength = Math.Clamp(ex.Intensity, 0, 100) / 100f;
-                ApplyEffect(ex.Kind, ex.SlideFrom, vis, rect.W, rect.H,
+                // Собственный тайминг эффекта: если задана длительность (0 = не задана),
+                // эффект живёт в своей шкале времени, иначе — в шкале панели.
+                float exVis = vis;
+                if (ex.ShowDurationMs > 0)
+                {
+                    double exDur = PhaseDurationFor(ex.ShowDurationMs, ex.ShowSpeed);
+                    double exRaw = exDur <= 0 ? 1.0 : Math.Clamp(elapsedMs / exDur, 0.0, 1.0);
+                    exVis = hidePhase ? (float)(1.0 - exRaw) : (float)exRaw;
+                }
+                ApplyEffect(ex.Kind, ex.SlideFrom, exVis, rect.W, rect.H,
                     ref alpha, ref scaleW, ref scaleH, ref dx, ref dy, strength);
             }
 
