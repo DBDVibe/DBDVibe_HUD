@@ -64,11 +64,15 @@ public sealed class LayoutEditorForm : Form
     private bool _zoneMode;
     private int _dragMode;             // 1 = перемещение, 2 = масштаб/размер
     private bool _dragging;          // идёт перетаскивание: снимок для Undo берём один раз
+    private bool _undoPushed;        // снимок для Undo уже положен (при реальном движении)
     private Point _dragStart;
     private PointF _dragPosStart;
     private Rectangle _dragRectStart;
     private float _dragScaleStart;
     private bool _sync;
+    // Повторный клик в ту же точку без движения — следующий слой под курсором.
+    private Point _lastSelClick = new(-1, -1);
+    private int _lastSelClickItem = SelNone;
 
     private readonly Panel _canvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(14, 14, 20) };
     private readonly ComboBox _profileCombo = new();
@@ -189,7 +193,7 @@ public sealed class LayoutEditorForm : Form
         profBtns.Controls.Add(btnDelete);
         var btnCancel = SmallButton(Loc.T("Отмена"));
         btnCancel.Width = 90;
-        btnCancel.Click += (_, _) => CancelAndClose();
+        btnCancel.Click += (_, _) => RevertProfileChanges();
         profBtns.Controls.Add(btnCancel);
         stack.Controls.Add(profBtns);
 
@@ -652,14 +656,14 @@ private void SelectItem(int item)
 
         var lines = new[]
         {
-            "ЛКМ — выбрать объект и перетащить",
-            "Рамка — тянет за углы: размер",
-            "ЛКМ+Shift — тянуть за грань",
-            "Стрелки ←↑→↓ — смещение на 1 px",
-            "Shift+стрелки — смещение на 10 px",
-            "Ctrl+колесо — зум снимка",
-            "Ctrl+Z / Ctrl+Shift+Z — отмена/возврат",
-            "ПКМ — отменить выделение области",
+            Loc.T("ЛКМ — выбрать объект и перетащить"),
+            Loc.T("Рамка — тянет за углы: размер"),
+            Loc.T("ЛКМ+Shift — тянуть за грань"),
+            Loc.T("Стрелки ←↑→↓ — смещение на 1 px"),
+            Loc.T("Shift+стрелки — смещение на 10 px"),
+            Loc.T("Ctrl+колесо — зум снимка"),
+            Loc.T("Ctrl+Z / Ctrl+Shift+Z — отмена/возврат"),
+            Loc.T("ПКМ — отменить выделение области"),
         };
         float w = 330;
         float h = 20 + lines.Length * 18 + 12;
@@ -1097,9 +1101,20 @@ private void SelectItem(int item)
         _dirty = true;
         RefreshDirty();
 
-        // Во время перетаскивания снимок уже сделан в StartDrag* — не пушем повторно.
-        if (!_dragging)
+        // Во время перетаскивания снимок для Undo кладём при первом реальном изменении,
+        // а не на клике-выделении. Вне перетаскивания — каждое действие даёт снимок.
+        if (_dragging)
+        {
+            if (!_undoPushed)
+            {
+                _undoPushed = true;
+                PushUndo();
+            }
+        }
+        else
+        {
             PushUndo();
+        }
     }
 
     /// <summary>Сохраняет текущее состояние раскладки в стек Undo (с ограничением истории).</summary>
@@ -1194,8 +1209,8 @@ private void SelectItem(int item)
     {
         var ofd = new OpenFileDialog
         {
-            Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|Все файлы|*.*",
-            Title = "Открыть скриншот с открытым Tab",
+            Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|" + Loc.T("Все файлы") + "|*.*",
+            Title = Loc.T("Открыть скриншот с открытым Tab"),
         };
         if (!string.IsNullOrEmpty(_settings.LastLayoutPng) && File.Exists(_settings.LastLayoutPng))
             ofd.FileName = _settings.LastLayoutPng;
@@ -1433,7 +1448,7 @@ private void SelectItem(int item)
         if (_image == null)
         {
             using var f = new Font("Segoe UI", 12f);
-            g.DrawString("Нажмите «Снять экран» или «Открыть PNG…»",
+            g.DrawString(Loc.T("Нажмите «Снять экран» или «Открыть PNG…»"),
                 f, new SolidBrush(Theme.Dim), 30, 30);
             return;
         }
@@ -1443,11 +1458,11 @@ private void SelectItem(int item)
         g.DrawImage(_image, _offset.X, _offset.Y, _imgW * _zoom, _imgH * _zoom);
 
         // Области.
-        DrawZone(g, SurvivorsZoneImage(), Theme.Warn, "Область всех выживших", _selection == SelSurvivorsZone);
+        DrawZone(g, SurvivorsZoneImage(), Theme.Warn, Loc.T("Область всех выживших"), _selection == SelSurvivorsZone);
         if (L.KillerOffering.Enabled || L.KillerOffering.CaptWidth > 0.001f)
-            DrawZone(g, KillerZoneImage(), Theme.Killer, "Подношение киллера", _selection == SelKillerZone);
+            DrawZone(g, KillerZoneImage(), Theme.Killer, Loc.T("Подношение киллера"), _selection == SelKillerZone);
         if (L.MyOffering.Enabled || L.MyOffering.CaptWidth > 0.001f)
-            DrawZone(g, MyZoneImage(), Theme.Accent, "Ваше подношение", _selection == SelMyZone);
+            DrawZone(g, MyZoneImage(), Theme.Accent, Loc.T("Ваше подношение"), _selection == SelMyZone);
 
         // Панели игроков.
         for (int i = 0; i < 4; i++)
@@ -1743,58 +1758,59 @@ private void SelectItem(int item)
                 _dragScaleStart = _selection is SelKiller or SelMy
                     ? (_selection == SelKiller ? L.KillerOffering.Scale : L.MyOffering.Scale)
                     : L.Panels[_selection].Scale;
-                // Снимок для Undo — один раз в начале масштабирования.
+                // Снимок для Undo — при первом реальном движении, не на клике-выделении.
                 _dragging = true;
-                PushUndo();
+                _undoPushed = false;
                 return;
             }
         }
 
-        // Панели (сверху зон).
+        // Кандидаты под курсором: порядок z — сверху вниз (панели игроков 3..0,
+        // подношения, затем зоны). Повторный клик в ту же точку выбирает следующий слой.
+        var candidates = new List<int>();
         for (int i = 3; i >= 0; i--)
         {
             if (L.Panels[i].Hidden && _selection != i)
                 continue;
             if (ToCanvas(PanelRectImage(i)).Contains(e.Location))
-            {
-                SelectItem(i);
-                StartDragMove(e);
-                return;
-            }
+                candidates.Add(i);
         }
         if (L.KillerOffering.Enabled && ToCanvas(PanelRectImage(SelKiller)).Contains(e.Location))
-        {
-            SelectItem(SelKiller);
-            StartDragMove(e);
-            return;
-        }
+            candidates.Add(SelKiller);
         if (L.MyOffering.Enabled && ToCanvas(PanelRectImage(SelMy)).Contains(e.Location))
-        {
-            SelectItem(SelMy);
-            StartDragMove(e);
-            return;
-        }
-
-        // Зоны.
+            candidates.Add(SelMy);
         if (ToCanvas(SurvivorsZoneImage()).Contains(e.Location))
-        {
-            SelectItem(SelSurvivorsZone);
-            StartDragZone(e, SelSurvivorsZone);
-            return;
-        }
+            candidates.Add(SelSurvivorsZone);
         if (ToCanvas(KillerZoneImage()).Contains(e.Location))
-        {
-            SelectItem(SelKillerZone);
-            StartDragZone(e, SelKillerZone);
-            return;
-        }
+            candidates.Add(SelKillerZone);
         if (ToCanvas(MyZoneImage()).Contains(e.Location))
+            candidates.Add(SelMyZone);
+
+        if (candidates.Count > 0)
         {
-            SelectItem(SelMyZone);
-            StartDragZone(e, SelMyZone);
+            int item = candidates[0];
+            bool repeated = _lastSelClick == e.Location && _lastSelClickItem != SelNone;
+            if (repeated)
+            {
+                // При повторном клике — следующий слой под первым (если есть).
+                int pos = candidates.IndexOf(_lastSelClickItem);
+                if (pos >= 0 && pos + 1 < candidates.Count)
+                    item = candidates[pos + 1];
+            }
+            _lastSelClick = e.Location;
+            _lastSelClickItem = item;
+
+            SelectItem(item);
+
+            if (item is SelSurvivorsZone or SelKillerZone or SelMyZone)
+                StartDragZone(e, item);
+            else
+                StartDragMove(e);
             return;
         }
 
+        _lastSelClick = new Point(-1, -1);
+        _lastSelClickItem = SelNone;
         SelectItem(SelNone);
     }
 
@@ -1807,9 +1823,9 @@ private void SelectItem(int item)
                 _selection == SelKiller ? L.KillerOffering.X : L.MyOffering.X,
                 _selection == SelKiller ? L.KillerOffering.Y : L.MyOffering.Y)
             : new PointF(L.Panels[_selection].X, L.Panels[_selection].Y);
-        // Снимок для Undo — один раз в начале перемещения.
+        // Снимок для Undo кладётся при первом реальном движении, а не на простом клике-выделении.
         _dragging = true;
-        PushUndo();
+        _undoPushed = false;
         _canvas.Cursor = Cursors.SizeAll;
     }
 
@@ -1823,9 +1839,9 @@ private void SelectItem(int item)
             SelMyZone => Rectangle.Round(MyZoneImage()),
             _ => Rectangle.Round(SurvivorsZoneImage()),
         };
-        // Снимок для Undo — один раз в начале перемещения области.
+        // Снимок для Undo — при первом реальном движении, не на клике-выделении.
         _dragging = true;
-        PushUndo();
+        _undoPushed = false;
         _canvas.Cursor = Cursors.SizeAll;
     }
 
@@ -2036,6 +2052,7 @@ private void SelectItem(int item)
         }
         _dragMode = 0;
         _dragging = false;
+        _undoPushed = false;
         if (_canvas.Cursor == Cursors.SizeAll)
             _canvas.Cursor = Cursors.Default;
     }
@@ -2087,6 +2104,33 @@ private void SelectItem(int item)
         _settings.Save();
         _apply();
         Close();
+    }
+
+    /// <summary>
+    /// «Отмена»: откатывает изменения текущего профиля к последнему сохранённому состоянию,
+    /// НЕ закрывая редактор. История Undo/Redo очищается — состояние совпадает с сохранённым.
+    /// </summary>
+    private void RevertProfileChanges()
+    {
+        if (_profileCombo.SelectedItem is not string name || string.IsNullOrWhiteSpace(name))
+            return;
+
+        // Загружаем сохранённую версию активного профиля.
+        var saved = LayoutProfiles.Load(name) ?? _savedLayout.Clone();
+        _settings.Layout = saved.Clone();
+        _settings.Layout.Normalize();
+        _settings.ActiveLayout = name;
+        _savedLayout = _settings.Layout.Clone();
+        _dirty = false;
+        _undoStack.Clear();
+        _redoStack.Clear();
+        RefreshUndoButtons();
+        RefreshDirty();
+        RefreshKillerInfo();
+        RestoreZoneFromLayout();
+        SelectItem(_selection);
+        _canvas.Invalidate();
+        UpdateStatus(Loc.F("Профиль «{0}» возвращён к сохранённому.", name));
     }
 
     /// <summary>
@@ -2219,14 +2263,14 @@ private void SelectItem(int item)
             };
             var ok = new Button
             {
-                Text = "Сохранить", DialogResult = DialogResult.OK,
+                Text = Loc.T("Сохранить"), DialogResult = DialogResult.OK,
                 Left = 200, Top = 84, Width = 120, Height = 32,
                 FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White,
             };
             ok.FlatAppearance.BorderColor = Theme.Accent;
             var cancel = new Button
             {
-                Text = "Отмена", DialogResult = DialogResult.Cancel,
+                Text = Loc.T("Отмена"), DialogResult = DialogResult.Cancel,
                 Left = 330, Top = 84, Width = 74, Height = 32,
                 FlatStyle = FlatStyle.Flat, BackColor = Theme.InputBg, ForeColor = Theme.Text,
             };

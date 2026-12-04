@@ -34,13 +34,18 @@ public partial class MainForm : Form
     private readonly OverlayWindow _overlay = new();
     private readonly System.Windows.Forms.Timer _showTimeout = new();
     private readonly System.Windows.Forms.Timer _animTimer = new();
+    private readonly Thread _showSignalThread;
     private readonly AppSettings _settings = AppSettings.Load();
 
-    private bool _hasSnapshot;
+    private readonly HotkeyBox _hotkeyCapture = new();
+    private readonly HotkeyBox _hotkeyShow = new();
+    private readonly Button _btnRu = new();
+    private readonly Button _btnEn = new();
+    private readonly CheckBox _startMinimized = new();
+    private readonly CheckBox _hideFromCapture = new();
+    private readonly CheckBox _autoClearBuffer = new();
 
-    // Пока открыт диалог (настройки/редактор), повторные вызовы из трея игнорируем,
-    // чтобы не плодить несколько окон.
-    private bool _dialogOpen;
+    private bool _hasSnapshot;
 
     // Готовые панели игроков, собранные на F4. Player — индекс в Layout.Panels (0 = Пользователь).
     private readonly List<(byte[] Bgra, int W, int H, int Player)> _panels = new();
@@ -66,10 +71,25 @@ public partial class MainForm : Form
     /// <summary>Признак, что на F4 был собран хотя бы один комплект панелей.</summary>
     private bool PanelsReady => _panels.Count == 3;
 
-    public MainForm()
+    public MainForm(EventWaitHandle showSignal)
     {
         InitializeComponent();
         _hotKeys = new HotKeyManager(Handle);
+
+        _showSignalThread = new Thread(() =>
+        {
+            try
+            {
+                while (showSignal.WaitOne())
+                    BeginInvoke(new Action(ShowFromTray));
+            }
+            catch (Exception)
+            {
+                // Поток завершается вместе с приложением.
+            }
+        })
+        { IsBackground = true };
+        _showSignalThread.Start();
 
         BuildTray();
         SetupOverlay();
@@ -78,6 +98,10 @@ public partial class MainForm : Form
         ShowInTaskbar = false;
         WindowState = FormWindowState.Normal;
         _tray.Visible = true;
+
+        // Главное окно — единственный экран программы: вся вёрстка бывших «Настроек»
+        // (логотип, хоткеи, язык, поведение) живёт прямо здесь.
+        BuildMainUi();
 
         RegisterAllHotKeys();
 
@@ -89,14 +113,22 @@ public partial class MainForm : Form
         _animTimer.Tick += (_, _) => AnimTimerTick();
     }
 
+    /// <summary>Иконка трея и повторный запуск просят показать главное окно (приложение живёт в трее).</summary>
+    public void ShowFromTray()
+    {
+        if (IsDisposed)
+            return;
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        Hide(); // прячем в трей
-
-        // При запуске показываем окно программы (если не включён запуск свёрнутым).
-        if (!_settings.StartMinimized)
-            BeginInvoke(new Action(OpenSettings));
+        // Если запуск свёрнутым — прячем в трей; иначе главное окно видно сразу.
+        if (_settings.StartMinimized)
+            Hide();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -104,7 +136,7 @@ public partial class MainForm : Form
         if (e.CloseReason == CloseReason.UserClosing)
         {
             e.Cancel = true;
-            Hide();
+            Hide(); // крестик — в трей; выход только из меню трея
             return;
         }
         base.OnFormClosing(e);
@@ -114,13 +146,13 @@ public partial class MainForm : Form
     {
         _tray.Text = "DBD Perk HUD";
         _tray.ContextMenuStrip = _trayMenu;
-        _tray.Icon = SystemIcons.Application;
+        _tray.Icon = LoadIconFromLogo();
         _tray.Visible = true;
         // Клик по иконке — сразу Настройки (раньше открывалось пустое окно без функций).
         _tray.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
-                OpenSettings();
+                ShowFromTray();
         };
         FillTrayMenu();
         _tray.ShowBalloonTip(2000, "DBD Perk HUD",
@@ -135,7 +167,7 @@ public partial class MainForm : Form
         _trayMenu.Items.Add(Loc.T("Показать панель (F2)"), null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add(Loc.T("Скрыть панель"), null, (_, _) => _overlay.SetVisible(false));
         _trayMenu.Items.Add(Loc.T("Координатор…"), null, (_, _) => OpenLayoutEditor());
-        _trayMenu.Items.Add(Loc.T("Настройки"), null, (_, _) => OpenSettings());
+        _trayMenu.Items.Add(Loc.T("Открыть окно программы"), null, (_, _) => ShowFromTray());
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(Loc.T("Выход"), null, (_, _) => { _tray.Visible = false; Application.Exit(); });
     }
@@ -792,37 +824,488 @@ public partial class MainForm : Form
         _showTimeout.Start();
     }
 
-    private void OpenSettings()
+    // ------------------------------------------------------------------
+    // Главный экран программы: вся вёрстка бывших «Настроек» живёт в окне
+    // (логотип, хоткеи, язык, поведение). Изменения применяются сразу.
+    // ------------------------------------------------------------------
+    private static class Theme
     {
-        if (_dialogOpen)
-            return; // уже открыто одно окно настроек/редактора — не плодим дополнительные
-        _dialogOpen = true;
+        public static readonly Color Bg = Color.FromArgb(28, 28, 36);
+        public static readonly Color Card = Color.FromArgb(38, 38, 50);
+        public static readonly Color Text = Color.FromArgb(235, 235, 242);
+        public static readonly Color Dim = Color.FromArgb(160, 160, 180);
+        public static readonly Color Accent = Color.FromArgb(110, 145, 255);
+        public static readonly Color InputBg = Color.FromArgb(46, 46, 60);
+        public static readonly Font Font = new("Segoe UI", 10f);
+        public static readonly Font Small = new("Segoe UI", 9f);
+    }
 
-        // Смена языка требует пересборки окна — настройки могут попросить открыть себя заново.
-        // Пока открыто окно, глобальные хоткеи снимаем: иначе F2/F4 перехватываются самим
-        // приложением и не доходят до полей переназначения.
-        _hotKeys.UnregisterAll();
+    private void BuildMainUi()
+    {
+        var root = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = Theme.Bg,
+            Padding = new Padding(22, 12, 22, 14),
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        root.Controls.Add(LogoAndIntro(), 0, 0);
+        root.Controls.Add(BuildCaptureCard(), 0, 1);
+        root.Controls.Add(BuildLanguageCard(), 0, 2);
+        root.Controls.Add(BuildBehaviorCard(), 0, 3);
+        root.Controls.Add(BuildFooter(), 0, 4);
+
+        Controls.Add(root);
+    }
+
+    /// <summary>Логотип по центру и краткое описание программы (инжекты не используются).</summary>
+    private static Control LogoAndIntro()
+    {
+        var box = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = false,
+            Width = 584,
+            Height = 272,
+            ColumnCount = 1,
+            RowCount = 2,
+            BackColor = Theme.Bg,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+        box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
+
+        var pic = new PictureBox
+        {
+            Image = LoadLogo(),
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0),
+            BackColor = Theme.Bg,
+        };
+        box.Controls.Add(pic, 0, 0);
+
+        var text = new Label
+        {
+            Text = Loc.T(
+                "DBD Perk HUD — программа для показа перков и предметов с таблицы счёта (Tab).\n" +
+                "Инжекты в игру не используются. Принцип работы: вы открываете таблицу счёта,\n" +
+                "программа захватывает экран, вырезает по шаблону перки, предметы, подношения,\n" +
+                "ники и имена, и показывает их сверху экрана по хоткею."),
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Margin = new Padding(0),
+            Padding = new Padding(8, 0, 8, 0),
+        };
+        box.Controls.Add(text, 0, 1);
+
+        return box;
+    }
+
+    private static Bitmap LoadLogo()
+    {
         try
         {
-            while (true)
-            {
-                using var form = new SettingsForm(_settings, ApplySettings, OpenLayoutEditor);
-                form.ShowDialog(this);
-                if (!form.ReopenRequested)
-                    break;
-            }
+            using var s = typeof(MainForm).Assembly
+                .GetManifestResourceStream("DBDPerkHud.App.Resources.logo.png");
+            if (s != null)
+                return new Bitmap(s);
+        }
+        catch (Exception)
+        {
+            // пустой логотип
+        }
+        return new Bitmap(1, 1);
+    }
+
+    /// <summary>Иконка трея — тот же логотип, что и в окне (16×16).</summary>
+    private static Icon LoadIconFromLogo()
+    {
+        using var bmp = new Bitmap(LoadLogo(), 16, 16);
+        IntPtr hIcon = bmp.GetHicon();
+        try
+        {
+            using var ico = Icon.FromHandle(hIcon);
+            return (Icon)ico.Clone();
         }
         finally
         {
-            RegisterAllHotKeys();
-            _dialogOpen = false;
+            if (hIcon != IntPtr.Zero)
+                DestroyIcon(hIcon);
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private Control BuildCaptureCard()
+    {
+        _hotkeyCapture.SetCombo(_settings.HotkeyCapture);
+        _hotkeyShow.SetCombo(_settings.HotkeyShow);
+        _hotkeyCapture.OnComboChanged += combo => { _settings.HotkeyCapture = combo; SaveAndApply(); };
+        _hotkeyShow.OnComboChanged += combo => { _settings.HotkeyShow = combo; SaveAndApply(); };
+
+        var card = Card(3, 44, 44, 46);
+
+        card.Controls.Add(LabelCell(Loc.T("Захват (Tab открыт, F4):")), 0, 0);
+        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyCapture)), 1, 0);
+        card.Controls.Add(LabelCell(Loc.T("Показ (F2):")), 0, 1);
+        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyShow)), 1, 1);
+
+        var rowCoord = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Dock = DockStyle.Top,
+            Width = 320,
+            Height = 38,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0, 4, 0, 0),
+        };
+        rowCoord.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        rowCoord.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
+        rowCoord.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var btn = new Button
+        {
+            Text = Loc.T("Координатор"),
+            Dock = DockStyle.Fill,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.InputBg,
+            ForeColor = Theme.Text,
+            Cursor = Cursors.Hand,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(10, 0, 0, 0),
+            Margin = new Padding(0),
+        };
+        btn.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        btn.Click += (_, _) => OpenLayoutEditor();
+
+        var help = new Button
+        {
+            Text = "?",
+            Dock = DockStyle.Fill,
+            Margin = new Padding(4, 0, 0, 0),
+            Padding = new Padding(0),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            BackColor = Theme.InputBg,
+            ForeColor = Theme.Accent,
+            Cursor = Cursors.Help,
+            TextAlign = ContentAlignment.MiddleCenter,
+        };
+        help.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        var tip = new ToolTip { ShowAlways = true, InitialDelay = 150, AutoPopDelay = 20000, ReshowDelay = 100 };
+        tip.SetToolTip(help,
+            Loc.T("Координатор — редактор раскладки захвата: положение и размер областей вырезки\n" +
+                  "(строки игроков, подношения), анимация показа/скрытия, скорость и длительность."));
+
+        rowCoord.Controls.Add(btn, 0, 0);
+        rowCoord.Controls.Add(help, 1, 0);
+
+        card.Controls.Add(rowCoord, 0, 2);
+        card.SetColumnSpan(rowCoord, 2);
+
+        return card;
+    }
+
+    private static TableLayoutPanel HotkeyRow(HotkeyBox box)
+    {
+        box.Dock = DockStyle.Fill;
+        var clear = new Button
+        {
+            Text = "✕",
+            Width = 30,
+            Height = 30,
+            Margin = new Padding(2, 0, 0, 0),
+            Padding = new Padding(0),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            BackColor = Theme.InputBg,
+            ForeColor = Color.FromArgb(214, 96, 96),
+            Cursor = Cursors.Hand,
+            TextAlign = ContentAlignment.MiddleCenter,
+        };
+        var tooltip = new ToolTip { ShowAlways = true };
+        tooltip.SetToolTip(clear, Loc.T("Очистить хоткей (Delete)"));
+        clear.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        clear.Click += (_, _) => box.Clear();
+
+        var row = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Width = 230,
+            Height = 32,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
+        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        row.Controls.Add(box, 0, 0);
+        row.Controls.Add(clear, 1, 0);
+        return row;
+    }
+
+    private static Control HotkeyCell(TableLayoutPanel row)
+    {
+        row.Anchor = AnchorStyles.Left;
+        return row;
+    }
+
+    private Control BuildLanguageCard()
+    {
+        StyleLangButton(_btnRu, "Ru", active: !Loc.IsEn);
+        _btnRu.Click += (_, _) => OnLanguageSelected("ru");
+        StyleLangButton(_btnEn, "Eng", active: Loc.IsEn);
+        _btnEn.Click += (_, _) => OnLanguageSelected("en");
+
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        row.Controls.Add(_btnRu);
+        row.Controls.Add(_btnEn);
+
+        var card = Card(1, 44);
+        card.Controls.Add(LabelCell(Loc.T("Интерфейс:")), 0, 0);
+        card.Controls.Add(InputCell(row), 1, 0);
+        return card;
+    }
+
+    private static void StyleLangButton(Button b, string text, bool active)
+    {
+        b.Text = text;
+        b.Width = 70;
+        b.Height = 34;
+        b.FlatStyle = FlatStyle.Flat;
+        b.Cursor = Cursors.Hand;
+        b.Margin = new Padding(0, 0, 8, 0);
+        if (active)
+        {
+            b.BackColor = Theme.Accent;
+            b.ForeColor = Color.White;
+            b.FlatAppearance.BorderColor = Theme.Accent;
+            b.FlatAppearance.BorderSize = 2;
+        }
+        else
+        {
+            b.BackColor = Theme.InputBg;
+            b.ForeColor = Theme.Text;
+            b.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+            b.FlatAppearance.BorderSize = 1;
+        }
+    }
+
+    private void OnLanguageSelected(string lang)
+    {
+        if (string.Equals(lang, _settings.Language, StringComparison.OrdinalIgnoreCase))
+            return;
+        _settings.Language = lang;
+        Loc.Lang = lang;
+        _settings.Save();
+        ApplySettings();
+        // Пересборка окна под новый язык.
+        RebuildMainUi();
+    }
+
+    private Control BuildBehaviorCard()
+    {
+        StyleCheck(_startMinimized, Loc.T("Запускать свёрнутым в трей"), _settings.StartMinimized);
+        StyleCheck(_hideFromCapture, Loc.T("Скрывать панель от записи (OBS, стрим)"), _settings.HideFromCapture);
+        StyleCheck(_autoClearBuffer,
+            Loc.T("Очищать снимок после показа (для повторного показа — снова F4)"), _settings.AutoClearBuffer);
+
+        _startMinimized.CheckedChanged += (_, _) => { _settings.StartMinimized = _startMinimized.Checked; _settings.Save(); };
+        _hideFromCapture.CheckedChanged += (_, _) => { _settings.HideFromCapture = _hideFromCapture.Checked; _settings.Save(); ApplySettings(); };
+        _autoClearBuffer.CheckedChanged += (_, _) => { _settings.AutoClearBuffer = _autoClearBuffer.Checked; _settings.Save(); };
+
+        var card = Card(3, 30, 30, 30);
+        card.Controls.Add(_startMinimized, 0, 0);
+        card.SetColumnSpan(_startMinimized, 2);
+        card.Controls.Add(_hideFromCapture, 0, 1);
+        card.SetColumnSpan(_hideFromCapture, 2);
+        card.Controls.Add(_autoClearBuffer, 0, 2);
+        card.SetColumnSpan(_autoClearBuffer, 2);
+        return card;
+    }
+
+    private static void StyleCheck(CheckBox check, string text, bool checkedValue)
+    {
+        check.Text = text;
+        check.Checked = checkedValue;
+        check.ForeColor = Theme.Text;
+        check.BackColor = Theme.Card;
+        check.AutoSize = true;
+        check.FlatStyle = FlatStyle.Flat;
+    }
+
+    private Control BuildFooter()
+    {
+        var row = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Padding(0, 12, 0, 0),
+            BackColor = Theme.Bg,
+        };
+
+        var close = new Button
+        {
+            Text = Loc.T("Свернуть в трей"),
+            Width = 180,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.Accent,
+            ForeColor = Color.White,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI Semibold", 10f),
+        };
+        close.FlatAppearance.BorderColor = Theme.Accent;
+        close.Click += (_, _) => { Hide(); };
+
+        var reset = new Button
+        {
+            Text = Loc.T("Сбросить настройки"),
+            Width = 200,
+            Height = 40,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.InputBg,
+            ForeColor = Color.FromArgb(235, 120, 120),
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI", 10f),
+        };
+        reset.FlatAppearance.BorderColor = Color.FromArgb(214, 96, 96);
+        reset.Click += (_, _) => ResetSettings();
+
+        row.Controls.Add(close);
+        row.Controls.Add(reset);
+        return row;
+    }
+
+    /// <summary>
+    /// Сбрасывает настройки и раскладку: возвращает хоткеи F4/F2, язык ru, снимает флажки,
+    /// восстанавливает «Базовый» профиль (эталон) и пересобирает окно.
+    /// </summary>
+    private void ResetSettings()
+    {
+        if (MessageBox.Show(this,
+                Loc.T("Сбросить все настройки и раскладку к значениям по умолчанию? «Базовый» профиль будет восстановлен."),
+                Loc.T("Сбросить настройки"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        _settings.Language = "ru";
+        Loc.Lang = "ru";
+        _settings.HotkeyCapture = "f4";
+        _settings.HotkeyShow = "f2";
+        _settings.StartMinimized = false;
+        _settings.HideFromCapture = false;
+        _settings.AutoClearBuffer = false;
+        _settings.Opacity = 1f;
+        _settings.Scale = 1f;
+        _settings.ShowDurationMs = 5000;
+        _settings.ActiveLayout = LayoutProfiles.BaseName;
+
+        // «Базовый» восстанавливаем встроенным эталоном (если есть), иначе чистый дефолт.
+        var baseLayout = LayoutProfiles.Load(LayoutProfiles.BaseName);
+        if (baseLayout != null)
+        {
+            _settings.Layout = baseLayout;
+        }
+        else
+        {
+            _settings.Layout = new LayoutSettings();
+            _settings.Layout.Normalize();
+        }
+
+        _settings.Save();
+        ApplySettings();
+        RebuildMainUi();
+    }
+
+    private static Label LabelCell(string text) => new()
+    {
+        Text = text,
+        Dock = DockStyle.Fill,
+        TextAlign = ContentAlignment.MiddleLeft,
+        ForeColor = Theme.Text,
+        AutoSize = false,
+        Margin = new Padding(0, 0, 8, 0),
+    };
+
+    private static Control InputCell(Control input)
+    {
+        var host = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0) };
+        input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        host.Controls.Add(input);
+        host.Layout += (_, _) =>
+        {
+            input.Width = Math.Max(120, host.ClientSize.Width - 8);
+            input.Left = 0;
+            input.Top = Math.Max(0, (host.ClientSize.Height - input.Height) / 2);
+        };
+        return host;
+    }
+
+    private static Label Header(string text) => new()
+    {
+        Text = text,
+        Dock = DockStyle.Fill,
+        Height = 34,
+        Font = new Font("Segoe UI Semibold", 11f),
+        ForeColor = Theme.Accent,
+        TextAlign = ContentAlignment.BottomLeft,
+        Margin = new Padding(0, 10, 0, 6),
+        AutoSize = false,
+    };
+
+    private TableLayoutPanel Card(int rows, params int[] heights)
+    {
+        var t = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 2,
+            RowCount = rows,
+            BackColor = Theme.Card,
+            Padding = new Padding(14, 12, 14, 12),
+            Margin = new Padding(0, 0, 0, 4),
+        };
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
+        t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < rows; i++)
+            t.RowStyles.Add(new RowStyle(SizeType.Absolute, i < heights.Length ? heights[i] : 44));
+        return t;
+    }
+
+    /// <summary>Сохраняет настройки и применяет их (перечитывание хоткеев/трея).</summary>
+    private void SaveAndApply()
+    {
+        _settings.Save();
+        ApplySettings();
+    }
+
+    private void RebuildMainUi()
+    {
+        Controls.Clear();
+        BuildMainUi();
     }
 
     private void OpenLayoutEditor()
     {
         // Модальное окно само блокирует повторное открытие; guard не нужен — иначе
         // кнопка «Открыть редактор…» из настроек (где _dialogOpen уже true) не сработает.
+        ShowFromTray();
         _hotKeys.UnregisterAll();
         try
         {

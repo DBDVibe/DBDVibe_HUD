@@ -1,11 +1,37 @@
+using System.Threading;
+
 namespace DBDPerkHud.App;
 
 static class Program
 {
+    // Имя mutex'а и события — фиксированный идентификатор приложения.
+    // Mutex: второй запуск не создаёт второй экземпляр (синглтон в трее).
+    // Event: второму запуску говорим «покажи окно первого».
+    private const string MutexName = @"Local\DBDPerkHud_SingleInstance";
+    private const string ShowEventName = @"Local\DBDPerkHud_ShowWindow";
+
     [STAThread]
     static void Main()
     {
-        ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        bool createdNew;
+        using (var mutex = new Mutex(true, MutexName, out createdNew))
+        {
+            if (!createdNew)
+            {
+                // Уже запущен другой экземпляр — просим его показать окно и выходим.
+                using var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+                show.Set();
+                return;
+            }
+
+            ApplicationConfiguration.Initialize();
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
+            {
+                var form = new MainForm(show);
+                Application.Run(form);
+            }
+
+            // Mutex освободится при выходе из using.
+        }
     }
 }

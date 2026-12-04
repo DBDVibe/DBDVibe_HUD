@@ -14,17 +14,17 @@ public static class LayoutProfiles
     public static bool IsBase(string name) =>
         string.Equals(name, BaseName, StringComparison.CurrentCultureIgnoreCase);
 
-    /// <summary>Следующее свободное имя вида «Профиль N».</summary>
+    /// <summary>Следующее свободное имя вида «Профиль N» (локальная «Profile N»).</summary>
     public static string NextFreeName()
     {
         var used = new HashSet<string>(List(), StringComparer.CurrentCultureIgnoreCase);
         for (int i = 1; i < 1000; i++)
         {
-            string name = $"Профиль {i}";
+            string name = Loc.F("Профиль {0}", i);
             if (!used.Contains(name))
                 return name;
         }
-        return "Профиль " + Guid.NewGuid().ToString("N")[..6];
+        return Loc.F("Профиль {0}", Guid.NewGuid().ToString("N")[..6]);
     }
 
     private static string Dir => Path.Combine(
