@@ -172,8 +172,8 @@ public static class Loc
         ["Повторный клик в ту же точку — следующий слой под курсором"] =
             "Click the same point again — next layer under cursor",
         ["Рамка — тянет за углы: размер"] = "Handle — drag corners: resize",
-        ["Квадратик в левом нижнем углу — тоже размер (как правая ручка)"] =
-            "Bottom-left square — resize too (like the right handle)",
+        ["Квадратик в правом нижнем углу — размер/масштаб (тянуть)"] =
+            "Bottom-right square — resize/scale (drag)",
         ["ЛКМ+Shift — тянуть за грань"] = "LMB+Shift — drag a face",
         ["Стрелки ←↑→↓ — смещение на 1 px"] = "Arrows ←↑→↓ — move by 1 px",
         ["Shift+стрелки — смещение на 10 px"] = "Shift+arrows — move by 10 px",
@@ -200,6 +200,8 @@ public static class Loc
         ["Профиль {0}"] = "Profile {0}",
         ["Эффект"] = "Effect",
         ["Эффект {0}"] = "Effect {0}",
+        ["Направление:"] = "Direction:",
+        ["Сила, %:"] = "Strength, %:",
         ["Копировать"] = "Copy",
         ["Вставить"] = "Paste",
         ["Сбросить вид"] = "Reset view",

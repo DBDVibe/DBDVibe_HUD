@@ -78,6 +78,14 @@ public sealed class AppSettings
                 settings.Layout = fallback;
         }
 
+        // Профиль — источник непрозрачности и времени показа (deserialization может их не иметь).
+        if (settings.Layout.Opacity <= 0)
+            settings.Layout.Opacity = settings.Opacity > 0 ? settings.Opacity : 1f;
+        settings.Opacity = settings.Layout.Opacity;
+        if (settings.Layout.ShowDurationMs < 0)
+            settings.Layout.ShowDurationMs = settings.ShowDurationMs;
+        settings.ShowDurationMs = settings.Layout.ShowDurationMs;
+
         return settings;
     }
 

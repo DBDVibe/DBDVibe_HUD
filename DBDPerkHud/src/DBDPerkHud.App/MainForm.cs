@@ -635,8 +635,9 @@ public partial class MainForm : Form
             {
                 if (ex.Kind <= AnimKind.None)
                     continue;
+                float strength = Math.Clamp(ex.Intensity, 0, 100) / 100f;
                 ApplyEffect(ex.Kind, ex.SlideFrom, vis, rect.W, rect.H,
-                    ref alpha, ref scaleW, ref scaleH, ref dx, ref dy);
+                    ref alpha, ref scaleW, ref scaleH, ref dx, ref dy, strength);
             }
 
             if (alpha <= 0.001f)
@@ -678,7 +679,7 @@ public partial class MainForm : Form
     /// </summary>
     private static void ApplyEffect(int anim, string slideDir, float vis,
         float rectW, float rectH, ref float alpha, ref float scaleW, ref float scaleH,
-        ref float dx, ref float dy)
+        ref float dx, ref float dy, float strength = 1f)
     {
         float ev = 1f - (1f - vis) * (1f - vis); // ease-out
 
@@ -689,13 +690,17 @@ public partial class MainForm : Form
                 break;
 
             case AnimKind.Fade:
-                alpha *= ev;
+                // Сила 0 = мгновенно прозрачный. В остальном — обычное появление.
+                if (strength <= 0f)
+                    alpha *= vis > 0.001f ? 1f : 0f;
+                else
+                    alpha *= vis > 0.001f ? (float)Math.Pow(ev, 1f / strength) : 0f;
                 break;
 
             case AnimKind.Slide:
             {
                 alpha *= ev;
-                float off = 1f - ev;
+                float off = (1f - ev) * strength;
                 switch (slideDir)
                 {
                     case "left": dx += -rectW * off; break;
@@ -709,11 +714,11 @@ public partial class MainForm : Form
             case AnimKind.Pop:
             {
                 alpha *= ev;
-                float s = 0.8f + 0.2f * ev;
+                float s = 1f - (1f - 0.8f) * strength + 0.2f * ev;
                 if (ev > 0.75f)
                 {
                     float extra = (float)(0.05 * Math.Sin((ev - 0.75f) / 0.25f * Math.PI));
-                    s += extra;
+                    s += extra * strength;
                 }
                 scaleW *= s;
                 scaleH *= s;
@@ -724,11 +729,11 @@ public partial class MainForm : Form
             {
                 // Псевдо-3D: элемент «разворачивается» — ширина растёт быстрее высоты.
                 alpha *= ev;
-                float sw = 0.55f + 0.45f * ev;
+                float sw = 1f - (1f - 0.55f) * strength + 0.45f * ev;
                 float sh = sw * (0.60f + 0.40f * ev);
                 scaleW *= sw;
                 scaleH *= sh;
-                dy += -(1f - ev) * rectH * 0.12f;
+                dy += -(1f - ev) * rectH * 0.12f * strength;
                 break;
             }
 
@@ -736,7 +741,7 @@ public partial class MainForm : Form
             {
                 // Дрожание + мерцание.
                 alpha *= ev * (0.65f + 0.35f * (float)Math.Abs(Math.Sin(vis * 47.0)));
-                dx += (float)((Math.Sin(vis * 91.0) * 0.5 + 0.5) * 8.0 - 4.0) * (1f - ev);
+                dx += (float)((Math.Sin(vis * 91.0) * 0.5 + 0.5) * 8.0 - 4.0) * (1f - ev) * strength;
                 break;
             }
 
@@ -1280,6 +1285,10 @@ public partial class MainForm : Form
             _settings.Layout = new LayoutSettings();
             _settings.Layout.Normalize();
         }
+
+        // Непрозрачность и время показа — часть профиля: применяем из восстановленного «Базового».
+        _settings.Opacity = _settings.Layout.Opacity;
+        _settings.ShowDurationMs = _settings.Layout.ShowDurationMs;
 
         _settings.Save();
         ApplySettings();

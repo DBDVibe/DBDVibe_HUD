@@ -34,7 +34,10 @@ public sealed class PanelEffect
     /// <summary>Направление Slide (для Slide-эффекта).</summary>
     public string SlideFrom { get; set; } = "top";
 
-    public PanelEffect Clone() => new() { Kind = Kind, SlideFrom = SlideFrom };
+    /// <summary>Сила эффекта: 0..100 (100 — максимально выраженный).</summary>
+    public int Intensity { get; set; } = 100;
+
+    public PanelEffect Clone() => new() { Kind = Kind, SlideFrom = SlideFrom, Intensity = Intensity };
 }
 
 /// <summary>Панель игрока (строка из Tab) и её вывод на экран.</summary>
@@ -165,6 +168,12 @@ public sealed class LayoutSettings
 
     public List<PanelConfig> Panels { get; set; } = DefaultPanels();
 
+    /// <summary>Непрозрачность панелей (0..1), привязана к профилю.</summary>
+    public float Opacity { get; set; } = 1f;
+
+    /// <summary>Сколько миллисекунд панель видна после показа (0 — не скрывать), привязано к профилю.</summary>
+    public int ShowDurationMs { get; set; } = 5000;
+
     /// <summary>Подношение киллера — отдельный квадрат снимка.</summary>
     public AreaConfig KillerOffering { get; set; } = new();
 
@@ -184,6 +193,8 @@ public sealed class LayoutSettings
     {
         Panels ??= DefaultPanels();
         var defaults = DefaultPanels();
+        Opacity = Math.Clamp(Opacity <= 0 ? 1f : Opacity, 0.05f, 1f);
+        ShowDurationMs = Math.Clamp(ShowDurationMs, 0, 600000);
 
         if (Panels.Count == 3 && Panels.All(p => !p.Name.StartsWith("Пользователь", StringComparison.Ordinal)))
             Panels.Insert(0, defaults[0]);
@@ -319,6 +330,7 @@ public sealed class LayoutSettings
         CaptWidth = CaptWidth, CaptHeight = CaptHeight,
         RowHeightFrac = RowHeightFrac, RowStepFrac = RowStepFrac,
         Rows = Rows,
+        Opacity = Opacity, ShowDurationMs = ShowDurationMs,
         KillerOffering = KillerOffering.Clone(),
         MyOffering = MyOffering.Clone(),
         Panels = Panels.Select(p => new PanelConfig

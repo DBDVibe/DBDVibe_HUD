@@ -45,8 +45,6 @@ public sealed class LayoutEditorForm : Form
     // Снимки состояния профиля на момент загрузки/сохранения — для dirty-трекинга.
     private LayoutSettings _savedLayout;
     private bool _dirty;
-    private readonly float _originalOpacity;
-    private readonly int _originalDuration;
 
     // Стек истории правок для Undo/Redo (Ctrl+Z / Ctrl+Shift+Z).
     private readonly List<LayoutSettings> _undoStack = new();
@@ -65,7 +63,6 @@ public sealed class LayoutEditorForm : Form
     private int _dragMode;             // 1 = перемещение, 2 = масштаб/размер
     private bool _dragging;          // идёт перетаскивание: снимок для Undo берём один раз
     private bool _undoPushed;        // снимок для Undo уже положен (при реальном движении)
-    private bool _dragHandleLeft;    // resize-ручка: левый нижний угол (иначе правый нижний)
     private Point _dragStart;
     private PointF _dragPosStart;
     private Rectangle _dragRectStart;
@@ -76,17 +73,17 @@ public sealed class LayoutEditorForm : Form
     private int _lastSelClickItem = SelNone;
 
     private readonly Panel _canvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(14, 14, 20) };
-    private readonly ComboBox _profileCombo = new();
+    private readonly WheelBox _profileCombo = new();
     private readonly Button _btnZoneSurvivors = new();
     private readonly Button _btnZoneKiller = new();
     private readonly Button _btnZoneMy = new();
     private readonly CheckBox[] _playerChecks = new CheckBox[4];
     private readonly CheckBox _killerShowCheck = new();
     private readonly CheckBox _myShowCheck = new();
-    private readonly ComboBox _animShow = new();
-    private readonly ComboBox _animHide = new();
-    private readonly ComboBox _slideCombo = new();
-    private readonly ComboBox _hideSlideCombo = new();
+    private readonly WheelBox _animShow = new();
+    private readonly WheelBox _animHide = new();
+    private readonly WheelBox _slideCombo = new();
+    private readonly WheelBox _hideSlideCombo = new();
     private readonly FlowLayoutPanel _extrasPanel = new()
     {
         AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -121,7 +118,7 @@ public sealed class LayoutEditorForm : Form
     private readonly Button _btnRedo = new();
     private readonly FocusWheel _sizeW = new();
     private readonly FocusWheel _sizeH = new();
-    private readonly TrackBar _opacity = new();
+    private readonly WheelBar _opacity = new();
     private readonly Label _opacityValue = new();
     private readonly FocusWheel _duration = new();
 
@@ -133,8 +130,6 @@ public sealed class LayoutEditorForm : Form
 
         _settings.Layout.Normalize();
         _savedLayout = _settings.Layout.Clone();
-        _originalOpacity = _settings.Opacity;
-        _originalDuration = _settings.ShowDurationMs;
 
         Text = Loc.T("Координатор");
         BackColor = Theme.Bg;
@@ -188,32 +183,46 @@ public sealed class LayoutEditorForm : Form
         _profileCombo.DoubleClick += (_, _) => RenameProfile();
         stack.Controls.Add(_profileCombo);
 
-        var profBtns = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var profBtns = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            WrapContents = false,
+            FlowDirection = FlowDirection.TopDown,
+            Margin = new Padding(0, 4, 0, 4),
+        };
+        // Ряд 1: создание и переименование профиля.
+        var profRow1 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
         var btnNew = SmallButton(Loc.T("Создать новый"));
         btnNew.Width = 150;
         btnNew.Click += (_, _) => CreateNewProfile();
-        profBtns.Controls.Add(btnNew);
+        profRow1.Controls.Add(btnNew);
         var btnRename = SmallButton(Loc.T("Переименовать"));
         btnRename.Width = 150;
         btnRename.Click += (_, _) => RenameProfile();
-        profBtns.Controls.Add(btnRename);
+        profRow1.Controls.Add(btnRename);
+        profBtns.Controls.Add(profRow1);
+        // Ряд 2: сохранение (акцентная) и отмена; «Сохранить» не переносится — он в фиксированном ряду.
+        var profRow2 = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         _btnSave.Text = Loc.T("Сохранить");
-        _btnSave.Width = 90;
+        _btnSave.Width = 120;
         _btnSave.Height = 34;
         _btnSave.AutoSize = false;
         _btnSave.FlatStyle = FlatStyle.Flat;
+        _btnSave.BackColor = Theme.Ok;
+        _btnSave.ForeColor = Color.Black;
         _btnSave.Cursor = Cursors.Hand;
-        _btnSave.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        _btnSave.FlatAppearance.BorderColor = Theme.Ok;
         _btnSave.Click += (_, _) => SaveProfile();
-        profBtns.Controls.Add(_btnSave);
+        profRow2.Controls.Add(_btnSave);
         var btnDelete = SmallButton(Loc.T("Удалить"));
-        btnDelete.Width = 90;
+        btnDelete.Width = 80;
         btnDelete.Click += (_, _) => DeleteProfile();
-        profBtns.Controls.Add(btnDelete);
+        profRow2.Controls.Add(btnDelete);
         var btnCancel = SmallButton(Loc.T("Отмена"));
-        btnCancel.Width = 90;
+        btnCancel.Width = 80;
         btnCancel.Click += (_, _) => RevertProfileChanges();
-        profBtns.Controls.Add(btnCancel);
+        profRow2.Controls.Add(btnCancel);
+        profBtns.Controls.Add(profRow2);
         stack.Controls.Add(profBtns);
 
         // Подсказка: как переименовать.
@@ -829,7 +838,7 @@ private void SelectItem(int item)
             Loc.T("Клик по объекту — выбрать объект и перетащить"),
             Loc.T("Повторный клик в ту же точку — следующий слой под курсором"),
             Loc.T("Рамка — тянет за углы: размер"),
-            Loc.T("Квадратик в левом нижнем углу — тоже размер (как правая ручка)"),
+            Loc.T("Квадратик в правом нижнем углу — размер/масштаб (тянуть)"),
             Loc.T("ЛКМ+Shift — тянуть за грань"),
             Loc.T("Стрелки ←↑→↓ — смещение на 1 px"),
             Loc.T("Shift+стрелки — смещение на 10 px"),
@@ -1039,12 +1048,15 @@ private void SelectItem(int item)
         _opacity.Height = 28;
         _opacity.Width = 200;
         _opacity.BackColor = Theme.Card;
-        _opacity.Value = Math.Clamp((int)(_settings.Opacity * 100f), 0, 100);
+        _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
         _opacity.ValueChanged += (_, _) =>
         {
-            _settings.Opacity = _opacity.Value / 100f;
+            float v = _opacity.Value / 100f;
+            L.Opacity = v;
+            _settings.Opacity = v;
             _opacityValue.Text = $"{_opacity.Value}%";
-            _settings.Save(); // непрозрачность — настройка конфига, сохраняем сразу
+            // Непрозрачность — часть профиля: обновляем и активный профиль, и конфиг.
+            SyncProfileNow();
         };
         _opacityValue.Text = $"{_opacity.Value}%";
         _opacityValue.AutoSize = false;
@@ -1061,11 +1073,13 @@ private void SelectItem(int item)
         _duration.Height = 28;
         _duration.BackColor = Theme.InputBg;
         _duration.ForeColor = Theme.Text;
-        _duration.Value = Math.Clamp((_settings.ShowDurationMs + 999) / 1000, 0, 600);
+        _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
         _duration.ValueChanged += (_, _) =>
         {
-            _settings.ShowDurationMs = (int)_duration.Value * 1000;
-            _settings.Save();
+            int ms = (int)_duration.Value * 1000;
+            L.ShowDurationMs = ms;
+            _settings.ShowDurationMs = ms;
+            SyncProfileNow();
         };
 
         _btnPlay.Text = Loc.T("▶ Воспроизвести");
@@ -1122,6 +1136,19 @@ private void SelectItem(int item)
     {
         // Текст зоны с % размера экрана убран по требованию — подпись остаётся пустой.
         _killerInfo.Text = "";
+    }
+
+    /// <summary>
+    /// Синхронизирует элементы «Отображения» (непрозрачность и время показа)
+    /// с активным профилем: значение берётся из профиля (источник истины).
+    /// </summary>
+    private void RefreshDisplayControls()
+    {
+        _sync = true;
+        _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
+        _opacityValue.Text = $"{_opacity.Value}%";
+        _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
+        _sync = false;
     }
 
     // ------------------------------------------------------------------ дополнительные эффекты (аккордеон «Эффект +»)
@@ -1186,7 +1213,6 @@ private void SelectItem(int item)
     private Control BuildEffectBlock(List<PanelEffect> list, int index, bool show)
     {
         var effect = list[index];
-        bool isSlide = effect.Kind == AnimKind.Slide;
 
         var box = new FlowLayoutPanel
         {
@@ -1228,7 +1254,58 @@ private void SelectItem(int item)
         head.Controls.Add(del);
         box.Controls.Add(head);
 
-        var kind = new ComboBox();
+        // Ряд «направление Slide» — постоянный, скрывается для не-Slide типов.
+        var dirRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        var lblDir = new Label
+        {
+            Text = Loc.T("Направление:"),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 6, 8, 0),
+        };
+        dirRow.Controls.Add(lblDir);
+        var dir = new WheelBox();
+        dir.Items.AddRange(new object[] { Loc.T("сверху"), Loc.T("снизу"), Loc.T("слева"), Loc.T("справа") });
+        dir.SelectedIndex = effect.SlideFrom switch
+        {
+            "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+        };
+        dir.Width = 120;
+        dir.BackColor = Theme.InputBg;
+        dir.ForeColor = Theme.Text;
+        dir.FlatStyle = FlatStyle.Flat;
+        dir.SelectedIndexChanged += (_, _) =>
+        {
+            effect.SlideFrom = dir.SelectedIndex switch
+            {
+                1 => "bottom", 2 => "left", 3 => "right", _ => "top",
+            };
+            ApplyDetails();
+        };
+        dirRow.Controls.Add(dir);
+
+        // Ряд «сила» (0..100) — настраиваемый параметр эффекта; для None/частиц скрыт.
+        var intensityRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        var lblIntensity = new Label
+        {
+            Text = Loc.T("Сила, %:"),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 6, 8, 0),
+        };
+        intensityRow.Controls.Add(lblIntensity);
+        var intensity = new FocusWheel { Minimum = 0, Maximum = 100, Width = 90, Height = 28 };
+        intensity.Value = Math.Clamp(effect.Intensity, 0, 100);
+        intensity.ValueChanged += (_, _) =>
+        {
+            effect.Intensity = (int)intensity.Value;
+            ApplyDetails();
+        };
+        intensityRow.Controls.Add(intensity);
+
+        // Ряд «тип»: при переключении поля направление Slide показываем/скрываем
+        // без пересоздания всего блока (нет дерганья и потери фокуса).
+        var kind = new WheelBox();
         kind.Items.AddRange(AnimKind.Names.Select(n => (object)Loc.T(n)).ToArray());
         kind.SelectedIndex = Math.Clamp(effect.Kind, 0, AnimKind.Names.Length - 1);
         kind.Width = 160;
@@ -1239,34 +1316,26 @@ private void SelectItem(int item)
         {
             effect.Kind = Math.Max(0, kind.SelectedIndex);
             ApplyDetails();
-            RebuildExtras(); // перерисовать (показать/скрыть Slide-направление)
+            RefreshEffectKind(effect, kind, dirRow, intensityRow);
         };
         box.Controls.Add(kind);
+        box.Controls.Add(dirRow);
+        box.Controls.Add(intensityRow);
 
-        if (isSlide)
-        {
-            var dir = new ComboBox();
-            dir.Items.AddRange(new object[] { Loc.T("сверху"), Loc.T("снизу"), Loc.T("слева"), Loc.T("справа") });
-            dir.SelectedIndex = effect.SlideFrom switch
-            {
-                "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
-            };
-            dir.Width = 160;
-            dir.BackColor = Theme.InputBg;
-            dir.ForeColor = Theme.Text;
-            dir.FlatStyle = FlatStyle.Flat;
-            dir.SelectedIndexChanged += (_, _) =>
-            {
-                effect.SlideFrom = dir.SelectedIndex switch
-                {
-                    1 => "bottom", 2 => "left", 3 => "right", _ => "top",
-                };
-                ApplyDetails();
-            };
-            box.Controls.Add(dir);
-        }
-
+        RefreshEffectKind(effect, kind, dirRow, intensityRow);
         return box;
+    }
+
+    /// <summary>
+    /// Приводит видимость и значения блока эффекта в соответствие с текущим типом.
+    /// Не пересоздаёт панель — только скрывает/показывает ряды, поэтому окно не дёргается.
+    /// </summary>
+    private static void RefreshEffectKind(PanelEffect effect, WheelBox kind, Control dirRow, Control intensityRow)
+    {
+        bool isSlide = effect.Kind == AnimKind.Slide;
+        bool hasSettings = effect.Kind != AnimKind.None && !AnimKind.HasParticles(effect.Kind);
+        dirRow.Visible = isSlide;
+        intensityRow.Visible = hasSettings;
     }
 
     // ------------------------------------------------------------------ профили
@@ -1295,6 +1364,9 @@ private void SelectItem(int item)
         _settings.Layout.Normalize();
         _settings.ActiveLayout = name;
         _savedLayout = layout.Clone();
+        // Непрозрачность/время показа — часть профиля: применяем к настройкам приложения.
+        _settings.Opacity = L.Opacity;
+        _settings.ShowDurationMs = L.ShowDurationMs;
         RefreshDirty();
 
         _sync = true;
@@ -1306,6 +1378,7 @@ private void SelectItem(int item)
         _killerShowCheck.Checked = L.KillerOffering.Enabled;
         _sync = false;
 
+        RefreshDisplayControls();
         RefreshKillerInfo();
         RestoreZoneFromLayout();
         SelectItem(_selection);
@@ -1319,12 +1392,33 @@ private void SelectItem(int item)
         if (!EnsureEditableProfile())
             return;
 
+        SyncProfileNow();
         LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
         _savedLayout = L.Clone();
         _dirty = false;
         RefreshDirty();
         ReloadProfiles();
         UpdateStatus(Loc.F("Профиль «{0}» сохранён.", _settings.ActiveLayout));
+    }
+
+    /// <summary>
+    /// Синхронизирует непрозрачность и время показа активного профиля с настройками
+    /// приложения и сразу сохраняет активный профиль и конфиг (изменения «Отображения»
+    /// считаются правкой профиля и сохраняются профилем). «Базовый» — эталон, файл
+    /// профиля не перезаписываем: обновляем только текущие настройки и конфиг.
+    /// </summary>
+    private void SyncProfileNow()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.ActiveLayout))
+            return;
+        L.Opacity = _settings.Opacity = L.Opacity;
+        L.ShowDurationMs = _settings.ShowDurationMs = L.ShowDurationMs;
+        if (!LayoutProfiles.IsBase(_settings.ActiveLayout))
+        {
+            LayoutProfiles.Save(_settings.ActiveLayout, L.Clone());
+            _savedLayout = L.Clone();
+        }
+        _settings.Save();
     }
 
     /// <summary>
@@ -1775,10 +1869,6 @@ private void SelectItem(int item)
     private static RectangleF HandleRect(RectangleF canvasRect) => new(
         canvasRect.Right - 7, canvasRect.Bottom - 7, 14, 14);
 
-    /// <summary>Ручка масштаба/размера в левом нижнем углу (изменение размеров, как у правой).</summary>
-    private static RectangleF HandleRectLeft(RectangleF canvasRect) => new(
-        canvasRect.Left - 7, canvasRect.Bottom - 7, 14, 14);
-
     // ------------------------------------------------------------------ отрисовка
 
     private void CanvasPaint(object? sender, PaintEventArgs e)
@@ -1837,8 +1927,6 @@ private void SelectItem(int item)
             var h = HandleRect(r);
             using var hb = new SolidBrush(color);
             g.FillRectangle(hb, h);
-            var hl = HandleRectLeft(r);
-            g.FillRectangle(hb, hl);
         }
     }
 
@@ -1888,8 +1976,6 @@ private void SelectItem(int item)
             var h = HandleRect(sr);
             using var hb = new SolidBrush(Theme.Ok);
             g.FillRectangle(hb, h);
-            var hl = HandleRectLeft(sr);
-            g.FillRectangle(hb, hl);
         }
 
         using var font = new Font("Segoe UI", 8.5f);
@@ -2082,26 +2168,25 @@ private void SelectItem(int item)
         if (_zoneMode && _zoneTarget >= 0)
         {
             _drawingZone = true;
+            // Снимок для Undo — при первом реальном движении, не на клике-старте.
+            _dragging = true;
+            _undoPushed = false;
             var p = ToImage(e.Location);
             var rect = new Rectangle((int)p.X, (int)p.Y, 1, 1);
             SetZone(_zoneTarget, rect, touch: false); // клик-старт рисования — не помечает dirty
             return;
         }
 
-        // Маркер выбранного объекта: правый нижний или левый нижний угол.
+        // Маркер выбранного объекта: правый нижний угол.
         if (_selection != SelNone)
         {
             var selRect = _selection == SelSurvivorsZone ? ToCanvas(SurvivorsZoneImage())
                 : _selection == SelKillerZone ? ToCanvas(KillerZoneImage())
                 : _selection == SelMyZone ? ToCanvas(MyZoneImage())
                 : ToCanvas(PanelRectImage(_selection));
-            bool hitRight = _selection is not (SelSurvivorsZone or SelKillerZone or SelMyZone)
-                && HandleRect(selRect).Contains(e.Location);
-            bool hitLeft = HandleRectLeft(selRect).Contains(e.Location);
-            if (hitRight || hitLeft)
+            if (HandleRect(selRect).Contains(e.Location))
             {
                 _dragMode = 2;
-                _dragHandleLeft = hitLeft;
                 _dragStart = e.Location;
                 _dragScaleStart = _selection is SelKiller or SelMy
                     ? (_selection == SelKiller ? L.KillerOffering.Scale : L.MyOffering.Scale)
@@ -2316,25 +2401,14 @@ private void SelectItem(int item)
 
         if (_dragMode == 2 && _selection is not SelNone)
         {
-            // Зоны: resize перетаскиванием от угла (правый нижний или левый нижний).
+            // Зоны: resize перетаскиванием от правого нижнего угла.
             if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone)
             {
                 var baseRect = _dragRectStart;
                 var cur = ToImage(e.Location);
-                Rectangle nr;
-                if (_dragHandleLeft)
-                {
-                    int x = Math.Clamp((int)cur.X, 0, baseRect.Right - 2);
-                    int w = Math.Max(2, baseRect.Right - x);
-                    int h = Math.Max(2, (int)cur.Y - baseRect.Y);
-                    nr = new Rectangle(x, baseRect.Y, w, h);
-                }
-                else
-                {
-                    int w = Math.Max(2, (int)cur.X - baseRect.X);
-                    int h = Math.Max(2, (int)cur.Y - baseRect.Y);
-                    nr = new Rectangle(baseRect.X, baseRect.Y, w, h);
-                }
+                int w = Math.Max(2, (int)cur.X - baseRect.X);
+                int h = Math.Max(2, (int)cur.Y - baseRect.Y);
+                var nr = new Rectangle(baseRect.X, baseRect.Y, w, h);
                 SetZone(_selection, nr);
                 _canvas.Invalidate();
                 return;
@@ -2343,11 +2417,7 @@ private void SelectItem(int item)
             var p = ToImage(e.Location);
             var rect = PanelRectImage(_selection);
             float baseW = BasePanelSize(_selection).W;
-            float scale;
-            if (_dragHandleLeft)
-                scale = Math.Clamp((rect.Right - p.X) / Math.Max(1f, baseW), 0.5f, 3f);
-            else
-                scale = Math.Clamp((p.X - rect.X) / Math.Max(1f, baseW), 0.5f, 3f);
+            float scale = Math.Clamp((p.X - rect.X) / Math.Max(1f, baseW), 0.5f, 3f);
 
             if (_selection == SelKiller)
             {
@@ -2394,8 +2464,6 @@ private void SelectItem(int item)
                 : ToCanvas(PanelRectImage(_selection));
             if (HandleRect(selRect).Contains(e.Location))
                 want = Cursors.SizeNWSE; // правый нижний угол
-            else if (HandleRectLeft(selRect).Contains(e.Location))
-                want = Cursors.SizeNESW; // левый нижний угол
         }
         for (int i = 0; i < 4; i++)
         {
@@ -2457,10 +2525,9 @@ private void SelectItem(int item)
         _dragMode = 0;
         _dragging = false;
         _undoPushed = false;
-        _dragHandleLeft = false;
-        if (_canvas.Cursor == Cursors.SizeAll
-            || _canvas.Cursor == Cursors.SizeNWSE
-            || _canvas.Cursor == Cursors.SizeNESW)
+        if (_canvas.Cursor is null
+            || _canvas.Cursor == Cursors.SizeAll
+            || _canvas.Cursor == Cursors.SizeNWSE)
             _canvas.Cursor = Cursors.Default;
     }
 
@@ -2505,8 +2572,9 @@ private void SelectItem(int item)
             LayoutProfiles.Save(_settings.ActiveLayout, _savedLayout.Clone());
         LayoutProfiles.EnsureBase(_savedLayout);
         _settings.Layout = _savedLayout.Clone();
-        _settings.Opacity = _originalOpacity;
-        _settings.ShowDurationMs = _originalDuration;
+        // Непрозрачность/время показа — часть профиля: восстанавливаем из сохранённого профиля.
+        _settings.Opacity = _settings.Layout.Opacity;
+        _settings.ShowDurationMs = _settings.Layout.ShowDurationMs;
         _dirty = false;
         _settings.Save();
         _apply();
@@ -2527,6 +2595,9 @@ private void SelectItem(int item)
         _settings.Layout = saved.Clone();
         _settings.Layout.Normalize();
         _settings.ActiveLayout = name;
+        // Непрозрачность/время показа — часть профиля: восстанавливаем из сохранённого профиля.
+        _settings.Opacity = _settings.Layout.Opacity;
+        _settings.ShowDurationMs = _settings.Layout.ShowDurationMs;
         _savedLayout = _settings.Layout.Clone();
         _dirty = false;
         _undoStack.Clear();
@@ -2536,6 +2607,7 @@ private void SelectItem(int item)
         RefreshKillerInfo();
         RestoreZoneFromLayout();
         SelectItem(_selection);
+        RefreshDisplayControls();
         _canvas.Invalidate();
         UpdateStatus(Loc.F("Профиль «{0}» возвращён к сохранённому.", name));
     }
@@ -2711,5 +2783,59 @@ public sealed class FocusWheel : NumericUpDown
                 return; // не меняем значение, когда поле не в фокусе
         }
         base.WndProc(ref m);
+    }
+}
+
+/// <summary>
+/// ComboBox, колесо мыши над которым не меняет выбранное значение без фокуса:
+/// вместо этого прокручивается панель редактора.
+/// </summary>
+public sealed class WheelBox : ComboBox
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (WheelForward.TryForward(this, m))
+            return;
+        base.WndProc(ref m);
+    }
+}
+
+/// <summary>
+/// TrackBar, колесо мыши над которым не меняет значение без фокуса:
+/// вместо этого прокручивается панель редактора.
+/// </summary>
+public sealed class WheelBar : TrackBar
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (WheelForward.TryForward(this, m))
+            return;
+        base.WndProc(ref m);
+    }
+}
+
+/// <summary>Проброс WM_MOUSEWHEEL от дочернего контрола к контейнеру с автопрокруткой.</summary>
+internal static class WheelForward
+{
+    private const int WM_MOUSEWHEEL = 0x020A;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>
+    /// Возвращает true, если колесо перехвачено и передано контейнеру с AutoScroll
+    /// (контрол без фокуса не меняет значение, страница прокручивается).
+    /// </summary>
+    public static bool TryForward(Control c, Message m)
+    {
+        if (m.Msg != WM_MOUSEWHEEL || c.Focused)
+            return false;
+        var parent = c.Parent;
+        while (parent != null && !(parent is ScrollableControl { AutoScroll: true }))
+            parent = parent.Parent;
+        if (parent == null)
+            return false;
+        SendMessage(parent.Handle, WM_MOUSEWHEEL, m.WParam, m.LParam);
+        return true;
     }
 }
