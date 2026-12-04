@@ -25,6 +25,18 @@ public static class AnimKind
     public static bool HasParticles(int kind) => kind is Stars or Sparks or Smoke;
 }
 
+/// <summary>Дополнительный эффект панели/области (применяется в композиции с основным AnimShow/AnimHide).</summary>
+public sealed class PanelEffect
+{
+    /// <summary>Вид эффекта (AnimKind).</summary>
+    public int Kind { get; set; } = AnimKind.None;
+
+    /// <summary>Направление Slide (для Slide-эффекта).</summary>
+    public string SlideFrom { get; set; } = "top";
+
+    public PanelEffect Clone() => new() { Kind = Kind, SlideFrom = SlideFrom };
+}
+
 /// <summary>Панель игрока (строка из Tab) и её вывод на экран.</summary>
 public sealed class PanelConfig
 {
@@ -66,6 +78,12 @@ public sealed class PanelConfig
 
     /// <summary>Направление Slide при исчезании (в какую сторону «улетает» панель).</summary>
     public string HideSlideFrom { get; set; } = "top";
+
+    /// <summary>Дополнительные эффекты появления (композиция с AnimShow).</summary>
+    public List<PanelEffect> ShowExtras { get; set; } = new();
+
+    /// <summary>Дополнительные эффекты исчезания (композиция с AnimHide).</summary>
+    public List<PanelEffect> HideExtras { get; set; } = new();
 
     public bool Hidden { get; set; }
 
@@ -111,7 +129,23 @@ public sealed class AreaConfig
     /// <summary>Скорость исчезания: 0..100 (100 — мгновенно).</summary>
     public int HideSpeed { get; set; } = 50;
 
-    public AreaConfig Clone() => (AreaConfig)MemberwiseClone();
+    /// <summary>Дополнительные эффекты появления (композиция с AnimShow).</summary>
+    public List<PanelEffect> ShowExtras { get; set; } = new();
+
+    /// <summary>Дополнительные эффекты исчезания (композиция с AnimHide).</summary>
+    public List<PanelEffect> HideExtras { get; set; } = new();
+
+    public AreaConfig Clone() => new()
+    {
+        Enabled = Enabled,
+        CaptLeft = CaptLeft, CaptTop = CaptTop, CaptWidth = CaptWidth, CaptHeight = CaptHeight,
+        X = X, Y = Y, Scale = Scale, OutW = OutW, OutH = OutH,
+        AnimShow = AnimShow, AnimHide = AnimHide,
+        ShowDurationMs = ShowDurationMs, ShowSpeed = ShowSpeed,
+        HideDurationMs = HideDurationMs, HideSpeed = HideSpeed,
+        ShowExtras = ShowExtras.Select(e => e.Clone()).ToList(),
+        HideExtras = HideExtras.Select(e => e.Clone()).ToList(),
+    };
 }
 
 /// <summary>
@@ -198,6 +232,14 @@ public sealed class LayoutSettings
             if (string.IsNullOrWhiteSpace(p.HideSlideFrom)
                 || p.HideSlideFrom is not ("top" or "bottom" or "left" or "right"))
                 p.HideSlideFrom = p.SlideFrom;
+            p.ShowExtras ??= new List<PanelEffect>();
+            p.HideExtras ??= new List<PanelEffect>();
+            foreach (var e in p.ShowExtras.Concat(p.HideExtras))
+            {
+                e.Kind = Math.Clamp(e.Kind, 0, AnimKind.Names.Length - 1);
+                if (e.SlideFrom is not ("top" or "bottom" or "left" or "right"))
+                    e.SlideFrom = "top";
+            }
         }
 
         KillerOffering ??= new AreaConfig();
@@ -288,6 +330,8 @@ public sealed class LayoutSettings
             HideDurationMs = p.HideDurationMs, HideSpeed = p.HideSpeed,
             SlideFrom = p.SlideFrom, Hidden = p.Hidden,
             HideSlideFrom = p.HideSlideFrom,
+            ShowExtras = p.ShowExtras.Select(e => e.Clone()).ToList(),
+            HideExtras = p.HideExtras.Select(e => e.Clone()).ToList(),
         }).ToList(),
     };
 }

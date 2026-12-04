@@ -543,6 +543,18 @@ public partial class MainForm : Form
         return (p.AnimShow, p.AnimHide, p.SlideFrom, p.HideSlideFrom);
     }
 
+    /// <summary>Дополнительные эффекты элемента для фазы показа/скрытия.</summary>
+    private List<PanelEffect> ItemExtras(int item, bool show)
+    {
+        if (item is KillerIndex or MyIndex)
+        {
+            var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
+            return show ? k.ShowExtras : k.HideExtras;
+        }
+        var p = _settings.Layout.Panels[item];
+        return show ? p.ShowExtras : p.HideExtras;
+    }
+
     /// <summary>Длительность фазы элемента (мс): длительность × нелинейный зазор скорости (100 = мгновенно).</summary>
     private double PhaseDuration(int item, bool show)
     {
@@ -583,8 +595,10 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// Рисует кадр анимации: для каждой панели — своя длительность появления/исчезания,
-    /// Fade (прозрачность), Slide (сдвиг), Pop/Zoom3D (масштаб). hidePhase=true — скрытие.
+    /// Рисует кадр анимации: для каждой панели — свой основной эффект (AnimShow/AnimHide)
+    /// плюс дополнительные эффекты (ShowExtras/HideExtras). Эффекты композируются:
+    /// alpha перемножается, сдвиг суммируется, масштаб перемножается, частицы каждого
+    /// эффекта рисуются отдельным слоем поверх панели.
     /// </summary>
     private void RenderPanelsAtTime(
         List<(byte[] Bgra, int W, int H, int Player)> panels,
@@ -606,70 +620,23 @@ public partial class MainForm : Form
             double raw = dur <= 0 ? 1.0 : Math.Clamp(elapsedMs / dur, 0.0, 1.0);
             // vis — насколько элемент виден: 0 = скрыт, 1 = полностью показан.
             float vis = hidePhase ? (float)(1.0 - raw) : (float)raw;
-            float ev = 1f - (1f - vis) * (1f - vis); // ease-out
 
-            float alpha = ev;
+            // Композиция эффектов: alpha, масштаб и сдвиг накапливаются.
+            float alpha = 1f;
             float scaleW = 1f, scaleH = 1f;
             float dx = 0f, dy = 0f;
 
-            switch (anim)
+            // Основной эффект.
+            ApplyEffect(anim, slideDir, vis, rect.W, rect.H, ref alpha, ref scaleW, ref scaleH, ref dx, ref dy);
+
+            // Дополнительные эффекты — поверх основного.
+            var extras = ItemExtras(p.Player, show: !hidePhase);
+            foreach (var ex in extras)
             {
-                case AnimKind.None:
-                    alpha = vis > 0.001f ? 1f : 0f;
-                    break;
-
-                case AnimKind.Fade:
-                    alpha = ev;
-                    break;
-
-                case AnimKind.Slide:
-                {
-                    alpha = ev;
-                    float off = 1f - ev;
-                    switch (slideDir)
-                    {
-                        case "left": dx = -rect.W * off; break;
-                        case "right": dx = rect.W * off; break;
-                        case "bottom": dy = rect.H * off; break;
-                        default: dy = -rect.H * off; break; // top
-                    }
-                    break;
-                }
-
-                case AnimKind.Pop:
-                {
-                    alpha = ev;
-                    scaleW = scaleH = 0.8f + 0.2f * ev;
-                    if (ev > 0.75f)
-                    {
-                        float extra = (float)(0.05 * Math.Sin((ev - 0.75f) / 0.25f * Math.PI));
-                        scaleW += extra;
-                        scaleH += extra;
-                    }
-                    break;
-                }
-
-                case AnimKind.Zoom3D:
-                {
-                    // Псевдо-3D: элемент «разворачивается» — ширина растёт быстрее высоты.
-                    alpha = ev;
-                    scaleW = 0.55f + 0.45f * ev;
-                    scaleH = (0.55f + 0.45f * ev) * (0.60f + 0.40f * ev);
-                    dy = -(1f - ev) * rect.H * 0.12f;
-                    break;
-                }
-
-                case AnimKind.Glitch:
-                {
-                    // Дрожание + мерцание.
-                    alpha = ev * (0.65f + 0.35f * (float)Math.Abs(Math.Sin(vis * 47.0 + i * 3.7)));
-                    dx = (float)((Math.Sin(vis * 91.0 + i) * 0.5 + 0.5) * 8.0 - 4.0) * (1f - ev);
-                    break;
-                }
-
-                default: // Stars / Sparks / Smoke — панель плавно, частицы отдельным слоем
-                    alpha = ev;
-                    break;
+                if (ex.Kind <= AnimKind.None)
+                    continue;
+                ApplyEffect(ex.Kind, ex.SlideFrom, vis, rect.W, rect.H,
+                    ref alpha, ref scaleW, ref scaleH, ref dx, ref dy);
             }
 
             if (alpha <= 0.001f)
@@ -691,20 +658,103 @@ public partial class MainForm : Form
 
             layers.Add(new OverlayWindow.PanelLayer(p.Bgra, w, h, x, y, _settings.Opacity * alpha));
 
-            // Частицы вокруг панели (звёзды / искры / дым).
+            // Частицы: каждый эффект с частицами рисует свой слой поверх панели.
             if (AnimKind.HasParticles(anim))
+                AddParticles(layers, p, w, h, x, y, anim, vis);
+
+            foreach (var ex in extras)
             {
-                // t — непрерывно растущая фаза (зациклена в EffectRenderer), чтобы частицы
-                // продолжили анимироваться даже в статичном показе (ev=1), когда панель видна.
-                // intensity — яркость слоя (0 → 1 по мере появления).
-                float particleSeconds = (float)((DateTime.UtcNow - _particleClock).TotalSeconds * 3.0);
-                var fx = EffectRenderer.Build(p.Bgra, w, h, x, y, anim, particleSeconds, ev, p.Player * 7919 + 31);
-                if (fx != null)
-                    layers.Add(fx);
+                if (ex.Kind > AnimKind.None && AnimKind.HasParticles(ex.Kind))
+                    AddParticles(layers, p, w, h, x, y, ex.Kind, vis);
             }
         }
 
         _overlay.UpdateScene(layers);
+    }
+
+    /// <summary>
+    /// Применяет один эффект к композиции: alpha перемножается, сдвиг суммируется,
+    /// масштаб перемножается. Использует полный прогресс vis (0..1 по фазе панели).
+    /// </summary>
+    private static void ApplyEffect(int anim, string slideDir, float vis,
+        float rectW, float rectH, ref float alpha, ref float scaleW, ref float scaleH,
+        ref float dx, ref float dy)
+    {
+        float ev = 1f - (1f - vis) * (1f - vis); // ease-out
+
+        switch (anim)
+        {
+            case AnimKind.None:
+                alpha *= vis > 0.001f ? 1f : 0f;
+                break;
+
+            case AnimKind.Fade:
+                alpha *= ev;
+                break;
+
+            case AnimKind.Slide:
+            {
+                alpha *= ev;
+                float off = 1f - ev;
+                switch (slideDir)
+                {
+                    case "left": dx += -rectW * off; break;
+                    case "right": dx += rectW * off; break;
+                    case "bottom": dy += rectH * off; break;
+                    default: dy += -rectH * off; break; // top
+                }
+                break;
+            }
+
+            case AnimKind.Pop:
+            {
+                alpha *= ev;
+                float s = 0.8f + 0.2f * ev;
+                if (ev > 0.75f)
+                {
+                    float extra = (float)(0.05 * Math.Sin((ev - 0.75f) / 0.25f * Math.PI));
+                    s += extra;
+                }
+                scaleW *= s;
+                scaleH *= s;
+                break;
+            }
+
+            case AnimKind.Zoom3D:
+            {
+                // Псевдо-3D: элемент «разворачивается» — ширина растёт быстрее высоты.
+                alpha *= ev;
+                float sw = 0.55f + 0.45f * ev;
+                float sh = sw * (0.60f + 0.40f * ev);
+                scaleW *= sw;
+                scaleH *= sh;
+                dy += -(1f - ev) * rectH * 0.12f;
+                break;
+            }
+
+            case AnimKind.Glitch:
+            {
+                // Дрожание + мерцание.
+                alpha *= ev * (0.65f + 0.35f * (float)Math.Abs(Math.Sin(vis * 47.0)));
+                dx += (float)((Math.Sin(vis * 91.0) * 0.5 + 0.5) * 8.0 - 4.0) * (1f - ev);
+                break;
+            }
+
+            default: // Stars / Sparks / Smoke — панель плавно, частицы отдельным слоем
+                alpha *= ev;
+                break;
+        }
+    }
+
+    /// <summary>Добавляет слой частиц эффекта поверх панели (звёзды / искры / дым).</summary>
+    private void AddParticles(List<OverlayWindow.PanelLayer> layers,
+        (byte[] Bgra, int W, int H, int Player) p, int w, int h, int x, int y,
+        int kind, float vis)
+    {
+        float particleSeconds = (float)((DateTime.UtcNow - _particleClock).TotalSeconds * 3.0);
+        var fx = EffectRenderer.Build(p.Bgra, w, h, x, y, kind, particleSeconds, vis, p.Player * 7919 + 31 + kind);
+        if (fx != null)
+            layers.Add(fx);
     }
 
     /// <summary>Тик таймера анимации: рисуем кадр по прошедшему времени; по завершении — стоп/скрытие.</summary>
@@ -752,6 +802,10 @@ public partial class MainForm : Form
         {
             var (animShow, animHide, _, _) = ItemAnim(p.Player);
             if (AnimKind.HasParticles(animShow) || AnimKind.HasParticles(animHide))
+                return true;
+            if (ItemExtras(p.Player, show: true).Any(e => AnimKind.HasParticles(e.Kind)))
+                return true;
+            if (ItemExtras(p.Player, show: false).Any(e => AnimKind.HasParticles(e.Kind)))
                 return true;
         }
         return false;

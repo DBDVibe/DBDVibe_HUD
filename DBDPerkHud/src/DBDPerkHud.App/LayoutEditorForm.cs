@@ -65,6 +65,7 @@ public sealed class LayoutEditorForm : Form
     private int _dragMode;             // 1 = перемещение, 2 = масштаб/размер
     private bool _dragging;          // идёт перетаскивание: снимок для Undo берём один раз
     private bool _undoPushed;        // снимок для Undo уже положен (при реальном движении)
+    private bool _dragHandleLeft;    // resize-ручка: левый нижний угол (иначе правый нижний)
     private Point _dragStart;
     private PointF _dragPosStart;
     private Rectangle _dragRectStart;
@@ -86,6 +87,23 @@ public sealed class LayoutEditorForm : Form
     private readonly ComboBox _animHide = new();
     private readonly ComboBox _slideCombo = new();
     private readonly ComboBox _hideSlideCombo = new();
+    private readonly FlowLayoutPanel _extrasPanel = new()
+    {
+        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        Margin = new Padding(0, 2, 0, 2), BackColor = Theme.Card,
+    };
+    private readonly FlowLayoutPanel _hideExtrasPanel = new()
+    {
+        AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        Margin = new Padding(0, 2, 0, 2), BackColor = Theme.Card,
+    };
+    // Рабочие списки дополнительных эффектов текущего выбора (ShowExtras/HideExtras).
+    private readonly List<PanelEffect> _detailShowExtras = new();
+    private readonly List<PanelEffect> _detailHideExtras = new();
+    // Снимок настроек объекта для «Копировать/Вставить» (не в буфер обмена, в память редактора).
+    private PanelConfig? _copied; // null — ничего не скопировано
     private readonly FocusWheel _scaleBox = new();
     private readonly FocusWheel _posX = new();
     private readonly FocusWheel _posY = new();
@@ -96,6 +114,7 @@ public sealed class LayoutEditorForm : Form
     private readonly Label _detailsTitle = new();
     private readonly Label _status = new();
     private readonly Label _killerInfo = new();
+    private readonly Label _copiedInfo = new();
     private readonly Button _btnPlay = new();
     private readonly Button _btnSave = new();
     private readonly Button _btnUndo = new();
@@ -247,47 +266,18 @@ public sealed class LayoutEditorForm : Form
         btnHelp.Width = 40;
         btnHelp.Click += (_, _) => ToggleHelp();
         srcRow.Controls.Add(btnHelp);
-        _btnPlay.Text = Loc.T("▶ Воспроизвести");
-        StyleZoneButton(_btnPlay, Theme.Ok);
-        _btnPlay.Width = 176;
-        _btnPlay.Click += (_, _) => PlayPreview();
-        srcRow.Controls.Add(_btnPlay);
+        var btnResetView = SmallButton(Loc.T("Сбросить вид"));
+        btnResetView.Click += (_, _) => FitZoomButton();
+        srcRow.Controls.Add(btnResetView);
         stack.Controls.Add(srcRow);
 
-        // Области.
-        stack.Controls.Add(Section(Loc.T("Области снимка")));
+        // Области + объекты — одна компактная секция (по 2 в ряд).
+        stack.Controls.Add(Section(Loc.T("Области и объекты")));
+        stack.Controls.Add(BuildZonesAndObjects());
 
-        _btnZoneSurvivors.Text = Loc.T("Выделить область выживших");
-        StyleZoneButton(_btnZoneSurvivors, Theme.Warn);
-        _btnZoneSurvivors.Click += (_, _) => ToggleZoneMode(SelSurvivorsZone);
-        stack.Controls.Add(_btnZoneSurvivors);
-
-        _btnZoneKiller.Text = Loc.T("Выделить область подношения убийцы");
-        StyleZoneButton(_btnZoneKiller, Theme.Killer);
-        _btnZoneKiller.Click += (_, _) => ToggleZoneMode(SelKillerZone);
-        stack.Controls.Add(_btnZoneKiller);
-
-        _btnZoneMy.Text = Loc.T("Выделить область вашего подношения");
-        StyleZoneButton(_btnZoneMy, Theme.Accent);
-        _btnZoneMy.Click += (_, _) => ToggleZoneMode(SelMyZone);
-        stack.Controls.Add(_btnZoneMy);
-
-        _killerInfo.ForeColor = Theme.Dim;
-        _killerInfo.Font = Theme.Small;
-        _killerInfo.AutoSize = true;
-        _killerInfo.MaximumSize = new Size(360, 0);
-        stack.Controls.Add(_killerInfo);
-
-        stack.Controls.Add(Hint(Loc.T("Клик по объекту — выбрать. Стрелки — сдвиг на 1 px (Shift — 10 px). " +
-                                      "Угловой маркер — масштаб панели или размер области.")));
-
-        // Отображение (под областью снимка, у кнопки воспроизведения).
+        // Отображение (прозрачность, длительность показа и кнопка воспроизведения).
         stack.Controls.Add(Section(Loc.T("Отображение")));
         stack.Controls.Add(BuildDisplaySection());
-
-        // Объекты.
-        stack.Controls.Add(Section(Loc.T("Объекты")));
-        stack.Controls.Add(BuildObjectsList());
 
         // Детали выбранного.
         stack.Controls.Add(Section(Loc.T("Выбранный объект")));
@@ -295,6 +285,24 @@ public sealed class LayoutEditorForm : Form
         _detailsTitle.AutoSize = true;
         _detailsTitle.Font = new Font("Segoe UI Semibold", 9.5f);
         stack.Controls.Add(_detailsTitle);
+
+        var copyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 4) };
+        var btnCopy = SmallButton(Loc.T("Копировать"), primary: false);
+        btnCopy.Width = 130;
+        btnCopy.Click += (_, _) => CopyObjectSettings();
+        copyRow.Controls.Add(btnCopy);
+        var btnPaste = SmallButton(Loc.T("Вставить"), primary: true);
+        btnPaste.Width = 130;
+        btnPaste.Click += (_, _) => PasteObjectSettings();
+        copyRow.Controls.Add(btnPaste);
+        stack.Controls.Add(copyRow);
+
+        _copiedInfo.ForeColor = Theme.Dim;
+        _copiedInfo.Font = Theme.Small;
+        _copiedInfo.AutoSize = true;
+        _copiedInfo.MaximumSize = new Size(350, 0);
+        _copiedInfo.Text = _copied == null ? Loc.T("Настройки не скопированы.") : Loc.T("Скопировано: {0}.");
+        stack.Controls.Add(_copiedInfo);
 
         _animShow.Items.AddRange(AnimKind.Names.Select(n => (object)Loc.T(n)).ToArray());
         _animShow.Width = 190;
@@ -388,12 +396,12 @@ public sealed class LayoutEditorForm : Form
         _showSpd.ValueChanged += (_, _) => ApplyDetails();
         _hideSpd.ValueChanged += (_, _) => ApplyDetails();
 
-        // Порядок полей: масштаб, размеры, позиция, затем группировки «Появление»/«Исчезание».
-        stack.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
-        stack.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _sizeW));
-        stack.Controls.Add(FieldRow(Loc.T("Высота, px:"), _sizeH));
+        // Порядок полей: позиция, размеры, масштаб, затем группировки «Появление»/«Исчезание».
         stack.Controls.Add(FieldRow(Loc.T("Позиция X:"), _posX));
         stack.Controls.Add(FieldRow(Loc.T("Позиция Y:"), _posY));
+        stack.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _sizeW));
+        stack.Controls.Add(FieldRow(Loc.T("Высота, px:"), _sizeH));
+        stack.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
 
         // Появление.
         stack.Controls.Add(GroupHeader(Loc.T("Появление")));
@@ -401,6 +409,7 @@ public sealed class LayoutEditorForm : Form
         stack.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _showDur));
         stack.Controls.Add(FieldRow(Loc.T("Скорость:"), _showSpd));
         stack.Controls.Add(FieldRow(Loc.T("Slide из:"), _slideCombo));
+        stack.Controls.Add(BuildExtrasRow(_extrasPanel, show: true));
 
         // Исчезание.
         stack.Controls.Add(GroupHeader(Loc.T("Исчезание")));
@@ -408,6 +417,7 @@ public sealed class LayoutEditorForm : Form
         stack.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _hideDur));
         stack.Controls.Add(FieldRow(Loc.T("Скорость:"), _hideSpd));
         stack.Controls.Add(FieldRow(Loc.T("Slide из:"), _hideSlideCombo));
+        stack.Controls.Add(BuildExtrasRow(_hideExtrasPanel, show: false));
 
         _status.ForeColor = Theme.Dim;
         _status.Font = Theme.Small;
@@ -452,9 +462,10 @@ public sealed class LayoutEditorForm : Form
             ?.SetValue(_canvas, true);
     }
 
-    private Control BuildObjectsList()
+/// <summary>Единый компактный блок: 3 кнопки-зоны + чекбоксы объектов в 2 колонки.</summary>
+    private Control BuildZonesAndObjects()
     {
-        var list = new FlowLayoutPanel
+        var box = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -464,6 +475,36 @@ public sealed class LayoutEditorForm : Form
             Padding = new Padding(10, 8, 10, 8),
             Margin = new Padding(0, 0, 0, 4),
         };
+
+        // Кнопки-зоны (свёрнутые, компактные).
+        _btnZoneSurvivors.Text = Loc.T("Выделить область выживших");
+        StyleZoneButton(_btnZoneSurvivors, Theme.Warn);
+        _btnZoneSurvivors.Click += (_, _) => ToggleZoneMode(SelSurvivorsZone);
+        box.Controls.Add(_btnZoneSurvivors);
+
+        _btnZoneKiller.Text = Loc.T("Подношение киллера");
+        StyleZoneButton(_btnZoneKiller, Theme.Killer);
+        _btnZoneKiller.Click += (_, _) => ToggleZoneMode(SelKillerZone);
+        box.Controls.Add(_btnZoneKiller);
+
+        _btnZoneMy.Text = Loc.T("Ваше подношение");
+        StyleZoneButton(_btnZoneMy, Theme.Accent);
+        _btnZoneMy.Click += (_, _) => ToggleZoneMode(SelMyZone);
+        box.Controls.Add(_btnZoneMy);
+
+        // Чекбоксы объектов в 2 колонки.
+        var grid = new TableLayoutPanel
+        {
+            AutoSize = true,
+            ColumnCount = 2,
+            RowCount = 3,
+            Margin = new Padding(0, 6, 0, 0),
+            BackColor = Theme.Card,
+        };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        for (int r = 0; r < 3; r++)
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         for (int i = 0; i < 4; i++)
         {
@@ -477,7 +518,7 @@ public sealed class LayoutEditorForm : Form
                 ForeColor = Theme.Text,
                 BackColor = Theme.Card,
                 FlatStyle = FlatStyle.Flat,
-                Margin = new Padding(0, 3, 0, 3),
+                Margin = new Padding(2, 4, 2, 4),
             };
             check.CheckedChanged += (_, _) =>
             {
@@ -489,16 +530,16 @@ public sealed class LayoutEditorForm : Form
             };
             check.MouseClick += (_, _) => SelectItem(idx);
             _playerChecks[i] = check;
-            list.Controls.Add(check);
+            grid.Controls.Add(check, i < 2 ? 0 : 1, i % 2);
         }
 
-        _killerShowCheck.Text = Loc.T("Подношение убийцы");
+        _killerShowCheck.Text = Loc.T("Подношение киллера");
         _killerShowCheck.Checked = L.KillerOffering.Enabled;
         _killerShowCheck.AutoSize = true;
         _killerShowCheck.ForeColor = Theme.Killer;
         _killerShowCheck.BackColor = Theme.Card;
         _killerShowCheck.FlatStyle = FlatStyle.Flat;
-        _killerShowCheck.Margin = new Padding(0, 3, 0, 3);
+        _killerShowCheck.Margin = new Padding(2, 4, 2, 4);
         _killerShowCheck.CheckedChanged += (_, _) =>
         {
             if (_sync) return;
@@ -509,7 +550,7 @@ public sealed class LayoutEditorForm : Form
             _canvas.Invalidate();
         };
         _killerShowCheck.MouseClick += (_, _) => SelectItem(SelKiller);
-        list.Controls.Add(_killerShowCheck);
+        grid.Controls.Add(_killerShowCheck, 0, 2);
 
         _myShowCheck.Text = Loc.T("Ваше подношение");
         _myShowCheck.Checked = L.MyOffering.Enabled;
@@ -517,7 +558,7 @@ public sealed class LayoutEditorForm : Form
         _myShowCheck.ForeColor = Theme.Accent;
         _myShowCheck.BackColor = Theme.Card;
         _myShowCheck.FlatStyle = FlatStyle.Flat;
-        _myShowCheck.Margin = new Padding(0, 3, 0, 3);
+        _myShowCheck.Margin = new Padding(2, 4, 2, 4);
         _myShowCheck.CheckedChanged += (_, _) =>
         {
             if (_sync) return;
@@ -528,9 +569,17 @@ public sealed class LayoutEditorForm : Form
             _canvas.Invalidate();
         };
         _myShowCheck.MouseClick += (_, _) => SelectItem(SelMy);
-        list.Controls.Add(_myShowCheck);
+        grid.Controls.Add(_myShowCheck, 1, 2);
 
-        return list;
+        box.Controls.Add(grid);
+
+        _killerInfo.ForeColor = Theme.Dim;
+        _killerInfo.Font = Theme.Small;
+        _killerInfo.AutoSize = true;
+        _killerInfo.MaximumSize = new Size(360, 0);
+        box.Controls.Add(_killerInfo);
+
+        return box;
     }
 
     private static void StyleZoneButton(Button b, Color accent)
@@ -629,10 +678,131 @@ private void SelectItem(int item)
             _detailsTitle.Text = Loc.T("ничего не выбрано");
         }
 
+        // Синхронизация списков дополнительных эффектов с выбранным объектом.
+        SyncExtras();
+
         RefreshPositionLabel();
         _sync = false;
         UpdateSizeFields();
         _canvas.Invalidate();
+    }
+
+    /// <summary>Копирует ShowExtras/HideExtras выбранного объекта в рабочие списки и перестраивает аккордеон.</summary>
+    private void SyncExtras()
+    {
+        if (_selection is SelKiller or SelMy)
+        {
+            var a = _selection == SelKiller ? L.KillerOffering : L.MyOffering;
+            CopyExtras(a.ShowExtras, _detailShowExtras);
+            CopyExtras(a.HideExtras, _detailHideExtras);
+        }
+        else if (_selection >= 0 && _selection < 4)
+        {
+            var p = L.Panels[_selection];
+            CopyExtras(p.ShowExtras, _detailShowExtras);
+            CopyExtras(p.HideExtras, _detailHideExtras);
+        }
+        else
+        {
+            _detailShowExtras.Clear();
+            _detailHideExtras.Clear();
+        }
+        RebuildExtras();
+    }
+
+    private static void CopyExtras(List<PanelEffect> src, List<PanelEffect> dst)
+    {
+        dst.Clear();
+        dst.AddRange(src.Select(e => e.Clone()));
+    }
+
+    // ------------------------------------------------------------------ копирование/вставка настроек объекта
+
+    /// <summary>Копирует настройки выбранного объекта (позиция, размер, масштаб, анимация, длительности, скорости, slide, extras).</summary>
+    private void CopyObjectSettings()
+    {
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
+        {
+            _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
+            return;
+        }
+
+        if (_selection is SelKiller or SelMy)
+        {
+            var a = _selection == SelKiller ? L.KillerOffering : L.MyOffering;
+            _copied = new PanelConfig
+            {
+                X = a.X, Y = a.Y, Scale = a.Scale, OutW = a.OutW, OutH = a.OutH,
+                AnimShow = a.AnimShow, AnimHide = a.AnimHide,
+                ShowDurationMs = a.ShowDurationMs, ShowSpeed = a.ShowSpeed,
+                HideDurationMs = a.HideDurationMs, HideSpeed = a.HideSpeed,
+                SlideFrom = "top", HideSlideFrom = "top",
+                ShowExtras = a.ShowExtras.Select(e => e.Clone()).ToList(),
+                HideExtras = a.HideExtras.Select(e => e.Clone()).ToList(),
+            };
+        }
+        else
+        {
+            var p = L.Panels[_selection];
+            _copied = new PanelConfig
+            {
+                X = p.X, Y = p.Y, Scale = p.Scale, OutW = p.OutW, OutH = p.OutH,
+                AnimShow = p.AnimShow, AnimHide = p.AnimHide,
+                ShowDurationMs = p.ShowDurationMs, ShowSpeed = p.ShowSpeed,
+                HideDurationMs = p.HideDurationMs, HideSpeed = p.HideSpeed,
+                SlideFrom = p.SlideFrom, HideSlideFrom = p.HideSlideFrom,
+                ShowExtras = p.ShowExtras.Select(e => e.Clone()).ToList(),
+                HideExtras = p.HideExtras.Select(e => e.Clone()).ToList(),
+            };
+        }
+
+        _copiedInfo.Text = Loc.T("Настройки скопированы.");
+        UpdateStatus(Loc.T("Настройки объекта скопированы."));
+    }
+
+    /// <summary>Вставляет скопированные настройки в выбранный объект (позиция сохраняется у цели).</summary>
+    private void PasteObjectSettings()
+    {
+        if (_copied == null)
+        {
+            _copiedInfo.Text = Loc.T("Сначала скопируйте настройки объекта.");
+            return;
+        }
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
+        {
+            _copiedInfo.Text = Loc.T("Выберите объект для вставки настроек.");
+            return;
+        }
+
+        var c = _copied;
+        if (_selection is SelKiller or SelMy)
+        {
+            var a = _selection == SelKiller ? L.KillerOffering : L.MyOffering;
+            a.Scale = c.Scale; a.OutW = c.OutW; a.OutH = c.OutH;
+            a.AnimShow = c.AnimShow; a.AnimHide = c.AnimHide;
+            a.ShowDurationMs = c.ShowDurationMs; a.ShowSpeed = c.ShowSpeed;
+            a.HideDurationMs = c.HideDurationMs; a.HideSpeed = c.HideSpeed;
+            a.ShowExtras = c.ShowExtras.Select(e => e.Clone()).ToList();
+            a.HideExtras = c.HideExtras.Select(e => e.Clone()).ToList();
+        }
+        else
+        {
+            var p = L.Panels[_selection];
+            p.Scale = c.Scale; p.OutW = c.OutW; p.OutH = c.OutH;
+            p.AnimShow = c.AnimShow; p.AnimHide = c.AnimHide;
+            p.ShowDurationMs = c.ShowDurationMs; p.ShowSpeed = c.ShowSpeed;
+            p.HideDurationMs = c.HideDurationMs; p.HideSpeed = c.HideSpeed;
+            p.SlideFrom = c.SlideFrom; p.HideSlideFrom = c.HideSlideFrom;
+            p.ShowExtras = c.ShowExtras.Select(e => e.Clone()).ToList();
+            p.HideExtras = c.HideExtras.Select(e => e.Clone()).ToList();
+        }
+
+        // Синхронизируем поля редактора.
+        SelectItem(_selection);
+        Touch();
+        _canvas.Invalidate();
+        _copiedInfo.Text = Loc.T("Настройки вставлены.");
+        UpdateStatus(Loc.T("Настройки объекта вставлены."));
     }
 
     private void ToggleHelp()
@@ -656,8 +826,10 @@ private void SelectItem(int item)
 
         var lines = new[]
         {
-            Loc.T("ЛКМ — выбрать объект и перетащить"),
+            Loc.T("Клик по объекту — выбрать объект и перетащить"),
+            Loc.T("Повторный клик в ту же точку — следующий слой под курсором"),
             Loc.T("Рамка — тянет за углы: размер"),
+            Loc.T("Квадратик в левом нижнем углу — тоже размер (как правая ручка)"),
             Loc.T("ЛКМ+Shift — тянуть за грань"),
             Loc.T("Стрелки ←↑→↓ — смещение на 1 px"),
             Loc.T("Shift+стрелки — смещение на 10 px"),
@@ -706,6 +878,8 @@ private void SelectItem(int item)
             a.ShowSpeed = showSpd;
             a.HideDurationMs = hideDur;
             a.HideSpeed = hideSpd;
+            a.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
+            a.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
         }
         else
         {
@@ -719,6 +893,8 @@ private void SelectItem(int item)
             p.ShowSpeed = showSpd;
             p.HideDurationMs = hideDur;
             p.HideSpeed = hideSpd;
+            p.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
+            p.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
         }
         UpdateSizeFields();
         Touch();
@@ -868,6 +1044,7 @@ private void SelectItem(int item)
         {
             _settings.Opacity = _opacity.Value / 100f;
             _opacityValue.Text = $"{_opacity.Value}%";
+            _settings.Save(); // непрозрачность — настройка конфига, сохраняем сразу
         };
         _opacityValue.Text = $"{_opacity.Value}%";
         _opacityValue.AutoSize = false;
@@ -885,7 +1062,21 @@ private void SelectItem(int item)
         _duration.BackColor = Theme.InputBg;
         _duration.ForeColor = Theme.Text;
         _duration.Value = Math.Clamp((_settings.ShowDurationMs + 999) / 1000, 0, 600);
-        _duration.ValueChanged += (_, _) => _settings.ShowDurationMs = (int)_duration.Value * 1000;
+        _duration.ValueChanged += (_, _) =>
+        {
+            _settings.ShowDurationMs = (int)_duration.Value * 1000;
+            _settings.Save();
+        };
+
+        _btnPlay.Text = Loc.T("▶ Воспроизвести");
+        _btnPlay.Width = 280;
+        _btnPlay.Height = 38;
+        _btnPlay.FlatStyle = FlatStyle.Flat;
+        _btnPlay.BackColor = Theme.Ok;
+        _btnPlay.ForeColor = Color.Black;
+        _btnPlay.Cursor = Cursors.Hand;
+        _btnPlay.FlatAppearance.BorderColor = Theme.Ok;
+        _btnPlay.Click += (_, _) => PlayPreview();
 
         var stack = new FlowLayoutPanel
         {
@@ -899,6 +1090,7 @@ private void SelectItem(int item)
         };
         stack.Controls.Add(DisplayRow(Loc.T("Непрозрачность (0 = прозрачно):"), SliderPair(_opacity, _opacityValue)));
         stack.Controls.Add(DisplayRow(Loc.T("Показ на экране, сек (0 = всегда):"), _duration));
+        stack.Controls.Add(_btnPlay);
         return stack;
     }
 
@@ -930,6 +1122,151 @@ private void SelectItem(int item)
     {
         // Текст зоны с % размера экрана убран по требованию — подпись остаётся пустой.
         _killerInfo.Text = "";
+    }
+
+    // ------------------------------------------------------------------ дополнительные эффекты (аккордеон «Эффект +»)
+
+    /// <summary>Строка с кнопкой «+ Эффект» и контейнером блоков дополнительных эффектов.</summary>
+    private Control BuildExtrasRow(FlowLayoutPanel panel, bool show)
+    {
+        var row = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Margin = new Padding(0, 2, 0, 2),
+            BackColor = Theme.Card,
+        };
+        if (show)
+        {
+            var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
+            btn.Width = 168;
+            btn.Click += (_, _) =>
+            {
+                _detailShowExtras.Add(new PanelEffect { Kind = AnimKind.Fade });
+                ApplyDetails();
+                RebuildExtras();
+            };
+            row.Controls.Add(btn);
+            row.Controls.Add(panel);
+        }
+        else
+        {
+            var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
+            btn.Width = 168;
+            btn.Click += (_, _) =>
+            {
+                _detailHideExtras.Add(new PanelEffect { Kind = AnimKind.Fade });
+                ApplyDetails();
+                RebuildExtras();
+            };
+            row.Controls.Add(btn);
+            row.Controls.Add(panel);
+        }
+        return row;
+    }
+
+    private void RebuildExtras()
+    {
+        RebuildExtrasPanel(_extrasPanel, _detailShowExtras, show: true);
+        RebuildExtrasPanel(_hideExtrasPanel, _detailHideExtras, show: false);
+    }
+
+    private void RebuildExtrasPanel(FlowLayoutPanel panel, List<PanelEffect> list, bool show)
+    {
+        panel.SuspendLayout();
+        panel.Controls.Clear();
+        for (int i = 0; i < list.Count; i++)
+            panel.Controls.Add(BuildEffectBlock(list, i, show));
+        panel.ResumeLayout(true);
+    }
+
+    /// <summary>Один блок эффекта: «Эффект N» + тип + направление Slide + кнопка «−».</summary>
+    private Control BuildEffectBlock(List<PanelEffect> list, int index, bool show)
+    {
+        var effect = list[index];
+        bool isSlide = effect.Kind == AnimKind.Slide;
+
+        var box = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(8, 4, 8, 4),
+            Margin = new Padding(0, 2, 0, 2),
+            BackColor = Color.FromArgb(52, 52, 70),
+        };
+
+        var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
+        head.Controls.Add(new Label
+        {
+            Text = Loc.F("Эффект {0}", index + 1),
+            AutoSize = true,
+            ForeColor = Theme.Accent,
+            Font = new Font("Segoe UI Semibold", 9f),
+            Margin = new Padding(0, 5, 10, 0),
+        });
+        var del = new Button
+        {
+            Text = "−",
+            Width = 26,
+            Height = 26,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(70, 50, 50),
+            ForeColor = Color.FromArgb(255, 150, 150),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 0, 0),
+        };
+        del.Click += (_, _) =>
+        {
+            list.RemoveAt(index);
+            ApplyDetails();
+            RebuildExtras();
+        };
+        head.Controls.Add(del);
+        box.Controls.Add(head);
+
+        var kind = new ComboBox();
+        kind.Items.AddRange(AnimKind.Names.Select(n => (object)Loc.T(n)).ToArray());
+        kind.SelectedIndex = Math.Clamp(effect.Kind, 0, AnimKind.Names.Length - 1);
+        kind.Width = 160;
+        kind.BackColor = Theme.InputBg;
+        kind.ForeColor = Theme.Text;
+        kind.FlatStyle = FlatStyle.Flat;
+        kind.SelectedIndexChanged += (_, _) =>
+        {
+            effect.Kind = Math.Max(0, kind.SelectedIndex);
+            ApplyDetails();
+            RebuildExtras(); // перерисовать (показать/скрыть Slide-направление)
+        };
+        box.Controls.Add(kind);
+
+        if (isSlide)
+        {
+            var dir = new ComboBox();
+            dir.Items.AddRange(new object[] { Loc.T("сверху"), Loc.T("снизу"), Loc.T("слева"), Loc.T("справа") });
+            dir.SelectedIndex = effect.SlideFrom switch
+            {
+                "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+            };
+            dir.Width = 160;
+            dir.BackColor = Theme.InputBg;
+            dir.ForeColor = Theme.Text;
+            dir.FlatStyle = FlatStyle.Flat;
+            dir.SelectedIndexChanged += (_, _) =>
+            {
+                effect.SlideFrom = dir.SelectedIndex switch
+                {
+                    1 => "bottom", 2 => "left", 3 => "right", _ => "top",
+                };
+                ApplyDetails();
+            };
+            box.Controls.Add(dir);
+        }
+
+        return box;
     }
 
     // ------------------------------------------------------------------ профили
@@ -1438,6 +1775,10 @@ private void SelectItem(int item)
     private static RectangleF HandleRect(RectangleF canvasRect) => new(
         canvasRect.Right - 7, canvasRect.Bottom - 7, 14, 14);
 
+    /// <summary>Ручка масштаба/размера в левом нижнем углу (изменение размеров, как у правой).</summary>
+    private static RectangleF HandleRectLeft(RectangleF canvasRect) => new(
+        canvasRect.Left - 7, canvasRect.Bottom - 7, 14, 14);
+
     // ------------------------------------------------------------------ отрисовка
 
     private void CanvasPaint(object? sender, PaintEventArgs e)
@@ -1496,6 +1837,8 @@ private void SelectItem(int item)
             var h = HandleRect(r);
             using var hb = new SolidBrush(color);
             g.FillRectangle(hb, h);
+            var hl = HandleRectLeft(r);
+            g.FillRectangle(hb, hl);
         }
     }
 
@@ -1545,6 +1888,8 @@ private void SelectItem(int item)
             var h = HandleRect(sr);
             using var hb = new SolidBrush(Theme.Ok);
             g.FillRectangle(hb, h);
+            var hl = HandleRectLeft(sr);
+            g.FillRectangle(hb, hl);
         }
 
         using var font = new Font("Segoe UI", 8.5f);
@@ -1739,25 +2084,35 @@ private void SelectItem(int item)
             _drawingZone = true;
             var p = ToImage(e.Location);
             var rect = new Rectangle((int)p.X, (int)p.Y, 1, 1);
-            SetZone(_zoneTarget, rect);
+            SetZone(_zoneTarget, rect, touch: false); // клик-старт рисования — не помечает dirty
             return;
         }
 
-        // Маркер выбранного объекта.
+        // Маркер выбранного объекта: правый нижний или левый нижний угол.
         if (_selection != SelNone)
         {
             var selRect = _selection == SelSurvivorsZone ? ToCanvas(SurvivorsZoneImage())
                 : _selection == SelKillerZone ? ToCanvas(KillerZoneImage())
                 : _selection == SelMyZone ? ToCanvas(MyZoneImage())
                 : ToCanvas(PanelRectImage(_selection));
-            if (_selection is not (SelSurvivorsZone or SelKillerZone or SelMyZone)
-                && HandleRect(selRect).Contains(e.Location))
+            bool hitRight = _selection is not (SelSurvivorsZone or SelKillerZone or SelMyZone)
+                && HandleRect(selRect).Contains(e.Location);
+            bool hitLeft = HandleRectLeft(selRect).Contains(e.Location);
+            if (hitRight || hitLeft)
             {
                 _dragMode = 2;
+                _dragHandleLeft = hitLeft;
                 _dragStart = e.Location;
                 _dragScaleStart = _selection is SelKiller or SelMy
                     ? (_selection == SelKiller ? L.KillerOffering.Scale : L.MyOffering.Scale)
                     : L.Panels[_selection].Scale;
+                _dragRectStart = _selection switch
+                {
+                    SelSurvivorsZone => Rectangle.Round(SurvivorsZoneImage()),
+                    SelKillerZone => Rectangle.Round(KillerZoneImage()),
+                    SelMyZone => Rectangle.Round(MyZoneImage()),
+                    _ => Rectangle.Round(PanelRectImage(_selection)),
+                };
                 // Снимок для Undo — при первом реальном движении, не на клике-выделении.
                 _dragging = true;
                 _undoPushed = false;
@@ -1845,7 +2200,7 @@ private void SelectItem(int item)
         _canvas.Cursor = Cursors.SizeAll;
     }
 
-    private void SetZone(int zone, Rectangle imgRect)
+    private void SetZone(int zone, Rectangle imgRect, bool touch = true)
     {
         float l = Math.Clamp((float)imgRect.X / _imgW, 0f, 1f);
         float t = Math.Clamp((float)imgRect.Y / _imgH, 0f, 1f);
@@ -1878,7 +2233,8 @@ private void SelectItem(int item)
             m.CaptWidth = w;
             m.CaptHeight = h;
         }
-        Touch();
+        if (touch)
+            Touch();
         RefreshPositionLabel();
     }
 
@@ -1886,6 +2242,14 @@ private void SelectItem(int item)
     {
         if (_image == null)
             return;
+
+        // Микро-дрожание мыши при клике (менее 3 px) не считается перемещением/правкой.
+        if (_dragging && _dragMode is 1 or 2 or 3)
+        {
+            int dist = Math.Abs(e.Location.X - _dragStart.X) + Math.Abs(e.Location.Y - _dragStart.Y);
+            if (dist < 3)
+                return;
+        }
 
         if (_drawingZone && _zoneTarget >= 0)
         {
@@ -1900,7 +2264,8 @@ private void SelectItem(int item)
             int x = Math.Min(lx, (int)cur.X);
             int y = Math.Min(ty, (int)cur.Y);
             var rect = new Rectangle(x, y, Math.Abs(lx - (int)cur.X), Math.Abs(ty - (int)cur.Y));
-            SetZone(_zoneTarget, rect);
+            // Клик без реального растягивания (рамка < 3 px) не считается правкой.
+            SetZone(_zoneTarget, rect, touch: rect.Width > 3 && rect.Height > 3);
             _canvas.Invalidate();
             return;
         }
@@ -1949,12 +2314,40 @@ private void SelectItem(int item)
             return;
         }
 
-        if (_dragMode == 2 && _selection is not (SelNone or SelSurvivorsZone or SelKillerZone))
+        if (_dragMode == 2 && _selection is not SelNone)
         {
+            // Зоны: resize перетаскиванием от угла (правый нижний или левый нижний).
+            if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone)
+            {
+                var baseRect = _dragRectStart;
+                var cur = ToImage(e.Location);
+                Rectangle nr;
+                if (_dragHandleLeft)
+                {
+                    int x = Math.Clamp((int)cur.X, 0, baseRect.Right - 2);
+                    int w = Math.Max(2, baseRect.Right - x);
+                    int h = Math.Max(2, (int)cur.Y - baseRect.Y);
+                    nr = new Rectangle(x, baseRect.Y, w, h);
+                }
+                else
+                {
+                    int w = Math.Max(2, (int)cur.X - baseRect.X);
+                    int h = Math.Max(2, (int)cur.Y - baseRect.Y);
+                    nr = new Rectangle(baseRect.X, baseRect.Y, w, h);
+                }
+                SetZone(_selection, nr);
+                _canvas.Invalidate();
+                return;
+            }
+
             var p = ToImage(e.Location);
             var rect = PanelRectImage(_selection);
             float baseW = BasePanelSize(_selection).W;
-            float scale = Math.Clamp((p.X - rect.X) / Math.Max(1f, baseW), 0.5f, 3f);
+            float scale;
+            if (_dragHandleLeft)
+                scale = Math.Clamp((rect.Right - p.X) / Math.Max(1f, baseW), 0.5f, 3f);
+            else
+                scale = Math.Clamp((p.X - rect.X) / Math.Max(1f, baseW), 0.5f, 3f);
 
             if (_selection == SelKiller)
             {
@@ -1993,6 +2386,17 @@ private void SelectItem(int item)
         }
 
         Cursor want = Cursors.Default;
+        if (_selection != SelNone)
+        {
+            var selRect = _selection == SelSurvivorsZone ? ToCanvas(SurvivorsZoneImage())
+                : _selection == SelKillerZone ? ToCanvas(KillerZoneImage())
+                : _selection == SelMyZone ? ToCanvas(MyZoneImage())
+                : ToCanvas(PanelRectImage(_selection));
+            if (HandleRect(selRect).Contains(e.Location))
+                want = Cursors.SizeNWSE; // правый нижний угол
+            else if (HandleRectLeft(selRect).Contains(e.Location))
+                want = Cursors.SizeNESW; // левый нижний угол
+        }
         for (int i = 0; i < 4; i++)
         {
             if (L.Panels[i].Hidden) continue;
@@ -2053,7 +2457,10 @@ private void SelectItem(int item)
         _dragMode = 0;
         _dragging = false;
         _undoPushed = false;
-        if (_canvas.Cursor == Cursors.SizeAll)
+        _dragHandleLeft = false;
+        if (_canvas.Cursor == Cursors.SizeAll
+            || _canvas.Cursor == Cursors.SizeNWSE
+            || _canvas.Cursor == Cursors.SizeNESW)
             _canvas.Cursor = Cursors.Default;
     }
 
