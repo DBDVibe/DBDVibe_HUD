@@ -141,6 +141,11 @@ public partial class MainForm : Form
     }
 
     /// <summary>Проигрывает встроенный mp3 — звук запуска, не блокируя UI.</summary>
+    /// <remarks>
+    /// Ресурс крошечный (~48 КБ), декодируется один раз в фоновом STA-потоке и
+    /// поток завершается сразу по окончании аудио (MediaEnded), без удержания.
+    /// Громкость снижена до 50% (Volume = 0.5).
+    /// </remarks>
     private void PlayStartupSound()
     {
         try
@@ -157,11 +162,13 @@ public partial class MainForm : Form
             {
                 try
                 {
-                    var player = new System.Windows.Media.MediaPlayer();
+                    var player = new System.Windows.Media.MediaPlayer { Volume = 0.5 };
+                    using var ended = new System.Threading.ManualResetEvent(false);
+                    player.MediaEnded += (_, _) => ended.Set();
                     player.Open(new Uri(tmp));
                     player.Play();
-                    // держим поток, пока играет (максимум ~5 сек)
-                    Thread.Sleep(5000);
+                    // ждём окончания (не дольше 5 сек на случай сбоя декодера)
+                    ended.WaitOne(5000);
                     player.Stop();
                     player.Close();
                 }
