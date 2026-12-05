@@ -1513,14 +1513,15 @@ public partial class MainForm : Form
                 PlayStartupSound();
         };
 
-        // Режим перехвата хоткеев: только в игре (по умолчанию, хук к процессу DBD)
+        // Режим регистрации хоткеев: только в игре (по умолчанию, хук к процессу DBD)
         // или во всей системе (классический RegisterHotKey).
-        var modeLabel = LabelCell(Loc.T("Перехват клавиш:"));
+        var modeLabel = LabelCell(Loc.T("Регистрация клавиш:"));
         var mode = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,
             Height = 30,
+            Dock = DockStyle.Fill,
             ForeColor = Theme.Text,
             BackColor = Theme.InputBg,
             Font = Theme.Small,
@@ -1528,31 +1529,44 @@ public partial class MainForm : Form
         };
         // Первый пункт — «Только в игре» (по умолчанию), второй — «Во всей системе».
         mode.Items.Add(Loc.T("Только в игре (F2/F4 свободны в других приложениях)"));
-        mode.Items.Add(Loc.T("Во всей системе (F2/F4 занимаются всегда)"));
+        mode.Items.Add(Loc.T("Во всей системе (F2/F4 регистрируются всегда)"));
         mode.SelectedIndex = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-        mode.SelectedIndexChanged += (_, _) =>
-        {
-            bool isGame = mode.SelectedIndex == 0;
-            string next = isGame ? "game" : "global";
-            if (string.Equals(next, _settings.HotkeyMode, StringComparison.OrdinalIgnoreCase))
-                return;
-            _settings.HotkeyMode = next;
-            _settings.Save();
-            ApplyHotkeyMode();
-        };
-        var modeInput = InputCell(mode);
 
+        // Описание зависит от выбранного режима: объясняет, что это функция Windows,
+        // а не «перехват» — и когда каждая клавиша сработает.
         var modeHint = new Label
         {
-            Text = Loc.T(
-                "«Только в игре»: клавиши срабатывают, пока активно окно Dead by Daylight — в других программах они свободны.\n" +
-                "«Во всей системе»: клавиши перехватываются везде (могут конфликтовать с другими программами)."),
             Dock = DockStyle.Fill,
             AutoSize = false,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(0, 2, 0, 6),
+        };
+        void UpdateModeHint()
+        {
+            modeHint.Text = mode.SelectedIndex == 0
+                ? Loc.T(
+                    "Клавиши регистрируются через низкоуровневый крючок Windows (WH_KEYBOARD_LL) — " +
+                    "это функция системы, а не перехват. Срабатывание происходит, только когда активно " +
+                    "окно Dead by Daylight; в других программах клавиши остаются доступными.")
+                : Loc.T(
+                    "Клавиши регистрируются через системный механизм RegisterHotKey — это функция Windows. " +
+                    "Они срабатывают в любой активной программе, поэтому такие сочетания могут " +
+                    "конфликтовать с другими приложениями.");
+        }
+        UpdateModeHint();
+
+        mode.SelectedIndexChanged += (_, _) =>
+        {
+            bool isGame = mode.SelectedIndex == 0;
+            string next = isGame ? "game" : "global";
+            UpdateModeHint();
+            if (string.Equals(next, _settings.HotkeyMode, StringComparison.OrdinalIgnoreCase))
+                return;
+            _settings.HotkeyMode = next;
+            _settings.Save();
+            ApplyHotkeyMode();
         };
 
         var card = Card(8, 30, 30, 30);
@@ -1567,8 +1581,10 @@ public partial class MainForm : Form
         card.Controls.Add(_chkStartupSound, 0, 4);
         card.SetColumnSpan(_chkStartupSound, 2);
         card.Controls.Add(modeLabel, 0, 5);
-        card.Controls.Add(modeInput, 1, 5);
-        card.Controls.Add(modeHint, 0, 6);
+        card.SetColumnSpan(modeLabel, 2);
+        card.Controls.Add(mode, 0, 6);
+        card.SetColumnSpan(mode, 2);
+        card.Controls.Add(modeHint, 0, 7);
         card.SetColumnSpan(modeHint, 2);
         return card;
     }

@@ -43,15 +43,22 @@ public static class Loc
         ["Русский"] = "Russian",
         ["Поведение"] = "Behavior",
         ["Запускать свёрнутым в трей"] = "Start minimized to tray",
-        ["Перехват клавиш:"] = "Hotkey capture mode:",
+        ["Регистрация клавиш:"] = "Hotkey registration:",
         ["Только в игре (F2/F4 свободны в других приложениях)"] =
             "In game only (F2/F4 stay free in other apps)",
-        ["Во всей системе (F2/F4 занимаются всегда)"] =
-            "System-wide (F2/F4 are always captured)",
-        ["«Только в игре»: клавиши срабатывают, пока активно окно Dead by Daylight — в других программах они свободны.\n" +
-         "«Во всей системе»: клавиши перехватываются везде (могут конфликтовать с другими программами)."] =
-            "«In game only»: keys work while Dead by Daylight is the active window — they stay free in other apps.\n" +
-            "«System-wide»: keys are captured everywhere (may conflict with other programs).",
+        ["Во всей системе (F2/F4 регистрируются всегда)"] =
+            "System-wide (F2/F4 are always registered)",
+        ["Клавиши регистрируются через низкоуровневый крючок Windows (WH_KEYBOARD_LL) — " +
+         "это функция системы, а не перехват. Срабатывание происходит, только когда активно " +
+         "окно Dead by Daylight; в других программах клавиши остаются доступными."] =
+            "Keys are registered via a Windows low-level keyboard hook (WH_KEYBOARD_LL) — " +
+            "a system feature, not an interception. They fire only while Dead by Daylight is " +
+            "the active window; in other apps the keys stay available.",
+        ["Клавиши регистрируются через системный механизм RegisterHotKey — это функция Windows. " +
+         "Они срабатывают в любой активной программе, поэтому такие сочетания могут " +
+         "конфликтовать с другими приложениями."] =
+            "Keys are registered via the system RegisterHotKey mechanism — a Windows feature. " +
+            "They fire in whichever app is active, so such combos may conflict with other programs.",
         ["Скрывать панель от записи (OBS, стрим)"] = "Hide overlay from capture (OBS, stream)",
         ["Очищать снимок после показа (для повторного показа — снова F4)"] =
             "Clear snapshot after showing (press F4 again to re-show)",
