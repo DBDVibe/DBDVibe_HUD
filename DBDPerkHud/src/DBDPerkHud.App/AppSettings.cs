@@ -8,6 +8,12 @@ public sealed class AppSettings
 {
     public string HotkeyShow { get; set; } = "f2";
     public string HotkeyCapture { get; set; } = "f4";
+    /// <summary>
+    /// Режим регистрации горячих клавиш:
+    /// "global" — RegisterHotKey перехватывает клавиши во всей системе (по умолчанию, как раньше);
+    /// "game" — низкоуровневый крючок срабатывает только когда активна игра (F2/F4 не заняты в других приложениях).
+    /// </summary>
+    public string HotkeyMode { get; set; } = "global";
     /// <summary>Язык интерфейса: "ru" или "en".</summary>
     public string Language { get; set; } = "ru";
     /// <summary>Запускать приложение свёрнутым в трей (без окна настроек).</summary>

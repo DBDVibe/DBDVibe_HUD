@@ -32,6 +32,7 @@ public partial class MainForm : Form
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
+    private LowLevelKeyboardHook? _llHook;
     private readonly OverlayWindow _overlay = new();
     private readonly System.Windows.Forms.Timer _showTimeout = new();
     private readonly System.Windows.Forms.Timer _animTimer = new();
@@ -134,7 +135,7 @@ public partial class MainForm : Form
         // и старый handle становится невалидным → RegisterHotKey падает с ERROR_INVALID_WINDOW_HANDLE (1400).
         CreateControl();
         _hotKeys = new HotKeyManager(Handle);
-        RegisterAllHotKeys();
+        ApplyHotkeyMode(initial: true);
 
         // Автоскрытие панели после показа (F2) через заданную паузу (с обратной анимацией).
         _showTimeout.Interval = _settings.ShowDurationMs > 0 ? _settings.ShowDurationMs : 5000;
@@ -375,6 +376,66 @@ public partial class MainForm : Form
             return;
         string pretty = string.IsNullOrWhiteSpace(combo) ? Loc.T("(пустая)") : combo.ToUpperInvariant();
         list.Add(Loc.F("Хоткей {0} ({1}) занят другой программой — откройте Настройки и смените.", label, pretty));
+    }
+
+    /// <summary>
+    /// Применяет режим регистрации хоткеев.
+    /// "global" — RegisterHotKey (клавиши перехватываются во всей системе; могут заниматься у других приложений).
+    /// "game" — низкоуровневый крючок, срабатывает только когда активна игра (список процессов-«игр»);
+    ///          в остальных приложениях F2/F4 остаются свободными.
+    /// </summary>
+    private void ApplyHotkeyMode(bool initial = false)
+    {
+        _hotKeys.UnregisterAll();
+        _llHook?.Dispose();
+        _llHook = null;
+
+        if (string.Equals(_settings.HotkeyMode, "game", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                _llHook = new LowLevelKeyboardHook
+                {
+                    GetAllowedProcesses = () => GameProcessNames(),
+                };
+                _llHook.KeyPressed += OnLowLevelKeyPressed;
+            }
+            catch (Exception)
+            {
+                // Крючок не поднялся — откатываемся на глобальные хоткеи, чтобы не оставить без управления.
+                _settings.HotkeyMode = "global";
+                _settings.Save();
+                _llHook = null;
+            }
+        }
+
+        if (_llHook == null)
+            RegisterAllHotKeys();
+    }
+
+    /// <summary>Список имён процессов, в которых должен срабатывать game-режим (без .exe).</summary>
+    private IReadOnlyCollection<string> GameProcessNames()
+    {
+        // По умолчанию — сама игра Dead by Daylight. Пользователь может расширить через настройки (не реализовано).
+        return new[] { "DeadByDaylight", "DeadByDaylight-Win64-Shipping" };
+    }
+
+    /// <summary>Обработчик клавиш из низкоуровневого крючка (game-режим).</summary>
+    private void OnLowLevelKeyPressed(uint vkCode)
+    {
+        try
+        {
+            uint capVk = HotKeyManager.Parse(_settings.HotkeyCapture)?.Vk ?? 0;
+            uint showVk = HotKeyManager.Parse(_settings.HotkeyShow)?.Vk ?? 0;
+            if (vkCode == capVk)
+                BeginInvoke(CaptureSnapshot);
+            else if (vkCode == showVk)
+                BeginInvoke(ShowSnapshot);
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
     }
 
     protected override void WndProc(ref Message m)
@@ -1452,7 +1513,34 @@ public partial class MainForm : Form
                 PlayStartupSound();
         };
 
-        var card = Card(5, 30, 30, 30);
+        // Режим перехвата хоткеев: во всей системе (по умолчанию) или только когда активна игра.
+        var modeLabel = LabelCell(Loc.T("Перехват клавиш:"));
+        var mode = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            Width = 260,
+            Height = 30,
+            ForeColor = Theme.Text,
+            BackColor = Theme.InputBg,
+            Font = Theme.Small,
+            Margin = new Padding(0, 2, 0, 2),
+        };
+        mode.Items.Add(Loc.T("Во всей системе (F2/F4 занимаются всегда)"));
+        mode.Items.Add(Loc.T("Только в игре (в других приложениях клавиши свободны)"));
+        mode.SelectedIndex = string.Equals(_settings.HotkeyMode, "game", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        mode.SelectedIndexChanged += (_, _) =>
+        {
+            bool isGame = mode.SelectedIndex == 1;
+            string next = isGame ? "game" : "global";
+            if (string.Equals(next, _settings.HotkeyMode, StringComparison.OrdinalIgnoreCase))
+                return;
+            _settings.HotkeyMode = next;
+            _settings.Save();
+            ApplyHotkeyMode();
+        };
+
+        var card = Card(7, 30, 30, 30);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
@@ -1463,6 +1551,8 @@ public partial class MainForm : Form
         card.SetColumnSpan(_chkShowLogo, 2);
         card.Controls.Add(_chkStartupSound, 0, 4);
         card.SetColumnSpan(_chkStartupSound, 2);
+        card.Controls.Add(modeLabel, 0, 5);
+        card.Controls.Add(mode, 1, 5);
         return card;
     }
 
@@ -1537,6 +1627,7 @@ public partial class MainForm : Form
         Loc.Lang = "ru";
         _settings.HotkeyCapture = "f4";
         _settings.HotkeyShow = "f2";
+        _settings.HotkeyMode = "global";
         _settings.StartMinimized = false;
         _settings.HideFromCapture = false;
         _settings.AutoClearBuffer = false;
@@ -1651,7 +1742,7 @@ public partial class MainForm : Form
         }
         finally
         {
-            RegisterAllHotKeys();
+            ApplyHotkeyMode();
         }
     }
 
@@ -1666,15 +1757,16 @@ public partial class MainForm : Form
         // Язык мог измениться — пересобираем меню трея.
         FillTrayMenu();
 
-        // Перерегистрация хоткеев: старые снимаем, новые пытаемся занять.
-        _hotKeys.UnregisterAll();
-        RegisterAllHotKeys();
+        // Перерегистрация хоткеев по текущему режиму (global/game).
+        ApplyHotkeyMode();
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            _llHook?.Dispose();
+            _llHook = null;
             _tray.Dispose();
             _trayMenu.Dispose();
             _hotKeys.Dispose();

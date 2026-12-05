@@ -43,6 +43,11 @@ public static class Loc
         ["Русский"] = "Russian",
         ["Поведение"] = "Behavior",
         ["Запускать свёрнутым в трей"] = "Start minimized to tray",
+        ["Перехват клавиш:"] = "Hotkey capture mode:",
+        ["Во всей системе (F2/F4 занимаются всегда)"] =
+            "System-wide (F2/F4 are always captured)",
+        ["Только в игре (в других приложениях клавиши свободны)"] =
+            "In game only (keys stay free in other apps)",
         ["Скрывать панель от записи (OBS, стрим)"] = "Hide overlay from capture (OBS, stream)",
         ["Очищать снимок после показа (для повторного показа — снова F4)"] =
             "Clear snapshot after showing (press F4 again to re-show)",
