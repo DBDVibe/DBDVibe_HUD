@@ -1513,25 +1513,26 @@ public partial class MainForm : Form
                 PlayStartupSound();
         };
 
-        // Режим перехвата хоткеев: во всей системе (по умолчанию) или только когда активна игра.
+        // Режим перехвата хоткеев: только в игре (по умолчанию, хук к процессу DBD)
+        // или во всей системе (классический RegisterHotKey).
         var modeLabel = LabelCell(Loc.T("Перехват клавиш:"));
         var mode = new ComboBox
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,
-            Width = 260,
             Height = 30,
             ForeColor = Theme.Text,
             BackColor = Theme.InputBg,
             Font = Theme.Small,
             Margin = new Padding(0, 2, 0, 2),
         };
+        // Первый пункт — «Только в игре» (по умолчанию), второй — «Во всей системе».
+        mode.Items.Add(Loc.T("Только в игре (F2/F4 свободны в других приложениях)"));
         mode.Items.Add(Loc.T("Во всей системе (F2/F4 занимаются всегда)"));
-        mode.Items.Add(Loc.T("Только в игре (в других приложениях клавиши свободны)"));
-        mode.SelectedIndex = string.Equals(_settings.HotkeyMode, "game", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        mode.SelectedIndex = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         mode.SelectedIndexChanged += (_, _) =>
         {
-            bool isGame = mode.SelectedIndex == 1;
+            bool isGame = mode.SelectedIndex == 0;
             string next = isGame ? "game" : "global";
             if (string.Equals(next, _settings.HotkeyMode, StringComparison.OrdinalIgnoreCase))
                 return;
@@ -1539,8 +1540,22 @@ public partial class MainForm : Form
             _settings.Save();
             ApplyHotkeyMode();
         };
+        var modeInput = InputCell(mode);
 
-        var card = Card(7, 30, 30, 30);
+        var modeHint = new Label
+        {
+            Text = Loc.T(
+                "«Только в игре»: клавиши срабатывают, пока активно окно Dead by Daylight — в других программах они свободны.\n" +
+                "«Во всей системе»: клавиши перехватываются везде (могут конфликтовать с другими программами)."),
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(0, 2, 0, 6),
+        };
+
+        var card = Card(8, 30, 30, 30);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
@@ -1552,7 +1567,9 @@ public partial class MainForm : Form
         card.Controls.Add(_chkStartupSound, 0, 4);
         card.SetColumnSpan(_chkStartupSound, 2);
         card.Controls.Add(modeLabel, 0, 5);
-        card.Controls.Add(mode, 1, 5);
+        card.Controls.Add(modeInput, 1, 5);
+        card.Controls.Add(modeHint, 0, 6);
+        card.SetColumnSpan(modeHint, 2);
         return card;
     }
 

@@ -44,10 +44,14 @@ public static class Loc
         ["Поведение"] = "Behavior",
         ["Запускать свёрнутым в трей"] = "Start minimized to tray",
         ["Перехват клавиш:"] = "Hotkey capture mode:",
+        ["Только в игре (F2/F4 свободны в других приложениях)"] =
+            "In game only (F2/F4 stay free in other apps)",
         ["Во всей системе (F2/F4 занимаются всегда)"] =
             "System-wide (F2/F4 are always captured)",
-        ["Только в игре (в других приложениях клавиши свободны)"] =
-            "In game only (keys stay free in other apps)",
+        ["«Только в игре»: клавиши срабатывают, пока активно окно Dead by Daylight — в других программах они свободны.\n" +
+         "«Во всей системе»: клавиши перехватываются везде (могут конфликтовать с другими программами)."] =
+            "«In game only»: keys work while Dead by Daylight is the active window — they stay free in other apps.\n" +
+            "«System-wide»: keys are captured everywhere (may conflict with other programs).",
         ["Скрывать панель от записи (OBS, стрим)"] = "Hide overlay from capture (OBS, stream)",
         ["Очищать снимок после показа (для повторного показа — снова F4)"] =
             "Clear snapshot after showing (press F4 again to re-show)",
