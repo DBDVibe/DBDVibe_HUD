@@ -142,9 +142,9 @@ public partial class MainForm : Form
 
     /// <summary>Проигрывает встроенный mp3 — звук запуска, не блокируя UI.</summary>
     /// <remarks>
-    /// Ресурс крошечный (~48 КБ), декодируется один раз в фоновом STA-потоке и
-    /// поток завершается сразу по окончании аудио (MediaEnded), без удержания.
-    /// Громкость снижена до 50% (Volume = 0.5).
+    /// WPF MediaPlayer без диспетчера окна часто не открывает медиа (MediaOpened не срабатывает),
+    /// поэтому используем WMPlayer.OCX (встроенный в Windows WMP) с громкостью 50%.
+    /// Ресурс крошечный (~48 КБ), играет ~2 секунды в фоновом STA-потоке.
     /// </remarks>
     private void PlayStartupSound()
     {
@@ -157,22 +157,33 @@ public partial class MainForm : Form
             string tmp = Path.Combine(Path.GetTempPath(), "DBDPerkHud_startup.mp3");
             using (var file = File.Create(tmp))
                 stream.CopyTo(file);
-            // WPF MediaPlayer требует STA-поток; создаём отдельный поток и играем оттуда.
             var t = new Thread(() =>
             {
                 try
                 {
-                    var player = new System.Windows.Media.MediaPlayer();
-                    using var ended = new System.Threading.ManualResetEvent(false);
-                    player.MediaEnded += (_, _) => ended.Set();
-                    player.Open(new Uri(tmp));
-                    // Volume после Open — иначе WPF сбрасывает громкость при открытии медиа.
-                    player.Volume = 0.5;
-                    player.Play();
-                    // ждём окончания (не дольше 5 сек на случай сбоя декодера)
-                    ended.WaitOne(5000);
-                    player.Stop();
-                    player.Close();
+                    Type? tCom = Type.GetTypeFromProgID("WMPlayer.OCX");
+                    if (tCom == null)
+                        return;
+                    object? obj = System.Activator.CreateInstance(tCom);
+                    if (obj == null)
+                        return;
+                    dynamic wmp = obj;
+                    try
+                    {
+                        wmp.settings.volume = 50; // 50% громкости
+                        var media = wmp.newMedia(tmp);
+                        wmp.currentPlaylist.appendItem(media);
+                        wmp.controls.play();
+                        // держим поток максимум 5 сек (длительность звука ~2 сек)
+                        var stopAt = DateTime.Now.AddSeconds(5);
+                        while (DateTime.Now < stopAt && wmp.playState != 1) // 1 = stopped
+                            Thread.Sleep(100);
+                        wmp.controls.stop();
+                    }
+                    finally
+                    {
+                        System.Runtime.InteropServices.Marshal.FinalReleaseComObject(wmp);
+                    }
                 }
                 catch (Exception)
                 {
