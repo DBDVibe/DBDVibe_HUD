@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\logo.png" />
+    <EmbeddedResource Include="Resources\startup.mp3" />
   </ItemGroup>
 
 </Project>

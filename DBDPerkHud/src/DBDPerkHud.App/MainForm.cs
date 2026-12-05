@@ -113,6 +113,7 @@ public partial class MainForm : Form
         // Главное окно — единственный экран программы: вся вёрстка бывших «Настроек»
         // (логотип, хоткеи, язык, поведение) живёт прямо здесь.
         BuildMainUi();
+        ResizeToContent(); // подгоняем размер под контент ещё до первого показа
 
         RegisterAllHotKeys();
 
@@ -138,22 +139,27 @@ public partial class MainForm : Form
             ShowStartupSplash();
     }
 
-    /// <summary>Короткий приятный двухтоновый сигнал (мягкий «дзынь»), не блокирует UI.</summary>
+    /// <summary>Проигрывает встроенный mp3 — звук запуска, не блокируя UI.</summary>
     private void PlayStartupSound()
     {
         try
         {
+            var asm = typeof(MainForm).Assembly;
+            using var stream = asm.GetManifestResourceStream("DBDPerkHud.App.Resources.startup.mp3");
+            if (stream == null)
+                return;
+            string tmp = Path.Combine(Path.GetTempPath(), "DBDPerkHud_startup.mp3");
+            using (var file = File.Create(tmp))
+                stream.CopyTo(file);
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    using var wav = BuildStartupWav();
-                    using var player = new System.Media.SoundPlayer(wav);
-                    player.PlaySync();
+                    PlayMci(tmp);
                 }
                 catch (Exception)
                 {
-                    // звук — не критичен
+                    // звук не критичен
                 }
             });
         }
@@ -163,53 +169,18 @@ public partial class MainForm : Form
         }
     }
 
-    /// <summary>Синтезирует мягкий «динь-дон» (D5 → G5) с плавным затуханием как WAV в памяти.</summary>
-    private static Stream BuildStartupWav()
+    [System.Runtime.InteropServices.DllImport("winmm.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int mciSendString(string command, System.Text.StringBuilder? returnString, int returnLength, IntPtr hwndCallback);
+
+    /// <summary>MCI-проигрывание файла (одноразово, асинхронно, без зависимостей).</summary>
+    private static void PlayMci(string path)
     {
-        int sampleRate = 44100;
-        var ms = new MemoryStream();
-        using (var writer = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
-        {
-            var data = new List<byte>(sampleRate * 2);
-            void EmitTone(double freq, double seconds, double amp)
-            {
-                double attack = 0.015;                 // мягкий вход, без клика
-                double decay = 3.2;                    // плавное затухание (ниже — дольше гудит)
-                int total = (int)(sampleRate * seconds);
-                for (int i = 0; i < total; i++)
-                {
-                    double t = i / (double)sampleRate;
-                    double env = t < attack ? t / attack : Math.Exp(-(t - attack) * decay);
-                    double v = Math.Sin(2 * Math.PI * freq * t) * env * amp;
-                    short s = (short)(Math.Clamp(v, -1.0, 1.0) * short.MaxValue);
-                    data.Add((byte)(s & 0xFF));
-                    data.Add((byte)((s >> 8) & 0xFF));
-                }
-            }
-
-            // «динь» — D5, затем «дон» — G5 (на октаву ниже тёплый), тихий и мягкий
-            EmitTone(587.33, 0.45, 0.20);
-            EmitTone(392.00, 0.70, 0.16);
-
-            int dataLen = data.Count;
-            // WAV header (PCM 16-bit mono)
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-            writer.Write(36 + dataLen);
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
-            writer.Write(16);
-            writer.Write((short)1);          // PCM
-            writer.Write((short)1);          // mono
-            writer.Write(sampleRate);
-            writer.Write(sampleRate * 2);    // byte rate
-            writer.Write((short)2);          // block align
-            writer.Write((short)16);         // bits
-            writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
-            writer.Write(dataLen);
-            writer.Write(data.ToArray());
-        }
-        ms.Position = 0;
-        return ms;
+        const string alias = "dbdperkstartup";
+        var sb = new System.Text.StringBuilder(256);
+        mciSendString("close " + alias, null!, 0, IntPtr.Zero);
+        mciSendString("open \"" + path + "\" type mpegvideo alias " + alias, null!, 0, IntPtr.Zero);
+        mciSendString("play " + alias + " wait", sb, sb.Capacity, IntPtr.Zero);
+        mciSendString("close " + alias, null!, 0, IntPtr.Zero);
     }
 
     /// <summary>
@@ -289,6 +260,7 @@ public partial class MainForm : Form
     {
         if (IsDisposed)
             return;
+        ResizeToContent();
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -1116,6 +1088,38 @@ public partial class MainForm : Form
         root.Controls.Add(BuildFooter(), 0, 4);
         scrollHost.Controls.Add(root);
         Controls.Add(scrollHost);
+        _mainScrollHost = scrollHost;
+        _mainRoot = root;
+    }
+
+    /// <summary>Контейнер главного окна и его внутренняя таблица (для авто-подгонки высоты).</summary>
+    private Panel? _mainScrollHost;
+    private TableLayoutPanel? _mainRoot;
+
+    /// <summary>
+    /// Подгоняет высоту окна под контент: если содержимое ниже текущего размера — окно сжимается,
+    /// если выше — оставляем как есть (появится скролл). Убирает пустоту под кнопками.
+    /// </summary>
+    private void ResizeToContent()
+    {
+        try
+        {
+            if (_mainRoot == null)
+                return;
+            int content = _mainRoot.Height + 40; // паддинг окна + небольшой запас
+            int maxH = 980;
+            int target = Math.Clamp(content, 520, maxH);
+            // FixedSingle: меняем размеры через ClientSize.
+            if (Math.Abs(ClientSize.Height - target) > 4)
+            {
+                ClientSize = new Size(ClientSize.Width, target);
+                PerformLayout();
+            }
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
     }
 
     /// <summary>Логотип по центру и краткое описание программы (инжекты не используются).</summary>
@@ -1569,6 +1573,7 @@ public partial class MainForm : Form
     {
         Controls.Clear();
         BuildMainUi();
+        ResizeToContent();
     }
 
     private void OpenLayoutEditor()
