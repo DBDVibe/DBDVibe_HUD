@@ -86,7 +86,6 @@ public partial class MainForm : Form
     public MainForm(EventWaitHandle showSignal)
     {
         InitializeComponent();
-        _hotKeys = new HotKeyManager(Handle);
         // Иконка окна: заголовок, панель задач, ALT+Tab, а также аудио-микшер Windows
         // (он берёт иконку через WM_SETICON, обычного Icon иногда не хватает).
         Icon = LoadIconFromLogo();
@@ -130,6 +129,11 @@ public partial class MainForm : Form
         BuildMainUi();
         ResizeToContent(); // подгоняем размер под контент ещё до первого показа
 
+        // Хоткеи регистрируем ТОЛЬКО после того, как handle окна гарантированно стабилен:
+        // обращение к Handle до полной инициализации (или смена Icon) пересоздаёт окно,
+        // и старый handle становится невалидным → RegisterHotKey падает с ERROR_INVALID_WINDOW_HANDLE (1400).
+        CreateControl();
+        _hotKeys = new HotKeyManager(Handle);
         RegisterAllHotKeys();
 
         // Автоскрытие панели после показа (F2) через заданную паузу (с обратной анимацией).
