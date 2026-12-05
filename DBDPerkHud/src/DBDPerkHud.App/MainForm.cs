@@ -87,7 +87,20 @@ public partial class MainForm : Form
     {
         InitializeComponent();
         _hotKeys = new HotKeyManager(Handle);
-        Icon = LoadIconFromLogo(); // иконка окна: заголовок, панель задач, ALT+Tab
+        // Иконка окна: заголовок, панель задач, ALT+Tab, а также аудио-микшер Windows
+        // (он берёт иконку через WM_SETICON, обычного Icon иногда не хватает).
+        Icon = LoadIconFromLogo();
+        using (var ico16 = new Icon(Icon, 16, 16))
+        using (var ico32 = new Icon(Icon, 32, 32))
+        {
+            SendMessage(Handle, WM_SETICON, 0, ico16.Handle); // ICON_SMALL
+            SendMessage(Handle, WM_SETICON, 1, ico32.Handle); // ICON_BIG
+            // Иконка класса окна — именно её видит аудио-микшер Windows.
+            IntPtr cls = GetClassLongPtr(Handle, GCLP_HICONSM);
+            if (cls == IntPtr.Zero)
+                SetClassLongPtr(Handle, GCLP_HICONSM, ico16.Handle);
+            SetClassLongPtr(Handle, GCLP_HICON, ico32.Handle);
+        }
 
         _showSignalThread = new Thread(() =>
         {
@@ -1229,6 +1242,19 @@ public partial class MainForm : Form
 
     [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private const int WM_SETICON = 0x0080;
+    private const int GCLP_HICONSM = -34;
+    private const int GCLP_HICON = -14;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, IntPtr lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetClassLongPtr", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+    private static extern IntPtr GetClassLongPtr(IntPtr hWnd, int nIndex);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetClassLongPtr", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
+    private static extern IntPtr SetClassLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
     private Control BuildCaptureCard()
     {
