@@ -162,10 +162,12 @@ public partial class MainForm : Form
             {
                 try
                 {
-                    var player = new System.Windows.Media.MediaPlayer { Volume = 0.5 };
+                    var player = new System.Windows.Media.MediaPlayer();
                     using var ended = new System.Threading.ManualResetEvent(false);
                     player.MediaEnded += (_, _) => ended.Set();
                     player.Open(new Uri(tmp));
+                    // Volume после Open — иначе WPF сбрасывает громкость при открытии медиа.
+                    player.Volume = 0.5;
                     player.Play();
                     // ждём окончания (не дольше 5 сек на случай сбоя декодера)
                     ended.WaitOne(5000);
