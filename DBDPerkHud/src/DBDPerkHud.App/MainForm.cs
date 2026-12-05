@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using System.Runtime.InteropServices;
 using DBDPerkHud.Core.Capture;
 using DBDPerkHud.Core.HotKeys;
@@ -151,36 +152,32 @@ public partial class MainForm : Form
             string tmp = Path.Combine(Path.GetTempPath(), "DBDPerkHud_startup.mp3");
             using (var file = File.Create(tmp))
                 stream.CopyTo(file);
-            ThreadPool.QueueUserWorkItem(_ =>
+            // WPF MediaPlayer требует STA-поток; создаём отдельный поток и играем оттуда.
+            var t = new Thread(() =>
             {
                 try
                 {
-                    PlayMci(tmp);
+                    var player = new System.Windows.Media.MediaPlayer();
+                    player.Open(new Uri(tmp));
+                    player.Play();
+                    // держим поток, пока играет (максимум ~5 сек)
+                    Thread.Sleep(5000);
+                    player.Stop();
+                    player.Close();
                 }
                 catch (Exception)
                 {
                     // звук не критичен
                 }
-            });
+            })
+            { IsBackground = true };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
         }
         catch (Exception)
         {
             // не критично
         }
-    }
-
-    [System.Runtime.InteropServices.DllImport("winmm.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-    private static extern int mciSendString(string command, System.Text.StringBuilder? returnString, int returnLength, IntPtr hwndCallback);
-
-    /// <summary>MCI-проигрывание файла (одноразово, асинхронно, без зависимостей).</summary>
-    private static void PlayMci(string path)
-    {
-        const string alias = "dbdperkstartup";
-        var sb = new System.Text.StringBuilder(256);
-        mciSendString("close " + alias, null!, 0, IntPtr.Zero);
-        mciSendString("open \"" + path + "\" type mpegvideo alias " + alias, null!, 0, IntPtr.Zero);
-        mciSendString("play " + alias + " wait", sb, sb.Capacity, IntPtr.Zero);
-        mciSendString("close " + alias, null!, 0, IntPtr.Zero);
     }
 
     /// <summary>
