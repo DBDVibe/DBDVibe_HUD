@@ -87,6 +87,7 @@ public partial class MainForm : Form
     {
         InitializeComponent();
         _hotKeys = new HotKeyManager(Handle);
+        Icon = LoadIconFromLogo(); // иконка окна: заголовок, панель задач, ALT+Tab
 
         _showSignalThread = new Thread(() =>
         {
@@ -190,7 +191,7 @@ public partial class MainForm : Form
         int rc = mciSendString("open \"" + path + "\" type mpegvideo alias " + alias, sb, sb.Capacity, IntPtr.Zero);
         if (rc != 0)
             return;
-        mciSendString("setaudio " + alias + " volume to 500", null!, 0, IntPtr.Zero); // 50%
+        mciSendString("setaudio " + alias + " volume to 300", null!, 0, IntPtr.Zero); // 30% — заметно тише
         mciSendString("play " + alias + " wait", sb, sb.Capacity, IntPtr.Zero);       // до конца
         mciSendString("close " + alias, null!, 0, IntPtr.Zero);
     }
@@ -1198,9 +1199,20 @@ public partial class MainForm : Form
         return new Bitmap(1, 1);
     }
 
-    /// <summary>Иконка трея — тот же логотип, что и в окне (16×16).</summary>
+    /// <summary>Иконка трея и окна — встроенный app.ico (многоразмерный, чёткий в панели задач).</summary>
     private static Icon LoadIconFromLogo()
     {
+        try
+        {
+            using var s = typeof(MainForm).Assembly
+                .GetManifestResourceStream("DBDPerkHud.App.Resources.app.ico");
+            if (s != null)
+                return new Icon(s);
+        }
+        catch (Exception)
+        {
+            // fallback ниже
+        }
         using var bmp = new Bitmap(LoadLogo(), 16, 16);
         IntPtr hIcon = bmp.GetHicon();
         try

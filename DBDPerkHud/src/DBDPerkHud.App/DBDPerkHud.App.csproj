@@ -12,6 +12,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>DBDPerkHud</AssemblyName>
     <RootNamespace>DBDPerkHud.App</RootNamespace>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -22,6 +23,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\logo.png" />
     <EmbeddedResource Include="Resources\startup.mp3" />
+    <EmbeddedResource Include="Resources\app.ico" />
   </ItemGroup>
 
 </Project>
