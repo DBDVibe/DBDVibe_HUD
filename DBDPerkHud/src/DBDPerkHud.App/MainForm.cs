@@ -142,9 +142,9 @@ public partial class MainForm : Form
 
     /// <summary>Проигрывает встроенный mp3 — звук запуска, не блокируя UI.</summary>
     /// <remarks>
-    /// WPF MediaPlayer без диспетчера окна часто не открывает медиа (MediaOpened не срабатывает),
-    /// поэтому используем WMPlayer.OCX (встроенный в Windows WMP) с громкостью 50%.
-    /// Ресурс крошечный (~48 КБ), играет ~2 секунды в фоновом STA-потоке.
+    /// Воспроизводим через MCI (winmm) в STA-потоке: MCI на MTA не открывает mpegvideo
+    /// (rc 263/266), на STA — открывает и поддерживает setaudio volume (50% — вдвое тише).
+    /// WPF MediaPlayer и WMP COM в фоновом потоке ненадёжны/молчат без окна.
     /// </remarks>
     private void PlayStartupSound()
     {
@@ -161,29 +161,7 @@ public partial class MainForm : Form
             {
                 try
                 {
-                    Type? tCom = Type.GetTypeFromProgID("WMPlayer.OCX");
-                    if (tCom == null)
-                        return;
-                    object? obj = System.Activator.CreateInstance(tCom);
-                    if (obj == null)
-                        return;
-                    dynamic wmp = obj;
-                    try
-                    {
-                        wmp.settings.volume = 50; // 50% громкости
-                        var media = wmp.newMedia(tmp);
-                        wmp.currentPlaylist.appendItem(media);
-                        wmp.controls.play();
-                        // держим поток максимум 5 сек (длительность звука ~2 сек)
-                        var stopAt = DateTime.Now.AddSeconds(5);
-                        while (DateTime.Now < stopAt && wmp.playState != 1) // 1 = stopped
-                            Thread.Sleep(100);
-                        wmp.controls.stop();
-                    }
-                    finally
-                    {
-                        System.Runtime.InteropServices.Marshal.FinalReleaseComObject(wmp);
-                    }
+                    PlayMciQuiet(tmp);
                 }
                 catch (Exception)
                 {
@@ -198,6 +176,23 @@ public partial class MainForm : Form
         {
             // не критично
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("winmm.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int mciSendString(string command, System.Text.StringBuilder? returnString, int returnLength, IntPtr hwndCallback);
+
+    /// <summary>MCI-проигрывание mp3 тихо (50%), блокирует поток до конца звука или 5 сек.</summary>
+    private static void PlayMciQuiet(string path)
+    {
+        const string alias = "dbdstartup";
+        var sb = new System.Text.StringBuilder(512);
+        mciSendString("close " + alias, null!, 0, IntPtr.Zero);
+        int rc = mciSendString("open \"" + path + "\" type mpegvideo alias " + alias, sb, sb.Capacity, IntPtr.Zero);
+        if (rc != 0)
+            return;
+        mciSendString("setaudio " + alias + " volume to 500", null!, 0, IntPtr.Zero); // 50%
+        mciSendString("play " + alias + " wait", sb, sb.Capacity, IntPtr.Zero);       // до конца
+        mciSendString("close " + alias, null!, 0, IntPtr.Zero);
     }
 
     /// <summary>
@@ -1405,7 +1400,15 @@ public partial class MainForm : Form
         _hideFromCapture.CheckedChanged += (_, _) => { _settings.HideFromCapture = _hideFromCapture.Checked; _settings.Save(); ApplySettings(); };
         _autoClearBuffer.CheckedChanged += (_, _) => { _settings.AutoClearBuffer = _autoClearBuffer.Checked; _settings.Save(); };
         _chkShowLogo.CheckedChanged += (_, _) => { _settings.ShowStartupLogo = _chkShowLogo.Checked; _settings.Save(); };
-        _chkStartupSound.CheckedChanged += (_, _) => { _settings.StartupSound = _chkStartupSound.Checked; _settings.Save(); };
+        _chkStartupSound.CheckedChanged += (_, _) =>
+        {
+            bool was = _settings.StartupSound;
+            _settings.StartupSound = _chkStartupSound.Checked;
+            _settings.Save();
+            // При установке галочки (была снята) сразу проигрываем звук — проверка/справка.
+            if (!was && _chkStartupSound.Checked)
+                PlayStartupSound();
+        };
 
         var card = Card(5, 30, 30, 30);
         card.Controls.Add(_startMinimized, 0, 0);
