@@ -12,7 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\DBDPerkHud.Core\DBDPerkHud.Core.csproj" />
+    <ProjectReference Include="..\..\src\DBDVibeHud.Core\DBDVibeHud.Core.csproj" />
   </ItemGroup>
 
 </Project>

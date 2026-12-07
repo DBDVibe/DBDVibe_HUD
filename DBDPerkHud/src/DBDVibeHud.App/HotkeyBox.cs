@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 /// <summary>
 /// Поле горячей клавиши: показывает читаемую комбинацию («F4», «Ctrl + Shift + F2»).

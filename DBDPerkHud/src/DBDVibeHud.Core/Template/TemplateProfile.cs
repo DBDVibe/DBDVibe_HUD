@@ -1,4 +1,4 @@
-namespace DBDPerkHud.Core.Template;
+namespace DBDVibeHud.Core.Template;
 
 /// <summary>
 /// Шаблон вырезки полосы scoreboard (эталон 2560×1440 — см. docs/LAYOUT_SPEC.md).

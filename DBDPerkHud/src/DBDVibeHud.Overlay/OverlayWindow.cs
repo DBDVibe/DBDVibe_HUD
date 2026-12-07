@@ -1,8 +1,8 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
-using DBDPerkHud.Core.Interop;
+using DBDVibeHud.Core.Interop;
 
-namespace DBDPerkHud.Overlay;
+namespace DBDVibeHud.Overlay;
 
 /// <summary>
 /// Прозрачное click-through окно поверх игры. Создаётся в отдельном потоке с собственным
@@ -122,7 +122,7 @@ public sealed class OverlayWindow : IDisposable
         {
             lpfnWndProc = fn,
             hInstance = hinst,
-            lpszClassName = "DBDPerkHudOverlay",
+            lpszClassName = "DBDVibeHudOverlay",
         };
         var regRet = (ushort)Native.RegisterClass(ref wc);
         if (regRet == 0)
@@ -132,7 +132,7 @@ public sealed class OverlayWindow : IDisposable
         }
 
         int exStyle = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-        IntPtr hwnd = Native.CreateWindowEx(exStyle, "DBDPerkHudOverlay", "DBDPerkHud overlay",
+        IntPtr hwnd = Native.CreateWindowEx(exStyle, "DBDVibeHudOverlay", "DBDVibeHud overlay",
             (uint)WS_POPUP, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, hinst, IntPtr.Zero);
         if (hwnd == IntPtr.Zero)
         {

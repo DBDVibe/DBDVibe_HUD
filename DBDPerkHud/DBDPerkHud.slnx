@@ -1,7 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/DBDPerkHud.App/DBDPerkHud.App.csproj" />
-    <Project Path="src/DBDPerkHud.Core/DBDPerkHud.Core.csproj" />
-    <Project Path="src/DBDPerkHud.Overlay/DBDPerkHud.Overlay.csproj" />
-  </Folder>
-</Solution>

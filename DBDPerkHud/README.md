@@ -1,4 +1,4 @@
-# DBD Perk HUD
+# DBDVibe HUD
 
 Оверлей перков союзников для Dead by Daylight (Windows).
 
@@ -56,23 +56,22 @@
 Требуется .NET 10 SDK (Windows).
 
 ```
-dotnet build DBDPerkHud.slnx -c Release
+dotnet build DBDVibeHud.slnx -c Release
 ```
 
-Результат: `src/DBDPerkHud.App/bin/Release/net10.0-windows/DBDPerkHud.exe`.
+Результат: `src/DBDVibeHud.App/bin/Release/net10.0-windows/DBDVibeHud.exe`.
 
 Portable-сборка (self-contained single file):
 
 ```
-dotnet publish src/DBDPerkHud.App/DBDPerkHud.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+dotnet publish src/DBDVibeHud.App/DBDVibeHud.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
 ## Конфигурация
 
-- `%APPDATA%\DBDPerkHud\config.json` — настройки.
-- `%APPDATA%\DBDPerkHud\profiles.json` — профили калибровки.
-- `%APPDATA%\DBDPerkHud\icons\` — пак иконок (manifest.json + PNG).
-- `%LOCALAPPDATA%\DBDPerkHud\logs\` — логи.
+- `%APPDATA%\DBDVibeHud\config.json` — настройки (при переименовании приложения данные автоматически переносятся из старой папки `DBDPerkHud`).
+- `%APPDATA%\DBDVibeHud\layouts\` — профили раскладки.
+- `%APPDATA%\DBDVibeHud\layout_source.png` — последний снимок для редактора.
 
 ## Горячие клавиши (по умолчанию)
 

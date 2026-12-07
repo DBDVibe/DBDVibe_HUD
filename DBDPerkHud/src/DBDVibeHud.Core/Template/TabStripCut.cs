@@ -1,6 +1,6 @@
-using DBDPerkHud.Core.Template;
+using DBDVibeHud.Core.Template;
 
-namespace DBDPerkHud.Core.Template;
+namespace DBDVibeHud.Core.Template;
 
 /// <summary>
 /// Вырезает из кадра полосы строк scoreboard по шаблону (без распознавания).

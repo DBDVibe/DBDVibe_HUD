@@ -1,7 +1,7 @@
 using System.Text.Json;
-using DBDPerkHud.Core.Calibration;
-using DBDPerkHud.Core.Imaging;
-using DBDPerkHud.Core.Recognition;
+using DBDVibeHud.Core.Calibration;
+using DBDVibeHud.Core.Imaging;
+using DBDVibeHud.Core.Recognition;
 
 namespace EvalHarness;
 
@@ -229,15 +229,15 @@ static class Program
             int cy = grid.Y + (int)(r0 * gh) + (int)(gh * 0.1);
             int cw = Math.Max(1, (int)(gw * 0.8)), chh = Math.Max(1, (int)(gh * 0.8));
             byte[] cell = CropBgra(bgra, w, h, cx, cy, cw, chh);
-            byte[] gray = DBDPerkHud.Core.Imaging.ImageOps.ToGray(cell, cw, chh);
-            float std = DBDPerkHud.Core.Imaging.ImageOps.StdDev(gray);
+            byte[] gray = DBDVibeHud.Core.Imaging.ImageOps.ToGray(cell, cw, chh);
+            float std = DBDVibeHud.Core.Imaging.ImageOps.StdDev(gray);
             Console.WriteLine($"frame={Path.GetFileName(png)} cell({r0},{c0}) size={cw}x{chh} std={std:F1}");
-            var img = DBDPerkHud.Core.Imaging.ImageOps.ResizeGray(gray, cw, chh, 64, 64);
-            img = DBDPerkHud.Core.Imaging.ImageOps.NormalizeContrast(img, 64, 64);
-            ulong hash = DBDPerkHud.Core.Imaging.ImageOps.DHash64(img, 64, 64);
+            var img = DBDVibeHud.Core.Imaging.ImageOps.ResizeGray(gray, cw, chh, 64, 64);
+            img = DBDVibeHud.Core.Imaging.ImageOps.NormalizeContrast(img, 64, 64);
+            ulong hash = DBDVibeHud.Core.Imaging.ImageOps.DHash64(img, 64, 64);
             var scores = gallery.Templates
-                .Select(t => (t.Id.Id, DBDPerkHud.Core.Imaging.ImageOps.Hamming(hash, t.Hash),
-                    DBDPerkHud.Core.Imaging.ImageOps.Ncc(img, t.Gray, 64 * 64)))
+                .Select(t => (t.Id.Id, DBDVibeHud.Core.Imaging.ImageOps.Hamming(hash, t.Hash),
+                    DBDVibeHud.Core.Imaging.ImageOps.Ncc(img, t.Gray, 64 * 64)))
                 .OrderByDescending(x => x.Item3)
                 .Take(3);
             foreach (var s in scores)

@@ -2,12 +2,12 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
-using DBDPerkHud.Core.Capture;
-using DBDPerkHud.Core.HotKeys;
-using DBDPerkHud.Core.Template;
-using DBDPerkHud.Overlay;
+using DBDVibeHud.Core.Capture;
+using DBDVibeHud.Core.HotKeys;
+using DBDVibeHud.Core.Template;
+using DBDVibeHud.Overlay;
 
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 /// <summary>
 /// Главное окно приложения. Живёт в трее. Режим ручной фиксации:
@@ -47,6 +47,15 @@ public partial class MainForm : Form
 
     private readonly HotkeyBox _hotkeyCapture = new();
     private readonly HotkeyBox _hotkeyShow = new();
+    private readonly HotkeyBox _hotkeyMenu = new();
+    // Переключатель режима захвата в карточке «Захват».
+    private Button? _autoModeBtn;
+    private Button? _manualModeBtn;
+    private Control? _captureLabel;
+    private Control? _captureManualRow;
+    private Control? _captureMenuRow;
+    private readonly NumericUpDown _autoDelay = new();
+    private Control? _delayRow;
     private readonly Button _btnRu = new();
     private readonly Button _btnEn = new();
     private readonly CheckBox _startMinimized = new();
@@ -54,6 +63,22 @@ public partial class MainForm : Form
     private readonly CheckBox _autoClearBuffer = new();
     private readonly CheckBox _chkShowLogo = new();
     private readonly CheckBox _chkStartupSound = new();
+    // Растворяющаяся надпись «Изменения сохранены» внизу главного окна.
+    private readonly Label _savedFlash = new();
+    private readonly System.Windows.Forms.Timer _savedFlashTimer = new();
+    private bool _savedFlashVisible;
+    private int _savedFlashFrames;
+    // Автоочистка снимка: если прошло 20 минут с захвата — очищаем буфер и файл.
+    private readonly System.Windows.Forms.Timer _autoClearTimer = new();
+    private DateTime _captureTime;
+    // Автозахват по открытию меню игры (режим «Авто»): Tab вниз → выдержка → снимок.
+    private readonly System.Windows.Forms.Timer _autoCaptureTimer = new();
+    private bool _menuHeld;
+    // Единая всплывающая подсказка для элементов главного окна.
+    private readonly ToolTip _tt = new() { ShowAlways = true, InitialDelay = 150, AutoPopDelay = 20000, ReshowDelay = 100 };
+    // Тексты инструкции под логотипом — обновляются при смене хоткеев.
+    private readonly Label _introLabel = new();
+    private readonly Label _hintLabel = new();
 
     /// <summary>Запускать в трей без показа окна (читает Program.Main до Application.Run).</summary>
     public bool StartInTray => _settings.StartMinimized;
@@ -65,6 +90,11 @@ public partial class MainForm : Form
 
     // Панели текущей анимации: демо-показ из снимка не затирает буфер, собранный по F4.
     private List<(byte[] Bgra, int W, int H, int Player)>? _animPanels;
+
+    // Повторы показа (счётчик из редактора): один вызов F2/▶ проигрывает HUD несколько раз.
+    private List<(byte[] Bgra, int W, int H, int Player)>? _repeatPanels;
+    private int _repeatLeft;
+    private bool _repeatIsDemo;
 
     // Состояние текущей анимации показа/скрытия.
     private sealed class AnimState
@@ -120,7 +150,7 @@ public partial class MainForm : Form
         BuildTray();
         SetupOverlay();
 
-        Text = "DBD Perk HUD";
+        Text = "DBDVibe HUD";
         ShowInTaskbar = true; // системное сворачивание — штатно через панель задач
         WindowState = FormWindowState.Normal;
         _tray.Visible = true;
@@ -128,6 +158,7 @@ public partial class MainForm : Form
         // Главное окно — единственный экран программы: вся вёрстка бывших «Настроек»
         // (логотип, хоткеи, язык, поведение) живёт прямо здесь.
         BuildMainUi();
+        InitSavedFlash();
         ResizeToContent(); // подгоняем размер под контент ещё до первого показа
 
         // Хоткеи регистрируем ТОЛЬКО после того, как handle окна гарантированно стабилен:
@@ -143,6 +174,23 @@ public partial class MainForm : Form
 
         _animTimer.Interval = 16; // ~60 FPS
         _animTimer.Tick += (_, _) => AnimTimerTick();
+
+        // Автоочистка снимка через 20 минут после захвата (если включена настройка).
+        _autoClearTimer.Interval = 20 * 60 * 1000;
+        _autoClearTimer.Tick += (_, _) =>
+        {
+            if (_settings.AutoClearBuffer && _hasSnapshot)
+                ClearSnapshot(deleteFile: true);
+        };
+
+        // Автозахват: меню открыли и держат — через заданную задержку снимаем кадр (таблица успела отрисоваться).
+        _autoCaptureTimer.Interval = Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500);
+        _autoCaptureTimer.Tick += (_, _) =>
+        {
+            _autoCaptureTimer.Stop();
+            if (_menuHeld)
+                CaptureSnapshot();
+        };
 
         // Запуск сразу в трей: окно не показываем — ни мерцания, ни лишней панели задач.
         // Пользователь вернёт окно из трея (клик/двойной клик/повторный запуск).
@@ -170,10 +218,10 @@ public partial class MainForm : Form
         try
         {
             var asm = typeof(MainForm).Assembly;
-            using var stream = asm.GetManifestResourceStream("DBDPerkHud.App.Resources.startup.mp3");
+            using var stream = asm.GetManifestResourceStream("DBDVibeHud.App.Resources.startup.mp3");
             if (stream == null)
                 return;
-            string tmp = Path.Combine(Path.GetTempPath(), "DBDPerkHud_startup.mp3");
+            string tmp = Path.Combine(Path.GetTempPath(), "DBDVibeHud_startup.mp3");
             using (var file = File.Create(tmp))
                 stream.CopyTo(file);
             var t = new Thread(() =>
@@ -318,7 +366,7 @@ public partial class MainForm : Form
 
     private void BuildTray()
     {
-        _tray.Text = "DBD Perk HUD";
+        _tray.Text = "DBDVibe HUD";
         _tray.ContextMenuStrip = _trayMenu;
         _tray.Icon = LoadIconFromLogo();
         _tray.Visible = true;
@@ -329,7 +377,7 @@ public partial class MainForm : Form
                 ShowFromTray();
         };
         FillTrayMenu();
-        _tray.ShowBalloonTip(2000, "DBD Perk HUD",
+        _tray.ShowBalloonTip(2000, "DBDVibe HUD",
             Loc.T("Откройте Tab и нажмите F4 — захват. F2 — показать."), ToolTipIcon.Info);
     }
 
@@ -366,7 +414,7 @@ public partial class MainForm : Form
         AppendHotKeyResult(results, Loc.T("Показать (F2)"), _settings.HotkeyShow,
             _hotKeys.TryRegisterIgnoringMods("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
-            _tray.ShowBalloonTip(4000, "DBD Perk HUD", string.Join("\n", results), ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(4000, "DBDVibe HUD", string.Join("\n", results), ToolTipIcon.Warning);
     }
 
     private static void AppendHotKeyResult(List<string> list, string label, string combo,
@@ -389,8 +437,15 @@ public partial class MainForm : Form
         _hotKeys.UnregisterAll();
         _llHook?.Dispose();
         _llHook = null;
+        _autoCaptureTimer.Stop();
+        _menuHeld = false;
 
-        if (string.Equals(_settings.HotkeyMode, "game", StringComparison.OrdinalIgnoreCase))
+        // Автозахват возможен только через низкоуровневый крючок (Tab в игре — не глобальный хоткей,
+        // регистрировать его как hotkey нельзя: это заняло бы клавишу у игры).
+        bool needHook = IsAutoCapture
+            || string.Equals(_settings.HotkeyMode, "game", StringComparison.OrdinalIgnoreCase);
+
+        if (needHook)
         {
             try
             {
@@ -399,11 +454,13 @@ public partial class MainForm : Form
                     GetAllowedProcesses = () => GameProcessNames(),
                 };
                 _llHook.KeyPressed += OnLowLevelKeyPressed;
+                _llHook.KeyReleased += OnLowLevelKeyReleased;
             }
             catch (Exception)
             {
                 // Крючок не поднялся — откатываемся на глобальные хоткеи, чтобы не оставить без управления.
-                _settings.HotkeyMode = "global";
+                if (!IsAutoCapture)
+                    _settings.HotkeyMode = "global";
                 _settings.Save();
                 _llHook = null;
             }
@@ -411,6 +468,18 @@ public partial class MainForm : Form
 
         if (_llHook == null)
             RegisterAllHotKeys();
+        else if (IsAutoCapture)
+            RegisterShowHotkeyOnly();
+    }
+
+    /// <summary>Режим «Авто»: снимок снимается сам при открытии меню игры.</summary>
+    private bool IsAutoCapture =>
+        string.Equals(_settings.CaptureMode, "auto", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>В авторежиме регистрируем только показ; клавиша захвата не нужна.</summary>
+    private void RegisterShowHotkeyOnly()
+    {
+        // Хук уже перехватывает показ; здесь ничего не регистрируем, чтобы Tab остался игре.
     }
 
     /// <summary>Список имён процессов, в которых должен срабатывать game-режим (без .exe).</summary>
@@ -427,15 +496,59 @@ public partial class MainForm : Form
         {
             uint capVk = HotKeyManager.Parse(_settings.HotkeyCapture)?.Vk ?? 0;
             uint showVk = HotKeyManager.Parse(_settings.HotkeyShow)?.Vk ?? 0;
-            if (vkCode == capVk)
+
+            // Автозахват: меню игры открыли чистой клавишей (Alt+Tab и прочие комбинации игнорируются).
+            if (IsAutoCapture)
+            {
+                uint menuVk = HotKeyManager.Parse(_settings.MenuKey)?.Vk ?? 0;
+                if (menuVk != 0 && vkCode == menuVk && !LowLevelKeyboardHook.AnyModifierDown())
+                {
+                    BeginAutoCapture();
+                }
+            }
+            else if (vkCode == capVk)
+            {
                 BeginInvoke(CaptureSnapshot);
-            else if (vkCode == showVk)
+                return;
+            }
+
+            if (vkCode == showVk)
                 BeginInvoke(ShowSnapshot);
         }
         catch (Exception)
         {
             // не критично
         }
+    }
+
+    /// <summary>Отпускание клавиши: быстрое «чирканье» меню отменяет запланированный автозахват.</summary>
+    private void OnLowLevelKeyReleased(uint vkCode)
+    {
+        try
+        {
+            if (!IsAutoCapture)
+                return;
+            uint menuVk = HotKeyManager.Parse(_settings.MenuKey)?.Vk ?? 0;
+            if (menuVk != 0 && vkCode == menuVk)
+            {
+                _menuHeld = false;
+                _autoCaptureTimer.Stop();
+            }
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+    }
+
+    /// <summary>Меню открыли: ждём выдержку, чтобы таблица успела отрисоваться.</summary>
+    private void BeginAutoCapture()
+    {
+        if (_menuHeld)
+            return; // автоповтор удержания не должен плодить захваты
+        _menuHeld = true;
+        _autoCaptureTimer.Stop();
+        _autoCaptureTimer.Start();
     }
 
     protected override void WndProc(ref Message m)
@@ -469,21 +582,21 @@ public partial class MainForm : Form
             var frame = cap.Grab();
             if (frame == null)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD", Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
+                _tray.ShowBalloonTip(3000, "DBDVibe HUD", Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
                 return;
             }
 
             var panels = BuildPanelsFromFrame(frame, w, h);
             if (panels == null)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                     Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
                     ToolTipIcon.Warning);
                 return;
             }
             if (panels.Count == 0)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                     Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
                     ToolTipIcon.Warning);
                 return;
@@ -496,12 +609,18 @@ public partial class MainForm : Form
                 _hasSnapshot = true;
                 _animPanels = null;
             }
-            _tray.ShowBalloonTip(1500, "DBD Perk HUD", Loc.T("Tab захвачен (F4). F2 — показать."), ToolTipIcon.Info);
+            // Таймер автоочистки: снимок живёт максимум 20 минут после захвата.
+            _captureTime = DateTime.UtcNow;
+            _autoClearTimer.Stop();
+            _autoClearTimer.Start();
+            _tray.ShowBalloonTip(1500, "DBDVibe HUD",
+                IsAutoCapture ? Loc.T("Снимок обновлён.") : Loc.T("Tab захвачен (F4). F2 — показать."),
+                ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("CaptureSnapshot: " + ex);
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD", Loc.T("Ошибка захвата: ") + ex.Message, ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(3000, "DBDVibe HUD", Loc.T("Ошибка захвата: ") + ex.Message, ToolTipIcon.Warning);
         }
     }
 
@@ -616,7 +735,7 @@ public partial class MainForm : Form
         {
             if (!_hasSnapshot || _panels.Count == 0)
             {
-                _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+                _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                     Loc.T("Сначала захватите Tab (F4) с открытым Tab в игре."), ToolTipIcon.Warning);
                 return;
             }
@@ -629,6 +748,19 @@ public partial class MainForm : Form
     /// <summary>Показ набора панелей с анимацией (demo — из снимка редактора, автоскрытие всегда).</summary>
     private void ShowPanels(List<(byte[] Bgra, int W, int H, int Player)> panels, bool demo)
     {
+        // Повторы: один запуск (F2/▶) проигрывает HUD столько раз, сколько задано в редакторе.
+        _repeatPanels = panels;
+        _repeatLeft = Math.Max(1, _settings.Layout.ShowRepeats);
+        _repeatIsDemo = demo;
+        StartShowOnce();
+    }
+
+    /// <summary>Один цикл показа (появление + автоскрытие).</summary>
+    private void StartShowOnce()
+    {
+        var panels = _repeatPanels;
+        if (panels == null || panels.Count == 0)
+            return;
         var rects = BuildRects(panels);
         _animPanels = panels;
         _particleClock = DateTime.UtcNow; // сброс фазы частиц для этого показа
@@ -647,7 +779,27 @@ public partial class MainForm : Form
         // Сразу рисуем первый кадр (при maxShow<=0 длительность 0 → ev=1, панель сразу видна).
         RenderPanelsAtTime(panels, rects, 0.0, hidePhase: false);
         _overlay.SetVisible(true);
-        ScheduleAutoHide(demo);
+        ScheduleAutoHide(_repeatIsDemo);
+    }
+
+    /// <summary>Завершение одного цикла показа: следующий повтор или полный финал.</summary>
+    private void FinishShowCycle()
+    {
+        _animTimer.Stop();
+        _isAnimating = false;
+        _anim = null;
+        _animPanels = null;
+        _overlay.SetVisible(false);
+
+        _repeatLeft--;
+        if (_repeatLeft > 0)
+        {
+            StartShowOnce();
+            return;
+        }
+        _repeatPanels = null;
+        if (_settings.AutoClearBuffer)
+            ClearSnapshot();
     }
 
     /// <summary>Плей в редакторе: демонстрация анимации по сохранённому снимку и областям.</summary>
@@ -658,7 +810,7 @@ public partial class MainForm : Form
             path = _settings.LastLayoutPng;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                 Loc.T("Снимок не найден — сделайте захват или откройте PNG в редакторе."), ToolTipIcon.Warning);
             return;
         }
@@ -666,7 +818,7 @@ public partial class MainForm : Form
         var bgra = LoadBgra(path, out int w, out int h);
         if (bgra == null)
         {
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                 Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
             return;
         }
@@ -674,14 +826,14 @@ public partial class MainForm : Form
         var panels = BuildPanelsFromFrame(bgra, w, h);
         if (panels == null)
         {
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                 Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
                 ToolTipIcon.Warning);
             return;
         }
         if (panels.Count == 0)
         {
-            _tray.ShowBalloonTip(3000, "DBD Perk HUD",
+            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
                 Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
                 ToolTipIcon.Warning);
             return;
@@ -693,7 +845,7 @@ public partial class MainForm : Form
     /// <summary>Снимок, который открывает редактор (полный кадр экрана).</summary>
     private static string SnapshotPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DBDPerkHud", "layout_source.png");
+        "DBDVibeHud", "layout_source.png");
 
     /// <summary>Читает PNG в BGRA (32bpp) для вырезки панелей по снимку.</summary>
     private static byte[]? LoadBgra(string path, out int w, out int h)
@@ -771,7 +923,7 @@ public partial class MainForm : Form
         if (item is KillerIndex or MyIndex)
         {
             var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
-            return (k.AnimShow, k.AnimHide, "top", "top");
+            return (k.AnimShow, k.AnimHide, k.SlideFrom, k.HideSlideFrom);
         }
         var p = _settings.Layout.Panels[item];
         return (p.AnimShow, p.AnimHide, p.SlideFrom, p.HideSlideFrom);
@@ -898,13 +1050,34 @@ public partial class MainForm : Form
             int x = cx - w / 2 + (int)dx;
             int y = rect.Y + (int)dy + (rect.H - h) / 2;
 
-            // Анимация не должна уводить панель за границы основного экрана.
-            var bounds = Screen.PrimaryScreen?.Bounds;
-            if (bounds.HasValue)
+            // Целевой монитор панели (для клампа и виртуального старта слайда).
+            var targetScreen = Screen.FromRectangle(new Rectangle(rect.X, rect.Y, rect.W, rect.H));
+            var tb = targetScreen.Bounds;
+
+            // Слайд (показ/скрытие): старт и уход — виртуально за краем экрана,
+            // а не сдвиг на ширину элемента (иначе у края элемент «стоит» и не выезжает).
+            bool slide = anim == AnimKind.Slide && vis < 0.999f;
+            if (slide)
             {
-                x = Math.Clamp(x, bounds.Value.Left, Math.Max(bounds.Value.Left, bounds.Value.Right - w));
-                y = Math.Clamp(y, bounds.Value.Top, Math.Max(bounds.Value.Top, bounds.Value.Bottom - h));
+                float ev2 = 1f - (1f - vis) * (1f - vis);
+                int finalX = cx - w / 2;
+                int finalY = rect.Y + (rect.H - h) / 2;
+                switch (slideDir)
+                {
+                    case "left": x = (int)Math.Round(tb.Left - w + (finalX - (tb.Left - w)) * ev2); break;
+                    case "right": x = (int)Math.Round(tb.Right + (finalX - tb.Right) * ev2); break;
+                    case "top": y = (int)Math.Round(tb.Top - h + (finalY - (tb.Top - h)) * ev2); break;
+                    case "bottom": y = (int)Math.Round(tb.Bottom + (finalY - tb.Bottom) * ev2); break;
+                }
             }
+
+            // В конечной позиции элемент целиком в кадре; во время слайда может выходить за край.
+            int minX = slide && slideDir == "left" ? tb.Left - w : tb.Left;
+            int maxX = slide && slideDir == "right" ? tb.Right + w : Math.Max(tb.Left, tb.Right - w);
+            int minY = slide && slideDir == "top" ? tb.Top - h : tb.Top;
+            int maxY = slide && slideDir == "bottom" ? tb.Bottom + h : Math.Max(tb.Top, tb.Bottom - h);
+            x = Math.Clamp(x, minX, maxX);
+            y = Math.Clamp(y, minY, maxY);
 
             layers.Add(new OverlayWindow.PanelLayer(p.Bgra, w, h, x, y, _settings.Opacity * alpha));
 
@@ -1040,13 +1213,7 @@ public partial class MainForm : Form
         if (elapsed < max)
             return;
 
-        _animTimer.Stop();
-        _isAnimating = false;
-        _anim = null;
-        _animPanels = null;
-        _overlay.SetVisible(false);
-        if (_settings.AutoClearBuffer)
-            ClearSnapshot();
+        FinishShowCycle();
     }
 
     /// <summary>Есть ли среди панелей текущей анимации эффект частиц (звёзды/искры/дым).</summary>
@@ -1091,6 +1258,13 @@ public partial class MainForm : Form
         double maxHide = MaxPhaseDuration(panels, show: false);
         if (maxHide <= 0)
         {
+            _repeatLeft--;
+            if (_repeatLeft > 0)
+            {
+                StartShowOnce();
+                return;
+            }
+            _repeatPanels = null;
             _animPanels = null;
             _overlay.SetVisible(false);
             if (_settings.AutoClearBuffer)
@@ -1110,12 +1284,25 @@ public partial class MainForm : Form
         _animTimer.Start();
     }
 
-    private void ClearSnapshot()
+    private void ClearSnapshot(bool deleteFile = false)
     {
         lock (this)
         {
             _panels.Clear();
             _hasSnapshot = false;
+        }
+        if (deleteFile)
+        {
+            try
+            {
+                string path = SnapshotPath;
+                if (File.Exists(path))
+                    File.Delete(path);
+            }
+            catch (Exception)
+            {
+                // Файл может быть занят редактором — очистку буфера оставляем как есть.
+            }
         }
     }
 
@@ -1143,6 +1330,7 @@ public partial class MainForm : Form
         public static readonly Color Text = Color.FromArgb(235, 235, 242);
         public static readonly Color Dim = Color.FromArgb(160, 160, 180);
         public static readonly Color Accent = Color.FromArgb(110, 145, 255);
+        public static readonly Color Ok = Color.FromArgb(96, 220, 148);
         public static readonly Color InputBg = Color.FromArgb(46, 46, 60);
         public static readonly Font Font = new("Segoe UI", 10f);
         public static readonly Font Small = new("Segoe UI", 9f);
@@ -1167,7 +1355,7 @@ public partial class MainForm : Form
         var scrollHost = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = true,
+            AutoScroll = false,
             BackColor = Theme.Bg,
         };
         root.Location = new Point(0, 0);
@@ -1177,6 +1365,11 @@ public partial class MainForm : Form
         root.Controls.Add(BuildLanguageCard(), 0, 2);
         root.Controls.Add(BuildBehaviorCard(), 0, 3);
         root.Controls.Add(BuildFooter(), 0, 4);
+        // Растворяющаяся надпись «Изменения сохранены» — последней внизу.
+        root.RowCount = 6;
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        _savedFlash.Visible = false;
+        root.Controls.Add(_savedFlash, 0, 5);
         scrollHost.Controls.Add(root);
         Controls.Add(scrollHost);
         _mainScrollHost = scrollHost;
@@ -1198,8 +1391,9 @@ public partial class MainForm : Form
             if (_mainRoot == null)
                 return;
             int content = _mainRoot.Height + 40; // паддинг окна + небольшой запас
-            int maxH = 980;
-            int target = Math.Clamp(content, 520, maxH);
+            // Лимит — высота рабочей области экрана, чтобы окно влезало без скролла.
+            int maxH = (Screen.PrimaryScreen?.WorkingArea.Height ?? 1080) - 48;
+            int target = Math.Clamp(content, 520, Math.Max(520, maxH));
             // FixedSingle: меняем размеры через ClientSize.
             if (Math.Abs(ClientSize.Height - target) > 4)
             {
@@ -1213,23 +1407,69 @@ public partial class MainForm : Form
         }
     }
 
+    /// <summary>
+    /// Растворяющаяся надпись «Изменения сохранены» внизу главного окна.
+    /// Показывается при любом сохранении настроек и плавно исчезает (курсив).
+    /// </summary>
+    private void InitSavedFlash()
+    {
+        _savedFlash.Text = Loc.T("Изменения сохранены");
+        _savedFlash.AutoSize = true;
+        _savedFlash.Font = new Font("Segoe UI", 10f, FontStyle.Italic);
+        _savedFlash.ForeColor = Theme.Ok;
+        _savedFlash.BackColor = Color.Transparent;
+        _savedFlash.Margin = new Padding(0, 6, 0, 0);
+        _savedFlash.Visible = false;
+
+        _savedFlashTimer.Interval = 25; // ~40 FPS растворения
+        _savedFlashTimer.Tick += (_, _) =>
+        {
+            if (!_savedFlashVisible)
+                return;
+            _savedFlashFrames++;
+            float t = _savedFlashFrames / 40f; // ~1 секунда
+            if (t >= 1f)
+            {
+                _savedFlashVisible = false;
+                _savedFlash.Visible = false;
+                _savedFlashTimer.Stop();
+                return;
+            }
+            int alpha = (int)(255 * (1f - t * t));
+            _savedFlash.ForeColor = Color.FromArgb(alpha, Theme.Ok);
+        };
+    }
+
+    /// <summary>Показывает растворяющуюся надпись «Изменения сохранены».</summary>
+    private void ShowSavedFlash()
+    {
+        _savedFlash.Text = Loc.T("Изменения сохранены");
+        _savedFlash.ForeColor = Theme.Ok;
+        _savedFlash.Visible = true;
+        _savedFlashFrames = 0;
+        _savedFlashVisible = true;
+        _savedFlashTimer.Stop();
+        _savedFlashTimer.Start();
+    }
+
     /// <summary>Логотип по центру и краткое описание программы (инжекты не используются).</summary>
-    private static Control LogoAndIntro()
+    private Control LogoAndIntro()
     {
         var box = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = false,
             Width = 584,
-            Height = 272,
+            Height = 300,
             ColumnCount = 1,
-            RowCount = 2,
+            RowCount = 3,
             BackColor = Theme.Bg,
             Margin = new Padding(0, 0, 0, 6),
         };
         box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 180));
-        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 92));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 106));
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
 
         var pic = new PictureBox
         {
@@ -1241,24 +1481,63 @@ public partial class MainForm : Form
         };
         box.Controls.Add(pic, 0, 0);
 
-        var text = new Label
-        {
-            Text = Loc.T(
-                "DBD Perk HUD — программа для показа перков и предметов с таблицы счёта (Tab).\n" +
-                "Инжекты в игру не используются. Принцип работы: вы открываете таблицу счёта,\n" +
-                "программа захватывает экран, вырезает по шаблону перки, предметы, подношения,\n" +
-                "ники и имена, и показывает их сверху экрана по хоткею."),
-            Dock = DockStyle.Fill,
-            AutoSize = false,
-            ForeColor = Theme.Dim,
-            Font = Theme.Small,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Margin = new Padding(0),
-            Padding = new Padding(8, 0, 8, 0),
-        };
-        box.Controls.Add(text, 0, 1);
+        var intro = _introLabel;
+        intro.Dock = DockStyle.Fill;
+        intro.AutoSize = false;
+        intro.ForeColor = Theme.Dim;
+        intro.Font = Theme.Small;
+        intro.TextAlign = ContentAlignment.MiddleCenter;
+        intro.Margin = new Padding(0);
+        intro.Padding = new Padding(8, 0, 8, 0);
+        box.Controls.Add(intro, 0, 1);
 
+        var hint = _hintLabel;
+        hint.Dock = DockStyle.Fill;
+        hint.AutoSize = false;
+        hint.ForeColor = Theme.Dim;
+        hint.Font = Theme.Small;
+        hint.TextAlign = ContentAlignment.MiddleCenter;
+        hint.Margin = new Padding(0);
+        hint.Padding = new Padding(8, 0, 8, 0);
+        box.Controls.Add(hint, 0, 2);
+
+        UpdateIntroText(intro, hint);
         return box;
+    }
+
+    /// <summary>Читаемый текст хоткея («F4», «Ctrl + Shift + F2») для инструкции.</summary>
+    private static string KeyText(string combo) =>
+        string.IsNullOrWhiteSpace(combo) ? "" : " " + combo.Trim().ToUpperInvariant();
+
+    /// <summary>Обновляет текст инструкции под логотипом по текущим биндам.</summary>
+    private void UpdateIntroText(Label intro, Label hint)
+    {
+        string showKey = KeyText(_settings.HotkeyShow);
+        if (IsAutoCapture)
+        {
+            string menuKey = " (" + (string.IsNullOrWhiteSpace(_settings.MenuKey)
+                ? "Tab"
+                : _settings.MenuKey.ToUpperInvariant()) + ")";
+            intro.Text = Loc.F(
+                "Без инжектов. Работает так: в редакторе «Координатор» задайте область строк и предметов,\n" +
+                "в игре нажмите и удерживайте{0} — снимок снимется сам, пока открыта таблица счёта.\n" +
+                "{1} покажет перки, предметы, подношения, ники и имена сверху экрана.",
+                menuKey, showKey);
+            hint.Text = Loc.F("В игре: зажмите{0} при открытии меню — снимок.{1} Воспроизвести.",
+                menuKey, showKey);
+        }
+        else
+        {
+            string capKey = KeyText(_settings.HotkeyCapture);
+            intro.Text = Loc.F(
+                "Без инжектов. Работает так: в редакторе «Координатор» задайте область строк и предметов,\n" +
+                "в игре откройте таблицу счёта (Tab) и нажмите{0} — программа вырежет перки, предметы,\n" +
+                "подношения, ники и имена.{1} покажет их сверху экрана на заданное время.",
+                capKey, showKey);
+            hint.Text = Loc.F("В игре: откройте счёт (Tab), нажмите{0} — распознавание.{1} Воспроизвести.",
+                capKey, showKey);
+        }
+        hint.ForeColor = Theme.Dim;
     }
 
     private static Bitmap LoadLogo()
@@ -1266,7 +1545,7 @@ public partial class MainForm : Form
         try
         {
             using var s = typeof(MainForm).Assembly
-                .GetManifestResourceStream("DBDPerkHud.App.Resources.logo.png");
+                .GetManifestResourceStream("DBDVibeHud.App.Resources.logo.png");
             if (s != null)
                 return new Bitmap(s);
         }
@@ -1283,7 +1562,7 @@ public partial class MainForm : Form
         try
         {
             using var s = typeof(MainForm).Assembly
-                .GetManifestResourceStream("DBDPerkHud.App.Resources.app.ico");
+                .GetManifestResourceStream("DBDVibeHud.App.Resources.app.ico");
             if (s != null)
                 return new Icon(s);
         }
@@ -1325,15 +1604,84 @@ public partial class MainForm : Form
     {
         _hotkeyCapture.SetCombo(_settings.HotkeyCapture);
         _hotkeyShow.SetCombo(_settings.HotkeyShow);
-        _hotkeyCapture.OnComboChanged += combo => { _settings.HotkeyCapture = combo; SaveAndApply(); };
-        _hotkeyShow.OnComboChanged += combo => { _settings.HotkeyShow = combo; SaveAndApply(); };
+        _hotkeyMenu.SetCombo(_settings.MenuKey);
+        _hotkeyCapture.OnComboChanged += combo => { _settings.HotkeyCapture = combo; SaveAndApply(); UpdateIntroText(_introLabel, _hintLabel); };
+        _hotkeyShow.OnComboChanged += combo => { _settings.HotkeyShow = combo; SaveAndApply(); UpdateIntroText(_introLabel, _hintLabel); };
+        _hotkeyMenu.OnComboChanged += combo => { _settings.MenuKey = combo; SaveAndApply(); UpdateIntroText(_introLabel, _hintLabel); };
+        _tt.SetToolTip(_hotkeyCapture, Loc.T("Хоткей захвата: откройте Tab в игре и нажмите эту клавишу (снимок и вырезка)."));
+        _tt.SetToolTip(_hotkeyShow, Loc.T("Хоткей показа: показать запомненный снимок сверху экрана на заданное время."));
+        _tt.SetToolTip(_hotkeyMenu, Loc.T("Клавиша меню в игре: при её нажатии снимок снимается сам (по умолчанию Tab)."));
 
-        var card = Card(3, 44, 44, 46);
+        var card = Card(4, 40, 72, 44, 46);
 
-        card.Controls.Add(LabelCell(Loc.T("Захват (Tab открыт, F4):")), 0, 0);
-        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyCapture)), 1, 0);
-        card.Controls.Add(LabelCell(Loc.T("Показ (F2):")), 0, 1);
-        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyShow)), 1, 1);
+        card.Controls.Add(LabelCell(Loc.T("Режим:")), 0, 0);
+        card.Controls.Add(BuildCaptureModeRow(), 1, 0);
+
+        // Одна строка — ручной хоткей захвата либо клавиша меню + задержка, в зависимости от режима.
+        _captureLabel = LabelCell(Loc.T("Захват:"));
+        var captureRows = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Width = 230,
+            Height = 64,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0),
+        };
+        captureRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        captureRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        _captureManualRow = HotkeyRow(_hotkeyCapture);
+        _captureMenuRow = HotkeyRow(_hotkeyMenu);
+        captureRows.Controls.Add(_captureManualRow, 0, 0);
+        captureRows.Controls.Add(_captureMenuRow, 0, 0);
+
+        // Задержка автозахвата (только в режиме «По Tab»).
+        _autoDelay.Minimum = 150;
+        _autoDelay.Maximum = 1500;
+        _autoDelay.Increment = 50;
+        _autoDelay.Value = Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500);
+        _autoDelay.Width = 84;
+        _autoDelay.BackColor = Theme.InputBg;
+        _autoDelay.ForeColor = Theme.Text;
+        _autoDelay.BorderStyle = BorderStyle.FixedSingle;
+        _autoDelay.ValueChanged += (_, _) =>
+        {
+            _settings.AutoCaptureDelayMs = (int)_autoDelay.Value;
+            _autoCaptureTimer.Interval = Math.Clamp((int)_autoDelay.Value, 150, 1500);
+            SaveAndApply();
+        };
+        _tt.SetToolTip(_autoDelay, Loc.T("Сколько держать клавишу меню, чтобы снимок снялся (150–1500 мс)."));
+
+        var delayRow = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Width = 230,
+            Height = 32,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+        };
+        delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+        delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        delayRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        delayRow.Controls.Add(_autoDelay, 0, 0);
+        delayRow.Controls.Add(new Label
+        {
+            Text = Loc.T("мс задержка"),
+            Dock = DockStyle.Fill,
+            ForeColor = Theme.Dim,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Margin = new Padding(8, 0, 0, 0),
+            AutoSize = false,
+        }, 1, 0);
+        _delayRow = delayRow;
+        captureRows.Controls.Add(delayRow, 0, 1);
+
+        card.Controls.Add(_captureLabel, 0, 1);
+        card.Controls.Add(HotkeyCell(captureRows), 1, 1);
+        card.Controls.Add(LabelCell(Loc.T("Показ:")), 0, 2);
+        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyShow)), 1, 2);
+        UpdateCaptureModeUi();
 
         var rowCoord = new TableLayoutPanel
         {
@@ -1363,6 +1711,7 @@ public partial class MainForm : Form
         };
         btn.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         btn.Click += (_, _) => OpenLayoutEditor();
+        _tt.SetToolTip(btn, Loc.T("Открыть редактор раскладки: области вырезки, перки, подношения, анимации."));
 
         var help = new Button
         {
@@ -1386,10 +1735,91 @@ public partial class MainForm : Form
         rowCoord.Controls.Add(btn, 0, 0);
         rowCoord.Controls.Add(help, 1, 0);
 
-        card.Controls.Add(rowCoord, 0, 2);
+        card.Controls.Add(rowCoord, 0, 3);
         card.SetColumnSpan(rowCoord, 2);
 
         return card;
+    }
+
+    /// <summary>Переключатель «Авто / Ручной» для способа захвата.</summary>
+    private Control BuildCaptureModeRow()
+    {
+        var row = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Width = 230,
+            Height = 32,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+            Anchor = AnchorStyles.Left,
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        _autoModeBtn = ModeButton(Loc.T("По Tab"));
+        _manualModeBtn = ModeButton(Loc.T("Ручной"));
+        _autoModeBtn.Margin = new Padding(0, 0, 3, 0);
+        _manualModeBtn.Margin = new Padding(3, 0, 0, 0);
+        _autoModeBtn.Click += (_, _) => SetCaptureMode("auto");
+        _manualModeBtn.Click += (_, _) => SetCaptureMode("manual");
+        _tt.SetToolTip(_autoModeBtn, Loc.T("Нажмите и удерживайте клавишу меню в игре — снимок снимет себя сам; отпустили раньше — отмена."));
+        _tt.SetToolTip(_manualModeBtn, Loc.T("Снимок снимается только по вашей клавише захвата."));
+
+        row.Controls.Add(_autoModeBtn, 0, 0);
+        row.Controls.Add(_manualModeBtn, 1, 0);
+        return row;
+    }
+
+    private static Button ModeButton(string text)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Dock = DockStyle.Fill,
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI", 10f),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Margin = new Padding(0),
+        };
+        b.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
+        return b;
+    }
+
+    private void SetCaptureMode(string mode)
+    {
+        if (string.Equals(_settings.CaptureMode, mode, StringComparison.OrdinalIgnoreCase))
+            return;
+        _settings.CaptureMode = mode;
+        SaveAndApply();
+        UpdateCaptureModeUi();
+        UpdateIntroText(_introLabel, _hintLabel);
+    }
+
+    /// <summary>Подсвечивает выбранный режим и показывает нужное поле вместо второго.</summary>
+    private void UpdateCaptureModeUi()
+    {
+        bool auto = IsAutoCapture;
+        if (_autoModeBtn != null)
+        {
+            _autoModeBtn.BackColor = auto ? Theme.Accent : Theme.InputBg;
+            _autoModeBtn.ForeColor = auto ? Color.White : Theme.Dim;
+        }
+        if (_manualModeBtn != null)
+        {
+            _manualModeBtn.BackColor = auto ? Theme.InputBg : Theme.Accent;
+            _manualModeBtn.ForeColor = auto ? Theme.Dim : Color.White;
+        }
+        if (_captureLabel is Label lbl)
+            lbl.Text = auto ? Loc.T("Клавиша меню:") : Loc.T("Захват:");
+        if (_captureManualRow != null)
+            _captureManualRow.Visible = !auto;
+        if (_captureMenuRow != null)
+            _captureMenuRow.Visible = auto;
+        if (_delayRow != null)
+            _delayRow.Visible = auto;
     }
 
     private static TableLayoutPanel HotkeyRow(HotkeyBox box)
@@ -1443,6 +1873,8 @@ public partial class MainForm : Form
         _btnRu.Click += (_, _) => OnLanguageSelected("ru");
         StyleLangButton(_btnEn, "Eng", active: Loc.IsEn);
         _btnEn.Click += (_, _) => OnLanguageSelected("en");
+        _tt.SetToolTip(_btnRu, Loc.T("Переключить интерфейс на русский"));
+        _tt.SetToolTip(_btnEn, Loc.T("Switch UI to English"));
 
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         row.Controls.Add(_btnRu);
@@ -1486,6 +1918,7 @@ public partial class MainForm : Form
         Loc.Lang = lang;
         _settings.Save();
         ApplySettings();
+        ShowSavedFlash();
         // Пересборка окна под новый язык.
         RebuildMainUi();
     }
@@ -1499,15 +1932,22 @@ public partial class MainForm : Form
         StyleCheck(_chkShowLogo, Loc.T("Показывать логотип при запуске"), _settings.ShowStartupLogo);
         StyleCheck(_chkStartupSound, Loc.T("Звук при запуске"), _settings.StartupSound);
 
-        _startMinimized.CheckedChanged += (_, _) => { _settings.StartMinimized = _startMinimized.Checked; _settings.Save(); };
-        _hideFromCapture.CheckedChanged += (_, _) => { _settings.HideFromCapture = _hideFromCapture.Checked; _settings.Save(); ApplySettings(); };
-        _autoClearBuffer.CheckedChanged += (_, _) => { _settings.AutoClearBuffer = _autoClearBuffer.Checked; _settings.Save(); };
-        _chkShowLogo.CheckedChanged += (_, _) => { _settings.ShowStartupLogo = _chkShowLogo.Checked; _settings.Save(); };
+        _tt.SetToolTip(_startMinimized, Loc.T("При запуске не показывать окно — программа живёт в трее."));
+        _tt.SetToolTip(_hideFromCapture, Loc.T("Не показывать в записи OBS/стрима (Windows Display Affinity)."));
+        _tt.SetToolTip(_autoClearBuffer, Loc.T("После автоскрытия панели очистить снимок — повторный F2 ничего не покажет, пока снова не нажать F4."));
+        _tt.SetToolTip(_chkShowLogo, Loc.T("Показывать логотип при запуске (короткая вспышка по центру)."));
+        _tt.SetToolTip(_chkStartupSound, Loc.T("Проигрывать короткий звук при запуске программы."));
+
+        _startMinimized.CheckedChanged += (_, _) => { _settings.StartMinimized = _startMinimized.Checked; _settings.Save(); ShowSavedFlash(); };
+        _hideFromCapture.CheckedChanged += (_, _) => { _settings.HideFromCapture = _hideFromCapture.Checked; _settings.Save(); ApplySettings(); ShowSavedFlash(); };
+        _autoClearBuffer.CheckedChanged += (_, _) => { _settings.AutoClearBuffer = _autoClearBuffer.Checked; _settings.Save(); ShowSavedFlash(); };
+        _chkShowLogo.CheckedChanged += (_, _) => { _settings.ShowStartupLogo = _chkShowLogo.Checked; _settings.Save(); ShowSavedFlash(); };
         _chkStartupSound.CheckedChanged += (_, _) =>
         {
             bool was = _settings.StartupSound;
             _settings.StartupSound = _chkStartupSound.Checked;
             _settings.Save();
+            ShowSavedFlash();
             // При установке галочки (была снята) сразу проигрываем звук — проверка/справка.
             if (!was && _chkStartupSound.Checked)
                 PlayStartupSound();
@@ -1515,6 +1955,8 @@ public partial class MainForm : Form
 
         // Режим регистрации хоткеев: только в игре (по умолчанию, хук к процессу DBD)
         // или во всей системе (классический RegisterHotKey).
+        string capKey = string.IsNullOrWhiteSpace(_settings.HotkeyCapture) ? "" : " " + _settings.HotkeyCapture.ToUpperInvariant();
+        string showKey = string.IsNullOrWhiteSpace(_settings.HotkeyShow) ? "" : " " + _settings.HotkeyShow.ToUpperInvariant();
         var modeLabel = LabelCell(Loc.T("Регистрация клавиш:"));
         var mode = new ComboBox
         {
@@ -1528,20 +1970,22 @@ public partial class MainForm : Form
             Margin = new Padding(0, 2, 0, 2),
         };
         // Первый пункт — «Только в игре» (по умолчанию), второй — «Во всей системе».
-        mode.Items.Add(Loc.T("Только в игре (F2/F4 свободны в других приложениях)"));
-        mode.Items.Add(Loc.T("Во всей системе (F2/F4 регистрируются всегда)"));
+        // В текст подставляем реально заданные хоткеи, чтобы не устаревал при переназначении.
+        mode.Items.Add(Loc.F("Только в игре ({0}/{1} свободны в других приложениях)", showKey.Trim(), capKey.Trim()));
+        mode.Items.Add(Loc.F("Во всей системе ({0}/{1} регистрируются всегда)", showKey.Trim(), capKey.Trim()));
         mode.SelectedIndex = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
         // Описание зависит от выбранного режима: объясняет, что это функция Windows,
         // а не «перехват» — и когда каждая клавиша сработает.
         var modeHint = new Label
         {
-            Dock = DockStyle.Fill,
-            AutoSize = false,
+            Dock = DockStyle.Top,
+            AutoSize = true,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
             TextAlign = ContentAlignment.MiddleLeft,
-            Margin = new Padding(0, 2, 0, 6),
+            Margin = new Padding(0, 2, 0, 4),
+            MaximumSize = new Size(560, 0),
         };
         void UpdateModeHint()
         {
@@ -1567,9 +2011,10 @@ public partial class MainForm : Form
             _settings.HotkeyMode = next;
             _settings.Save();
             ApplyHotkeyMode();
+            ShowSavedFlash();
         };
 
-        var card = Card(8, 30, 30, 30);
+        var card = Card(8, 30, 30, 28, 28, 30, 34, 34, 96);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
@@ -1601,35 +2046,25 @@ public partial class MainForm : Form
 
     private Control BuildFooter()
     {
-        var row = new FlowLayoutPanel
+        var row = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            FlowDirection = FlowDirection.LeftToRight,
+            ColumnCount = 2,
+            Width = 610,
             Margin = new Padding(0, 12, 0, 0),
             BackColor = Theme.Bg,
         };
-
-        var close = new Button
-        {
-            Text = Loc.T("Свернуть в трей"),
-            Width = 180,
-            Height = 40,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Accent,
-            ForeColor = Color.White,
-            Cursor = Cursors.Hand,
-            Font = new Font("Segoe UI Semibold", 10f),
-        };
-        close.FlatAppearance.BorderColor = Theme.Accent;
-        close.Click += (_, _) => { Hide(); };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
         var reset = new Button
         {
             Text = Loc.T("Сбросить настройки"),
             Width = 200,
             Height = 40,
+            Anchor = AnchorStyles.Left,
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.InputBg,
             ForeColor = Color.FromArgb(235, 120, 120),
@@ -1638,9 +2073,26 @@ public partial class MainForm : Form
         };
         reset.FlatAppearance.BorderColor = Color.FromArgb(214, 96, 96);
         reset.Click += (_, _) => ResetSettings();
+        _tt.SetToolTip(reset, Loc.T("Вернуть все настройки и раскладку к значениям по умолчанию."));
 
-        row.Controls.Add(close);
-        row.Controls.Add(reset);
+        var close = new Button
+        {
+            Text = Loc.T("Свернуть в трей"),
+            Width = 180,
+            Height = 40,
+            Anchor = AnchorStyles.Right,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.Accent,
+            ForeColor = Color.White,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI Semibold", 10f),
+        };
+        close.FlatAppearance.BorderColor = Theme.Accent;
+        close.Click += (_, _) => { Hide(); };
+        _tt.SetToolTip(close, Loc.T("Свернуть окно в трей (программа продолжит работать)."));
+
+        row.Controls.Add(reset, 0, 0);
+        row.Controls.Add(close, 1, 0);
         return row;
     }
 
@@ -1660,7 +2112,10 @@ public partial class MainForm : Form
         Loc.Lang = "ru";
         _settings.HotkeyCapture = "f4";
         _settings.HotkeyShow = "f2";
-        _settings.HotkeyMode = "global";
+        _settings.HotkeyMode = "game";
+        _settings.CaptureMode = "auto";
+        _settings.MenuKey = "tab";
+        _settings.AutoCaptureDelayMs = 300;
         _settings.StartMinimized = false;
         _settings.HideFromCapture = false;
         _settings.AutoClearBuffer = false;
@@ -1686,6 +2141,9 @@ public partial class MainForm : Form
         // Непрозрачность и время показа — часть профиля: применяем из восстановленного «Базового».
         _settings.Opacity = _settings.Layout.Opacity;
         _settings.ShowDurationMs = _settings.Layout.ShowDurationMs;
+
+        // Задержка автозахвата: таймер перечитает значение при следующем захвате.
+        _autoCaptureTimer.Interval = Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500);
 
         _settings.Save();
         ApplySettings();
@@ -1753,6 +2211,7 @@ public partial class MainForm : Form
     {
         _settings.Save();
         ApplySettings();
+        ShowSavedFlash();
     }
 
     private void RebuildMainUi()

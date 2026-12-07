@@ -73,7 +73,7 @@
 
 ```
 # ядро (портативная сборка)
-dist\DBDPerkHud.exe
+dist\DBDVibeHud.exe
 
 # оценка распознавания на синтетике
 tools\EvalHarness\bin\x64\Debug\net10.0-windows\EvalHarness.exe --dir data\eval --icons data\eval_icons

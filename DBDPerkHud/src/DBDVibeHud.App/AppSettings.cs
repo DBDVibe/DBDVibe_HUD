@@ -1,9 +1,9 @@
 using System.IO;
 using System.Text.Json;
 
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
-/// <summary>Настройки приложения в %APPDATA%\DBDPerkHud\config.json.</summary>
+/// <summary>Настройки приложения в %APPDATA%\DBDVibeHud\config.json.</summary>
 public sealed class AppSettings
 {
     public string HotkeyShow { get; set; } = "f2";
@@ -15,6 +15,15 @@ public sealed class AppSettings
     /// "global" — RegisterHotKey перехватывает клавиши во всей системе.
     /// </summary>
     public string HotkeyMode { get; set; } = "game";
+    /// <summary>
+    /// Режим захвата: "auto" (по умолчанию) — снимок снимается сам при открытии меню игры
+    /// (клавиша MenuKey), ручная клавиша захвата не нужна; "manual" — как раньше, по хоткею захвата.
+    /// </summary>
+    public string CaptureMode { get; set; } = "auto";
+    /// <summary>Клавиша открытия меню/таблицы в игре для автозахвата (по умолчанию Tab).</summary>
+    public string MenuKey { get; set; } = "tab";
+    /// <summary>Сколько миллисекунд нужно удерживать MenuKey для автозахвата (150–1500).</summary>
+    public int AutoCaptureDelayMs { get; set; } = 300;
     /// <summary>Язык интерфейса: "ru" или "en".</summary>
     public string Language { get; set; } = "ru";
     /// <summary>Запускать приложение свёрнутым в трей (без окна настроек).</summary>
@@ -35,17 +44,48 @@ public sealed class AppSettings
     /// <summary>Раскладка: зона строк scoreboard + 4 панели (Пользователь + игроки 2..4).</summary>
     public LayoutSettings Layout { get; set; } = new();
 
-    /// <summary>Имя активного профиля раскладки (файл в %APPDATA%\DBDPerkHud\layouts).</summary>
+    /// <summary>Имя активного профиля раскладки (файл в %APPDATA%\DBDVibeHud\layouts).</summary>
     public string ActiveLayout { get; set; } = LayoutProfiles.BaseName;
 
     /// <summary>Последний выбранный PNG для редактора раскладки (чтобы не выбирать заново).</summary>
     public string LastLayoutPng { get; set; } = "";
 
     private static string ConfigPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBDPerkHud", "config.json");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DBDVibeHud", "config.json");
+
+    /// <summary>Переносит старую папку данных в новую (переименование приложения), если новая пуста.</summary>
+    private static void MigrateDataDir(string oldName, string newName)
+    {
+        try
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string oldDir = Path.Combine(appData, oldName);
+            string newDir = Path.Combine(appData, newName);
+            if (!Directory.Exists(oldDir))
+                return;
+            if (Directory.Exists(newDir) && Directory.GetFiles(newDir, "*", SearchOption.AllDirectories).Length > 0)
+                return;
+            Directory.CreateDirectory(newDir);
+            foreach (var file in Directory.GetFiles(oldDir, "*", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(oldDir, file);
+                string dest = Path.Combine(newDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.Copy(file, dest, overwrite: true);
+            }
+        }
+        catch (Exception)
+        {
+            // миграция не критична — данные останутся в старой папке
+        }
+    }
 
     public static AppSettings Load()
     {
+        // Миграция данных: приложения переименовано DBD Perk HUD → DBDVibe HUD.
+        // Переносим старую папку данных, если новая ещё не создана.
+        MigrateDataDir("DBDPerkHud", "DBDVibeHud");
+
         AppSettings settings;
         try
         {
@@ -72,6 +112,12 @@ public sealed class AppSettings
             settings.ActiveLayout = LayoutProfiles.BaseName;
 
         Loc.Lang = string.Equals(settings.Language, "en", StringComparison.OrdinalIgnoreCase) ? "en" : "ru";
+
+        // Захват: значение по умолчанию — авто; неизвестное/пустое приводим к нему.
+        if (!string.Equals(settings.CaptureMode, "manual", StringComparison.OrdinalIgnoreCase))
+            settings.CaptureMode = "auto";
+        if (string.IsNullOrWhiteSpace(settings.MenuKey))
+            settings.MenuKey = "tab";
 
         // «Базовый» создаётся из текущего (legacy) Layout при первом запуске.
         LayoutProfiles.EnsureBase(settings.Layout);

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using DBDPerkHud.Core.Interop;
+using DBDVibeHud.Core.Interop;
 
-namespace DBDPerkHud.Core.HotKeys;
+namespace DBDVibeHud.Core.HotKeys;
 
 /// <summary>
 /// Глобальные горячие клавиши через RegisterHotKey — штатный механизм Windows.

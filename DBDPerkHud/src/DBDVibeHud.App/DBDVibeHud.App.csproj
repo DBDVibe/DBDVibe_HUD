@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,14 +10,14 @@
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <AssemblyName>DBDPerkHud</AssemblyName>
-    <RootNamespace>DBDPerkHud.App</RootNamespace>
+    <AssemblyName>DBDVibeHud</AssemblyName>
+    <RootNamespace>DBDVibeHud.App</RootNamespace>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\DBDPerkHud.Core\DBDPerkHud.Core.csproj" />
-    <ProjectReference Include="..\DBDPerkHud.Overlay\DBDPerkHud.Overlay.csproj" />
+    <ProjectReference Include="..\DBDVibeHud.Core\DBDVibeHud.Core.csproj" />
+    <ProjectReference Include="..\DBDVibeHud.Overlay\DBDVibeHud.Overlay.csproj" />
   </ItemGroup>
 
   <ItemGroup>

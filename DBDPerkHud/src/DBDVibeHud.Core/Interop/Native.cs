@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace DBDPerkHud.Core.Interop;
+namespace DBDVibeHud.Core.Interop;
 
 /// <summary>Тонкие обёртки над Win32 API, используемые всей программой.</summary>
 public static class Native
@@ -195,6 +195,8 @@ public static class Native
     public const int WH_KEYBOARD_LL = 13;
     public const int WM_KEYDOWN = 0x0100;
     public const int WM_SYSKEYDOWN = 0x0104;
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_SYSKEYUP = 0x0105;
 
     public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -252,6 +254,9 @@ public static class Native
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MSG

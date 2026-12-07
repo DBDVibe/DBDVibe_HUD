@@ -1,4 +1,4 @@
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 /// <summary>
 /// Простая локализация интерфейса: русский — исходные строки, английский — по словарю.
@@ -29,10 +29,38 @@ public static class Loc
         ["Дым"] = "Smoke",
 
         // --- настройки
-        ["Настройки DBD Perk HUD"] = "DBD Perk HUD Settings",
+        ["Настройки DBDVibe HUD"] = "DBDVibe HUD Settings",
         ["Захват"] = "Capture",
-        ["Захват:"] = "Capture:",
-        ["Показ:"] = "Show:",
+        ["Без инжектов. Работает так: в редакторе «Координатор» задайте область строк и предметов,\n" +
+         "в игре откройте таблицу счёта (Tab) и нажмите{0} — программа вырежет перки, предметы,\n" +
+         "подношения, ники и имена.{1} покажет их сверху экрана на заданное время."] =
+            "No injections. How it works: in the „Coordinator“ editor set the rows/items area,\n" +
+            "in game open the scoreboard (Tab) and press{0} — the program cuts perks, items,\n" +
+            "offerings, nicknames and names.{1} shows them atop the screen for a set time.",
+        ["В игре: откройте счёт (Tab), нажмите{0} — распознавание.{1} Воспроизвести."] =
+            "In game: open the scoreboard (Tab), press{0} — recognition.{1} Playback.",
+        ["Без инжектов. Работает так: в редакторе «Координатор» задайте область строк и предметов,\n" +
+         "в игре нажмите и удерживайте{0} — снимок снимется сам, пока открыта таблица счёта.\n" +
+         "{1} покажет перки, предметы, подношения, ники и имена сверху экрана."] =
+            "No injections. How it works: in the „Coordinator“ editor set the rows/items area,\n" +
+            "in game press and hold{0} — the snapshot is taken automatically while the scoreboard is open.\n" +
+            "{1} shows perks, items, offerings, nicknames and names atop the screen.",
+        ["В игре: зажмите{0} при открытии меню — снимок.{1} Воспроизвести."] =
+            "In game: hold{0} while opening the menu — snapshot.{1} Playback.",
+        ["Режим:"] = "Mode:",
+        ["По Tab"] = "By Tab",
+        ["Ручной"] = "Manual",
+        ["Клавиша меню:"] = "Menu key:",
+        ["Нажмите и удерживайте клавишу меню в игре — снимок снимет себя сам; отпустили раньше — отмена."] =
+            "Press and hold the in-game menu key — the snapshot takes itself; early release cancels.",
+        ["мс задержка"] = "ms delay",
+        ["Сколько держать клавишу меню, чтобы снимок снялся (150–1500 мс)."] =
+            "How long to hold the menu key for the snapshot (150–1500 ms).",
+        ["Снимок снимается только по вашей клавише захвата."] =
+            "The snapshot is captured only by your capture hotkey.",
+        ["Клавиша меню в игре: при её нажатии снимок снимается сам (по умолчанию Tab)."] =
+            "In-game menu key: pressing it captures the snapshot automatically (Tab by default).",
+        ["Изменения сохранены"] = "Changes saved",
         ["Горячие клавиши"] = "Hotkeys",
         ["Открыть Координатор…"] = "Open Coordinator…",
         ["Текущий профиль: {0}"] = "Current profile: {0}",
@@ -44,10 +72,10 @@ public static class Loc
         ["Поведение"] = "Behavior",
         ["Запускать свёрнутым в трей"] = "Start minimized to tray",
         ["Регистрация клавиш:"] = "Hotkey registration:",
-        ["Только в игре (F2/F4 свободны в других приложениях)"] =
-            "In game only (F2/F4 stay free in other apps)",
-        ["Во всей системе (F2/F4 регистрируются всегда)"] =
-            "System-wide (F2/F4 are always registered)",
+        ["Только в игре ({0}/{1} свободны в других приложениях)"] =
+            "In game only ({0}/{1} stay free in other apps)",
+        ["Во всей системе ({0}/{1} регистрируются всегда)"] =
+            "System-wide ({0}/{1} are always registered)",
         ["Клавиши регистрируются через низкоуровневый крючок Windows (WH_KEYBOARD_LL) — " +
          "это функция системы, а не перехват. Срабатывание происходит, только когда активно " +
          "окно Dead by Daylight; в других программах клавиши остаются доступными."] =
@@ -159,7 +187,7 @@ public static class Loc
             "Demo: animation from the snapshot and areas.",
 
         // --- трей и подсказки
-        ["DBD Perk HUD"] = "DBD Perk HUD",
+        ["DBDVibe HUD"] = "DBDVibe HUD",
         ["Захват Tab (F4)"] = "Capture Tab (F4)",
         ["Показать панель (F2)"] = "Show overlay (F2)",
         ["Скрыть панель"] = "Hide overlay",
@@ -220,7 +248,50 @@ public static class Loc
         ["Сила, %:"] = "Strength, %:",
         ["Копировать"] = "Copy",
         ["Вставить"] = "Paste",
+        ["Позиция и масштаб"] = "Position and scale",
+        ["Секция скопирована."] = "Section copied.",
+        ["Секция вставлена."] = "Section pasted.",
+        ["Сначала скопируйте секцию."] = "Copy a section first.",
         ["Сбросить вид"] = "Reset view",
+        ["Вернуть предыдущий снимок"] = "Restore previous snapshot",
+        ["Очистить историю снимков"] = "Clear snapshot history",
+        ["Нет предыдущих снимков."] = "No previous snapshots.",
+        ["Восстановлен предыдущий снимок."] = "Previous snapshot restored.",
+        ["История снимков очищена."] = "Snapshot history cleared.",
+        ["Снимок хранится здесь: {0}"] = "Snapshot is stored at: {0}",
+        ["Удалить снимок"] = "Delete snapshot",
+        ["Удалить сохранённый снимок и очистить фон редактора"] =
+            "Delete the saved snapshot and clear the editor background",
+        ["Сохранённый снимок удалён."] = "Saved snapshot deleted.",
+        ["Заменить текущий снимок на новый? Прежний сохранится в истории (⟲)."] =
+            "Replace the current snapshot with a new one? The previous one stays in history (⟲).",
+        ["Показать/скрыть справку по управлению"] = "Show/hide editor help",
+        ["Скопировать настройки выбранного объекта (кроме позиции)"] =
+            "Copy selected object settings (except position)",
+        ["Вставить скопированные настройки в выбранный объект"] =
+            "Paste copied settings into the selected object",
+        ["Скопировать раздел: "] = "Copy section: ",
+        ["Вставить раздел: "] = "Paste section: ",
+        ["Снять текущий экран (игра с открытым Tab)"] = "Capture the current screen (game with Tab open)",
+        ["Открыть свой скриншот Tab"] = "Open your own Tab screenshot",
+        ["Вписать снимок в окно"] = "Fit snapshot into window",
+        ["Показать/скрыть пиксельную сетку"] = "Show/hide pixel grid",
+        ["Показать превью анимации объектов по снимку"] =
+            "Preview object animation from the snapshot",
+        ["Создать новый профиль раскладки"] = "Create a new layout profile",
+        ["Переименовать текущий профиль"] = "Rename the current profile",
+        ["Сохранить изменения профиля"] = "Save profile changes",
+        ["Удалить текущий профиль"] = "Delete the current profile",
+        ["Отменить несохранённые изменения"] = "Undo unsaved changes",
+        ["Отменить последнее действие (Ctrl+Z)"] = "Undo last action (Ctrl+Z)",
+        ["Вернуть отменённое действие (Ctrl+Shift+Z)"] = "Redo undone action (Ctrl+Shift+Z)",
+        ["Обвести область со списком выживших на снимке"] =
+            "Draw the survivors list area on the snapshot",
+        ["Обвести область подношения киллера"] = "Draw the killer offering area",
+        ["Обвести область вашего подношения"] = "Draw your offering area",
+        ["Добавить дополнительный эффект (затем блок под кнопкой)"] =
+            "Add an extra effect (block appears below)",
+        ["Удалить этот эффект"] = "Delete this effect",
         ["Настройки не скопированы."] = "No settings copied.",
         ["Настройки скопированы."] = "Settings copied.",
         ["Настройки вставлены."] = "Settings pasted.",
@@ -233,6 +304,7 @@ public static class Loc
         ["Откройте Tab и нажмите F4 — захват. F2 — показать."] =
             "Open Tab and press F4 to capture. F2 to show.",
         ["Tab захвачен (F4). F2 — показать."] = "Tab captured (F4). F2 to show.",
+        ["Снимок обновлён."] = "Snapshot updated.",
         ["Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."] =
             "Failed to cut rows by the template. Open Tab in game and press F4 again.",
         ["Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."] =

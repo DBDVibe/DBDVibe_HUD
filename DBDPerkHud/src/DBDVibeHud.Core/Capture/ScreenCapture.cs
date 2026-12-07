@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using DBDPerkHud.Core.Interop;
+using DBDVibeHud.Core.Interop;
 
-namespace DBDPerkHud.Core.Capture;
+namespace DBDVibeHud.Core.Capture;
 
 /// <summary>Захват области экрана конкретного монитора через BitBlt в постоянный DIB section.</summary>
 public sealed class ScreenCapture : IDisposable

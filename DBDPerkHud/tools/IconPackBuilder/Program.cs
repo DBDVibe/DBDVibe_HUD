@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using DBDPerkHud.Core.Recognition;
+using DBDVibeHud.Core.Recognition;
 
 namespace IconPackBuilder;
 
@@ -73,7 +73,7 @@ static class Program
             File.WriteAllText(manifestPath, json);
 
             // Самопроверка: собранный пак должен проходить валидацию.
-            string? verError = DBDPerkHud.Icons.IconPackVerifier.Verify(manifest, outDir);
+            string? verError = DBDVibeHud.Icons.IconPackVerifier.Verify(manifest, outDir);
             if (verError is not null)
             {
                 Console.Error.WriteLine("Собранный пак не прошёл проверку: " + verError);

@@ -12,8 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\DBDPerkHud.Core\DBDPerkHud.Core.csproj" />
-    <ProjectReference Include="..\..\src\DBDPerkHud.Icons\DBDPerkHud.Icons.csproj" />
+    <ProjectReference Include="..\..\src\DBDVibeHud.Core\DBDVibeHud.Core.csproj" />
+    <ProjectReference Include="..\..\src\DBDVibeHud.Icons\DBDVibeHud.Icons.csproj" />
   </ItemGroup>
 
 </Project>

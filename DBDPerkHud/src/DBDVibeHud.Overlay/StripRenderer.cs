@@ -1,9 +1,9 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using DBDPerkHud.Core.Template;
+using DBDVibeHud.Core.Template;
 
-namespace DBDPerkHud.Overlay;
+namespace DBDVibeHud.Overlay;
 
 /// <summary>Результат сборки панели: пиксели BGRA + позиция на экране.</summary>
 public sealed record StripFrame(byte[] Bgra, int Width, int Height, int X, int Y);

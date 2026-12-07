@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DBDVibeHud.App/DBDVibeHud.App.csproj" />
+    <Project Path="src/DBDVibeHud.Core/DBDVibeHud.Core.csproj" />
+    <Project Path="src/DBDVibeHud.Overlay/DBDVibeHud.Overlay.csproj" />
+  </Folder>
+</Solution>

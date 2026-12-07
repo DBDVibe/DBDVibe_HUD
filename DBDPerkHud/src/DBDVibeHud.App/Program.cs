@@ -1,14 +1,14 @@
 using System.Threading;
 
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 static class Program
 {
     // Имя mutex'а и события — фиксированный идентификатор приложения.
     // Mutex: второй запуск не создаёт второй экземпляр (синглтон в трее).
     // Event: второму запуску говорим «покажи окно первого».
-    private const string MutexName = @"Local\DBDPerkHud_SingleInstance";
-    private const string ShowEventName = @"Local\DBDPerkHud_ShowWindow";
+    private const string MutexName = @"Local\DBDVibeHud_SingleInstance";
+    private const string ShowEventName = @"Local\DBDVibeHud_ShowWindow";
 
     [STAThread]
     static void Main()

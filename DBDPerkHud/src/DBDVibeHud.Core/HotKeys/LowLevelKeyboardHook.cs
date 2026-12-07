@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using DBDPerkHud.Core.Interop;
+using DBDVibeHud.Core.Interop;
 
-namespace DBDPerkHud.Core.HotKeys;
+namespace DBDVibeHud.Core.HotKeys;
 
 /// <summary>
 /// Низкоуровневый крючок клавиатуры (WH_KEYBOARD_LL) с фильтром по активному окну.
@@ -18,6 +18,13 @@ public sealed class LowLevelKeyboardHook : IDisposable
 
     /// <summary>Подписка на нажатие клавиши (vkCode), когда активен включённый процесс.</summary>
     public event Action<uint>? KeyPressed;
+
+    /// <summary>Подписка на отпускание клавиши (vkCode), когда активен включённый процесс.</summary>
+    public event Action<uint>? KeyReleased;
+
+    private const int VK_SHIFT = 0x10;
+    private const int VK_CONTROL = 0x11;
+    private const int VK_MENU = 0x12; // Alt
 
     /// <summary>
     /// Имена процессов (без .exe), при активации которых крючок срабатывает.
@@ -40,14 +47,28 @@ public sealed class LowLevelKeyboardHook : IDisposable
 
     private IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= HC_ACTION && (wParam == (IntPtr)Native.WM_KEYDOWN || wParam == (IntPtr)Native.WM_SYSKEYDOWN))
+        if (nCode >= HC_ACTION)
         {
-            var data = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-            if (IsAllowedForeground())
-                KeyPressed?.Invoke(data.vkCode);
+            int msg = wParam.ToInt32();
+            bool down = msg == Native.WM_KEYDOWN || msg == Native.WM_SYSKEYDOWN;
+            bool up = msg == Native.WM_KEYUP || msg == Native.WM_SYSKEYUP;
+            if ((down || up) && IsAllowedForeground())
+            {
+                var data = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
+                if (down)
+                    KeyPressed?.Invoke(data.vkCode);
+                else
+                    KeyReleased?.Invoke(data.vkCode);
+            }
         }
         return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
+
+    /// <summary>Зажат ли сейчас Shift/Ctrl/Alt (нужно, чтобы Alt+Tab не считался открытием меню).</summary>
+    public static bool AnyModifierDown() =>
+        IsDown(VK_SHIFT) || IsDown(VK_CONTROL) || IsDown(VK_MENU);
+
+    private static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
     private bool IsAllowedForeground()
     {

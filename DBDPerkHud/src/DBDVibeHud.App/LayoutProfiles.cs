@@ -1,10 +1,10 @@
 using System.IO;
 using System.Text.Json;
 
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 /// <summary>
-/// Профили раскладок: каждый профиль — отдельный JSON в %APPDATA%\DBDPerkHud\layouts.
+/// Профили раскладок: каждый профиль — отдельный JSON в %APPDATA%\DBDVibeHud\layouts.
 /// Профиль «Базовый» создаётся из текущего конфига и всегда доступен.
 /// </summary>
 public static class LayoutProfiles
@@ -30,7 +30,7 @@ public static class LayoutProfiles
 
     private static string Dir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DBDPerkHud", "layouts");
+        "DBDVibeHud", "layouts");
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 

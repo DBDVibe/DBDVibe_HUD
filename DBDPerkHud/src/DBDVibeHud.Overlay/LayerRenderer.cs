@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-namespace DBDPerkHud.Overlay;
+namespace DBDVibeHud.Overlay;
 
 /// <summary>Данные одной строки панели: портрет + перки (+ опционально ники, предмет, аддоны, подношение).</summary>
 public sealed record PanelRow(

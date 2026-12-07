@@ -1,4 +1,4 @@
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 /// <summary>Типы анимаций появления/исчезания.</summary>
 public static class AnimKind
@@ -151,6 +151,12 @@ public sealed class AreaConfig
     /// <summary>Дополнительные эффекты исчезания (композиция с AnimHide).</summary>
     public List<PanelEffect> HideExtras { get; set; } = new();
 
+    /// <summary>Направление Slide при появлении области.</summary>
+    public string SlideFrom { get; set; } = "top";
+
+    /// <summary>Направление Slide при исчезании области.</summary>
+    public string HideSlideFrom { get; set; } = "top";
+
     public AreaConfig Clone() => new()
     {
         Enabled = Enabled,
@@ -159,6 +165,7 @@ public sealed class AreaConfig
         AnimShow = AnimShow, AnimHide = AnimHide,
         ShowDurationMs = ShowDurationMs, ShowSpeed = ShowSpeed,
         HideDurationMs = HideDurationMs, HideSpeed = HideSpeed,
+        SlideFrom = SlideFrom, HideSlideFrom = HideSlideFrom,
         ShowExtras = ShowExtras.Select(e => e.Clone()).ToList(),
         HideExtras = HideExtras.Select(e => e.Clone()).ToList(),
     };
@@ -186,6 +193,9 @@ public sealed class LayoutSettings
 
     /// <summary>Сколько миллисекунд панель видна после показа (0 — не скрывать), привязано к профилю.</summary>
     public int ShowDurationMs { get; set; } = 5000;
+
+    /// <summary>Сколько раз подряд проигрывать HUD после одного запуска показа (1 = один раз).</summary>
+    public int ShowRepeats { get; set; } = 1;
 
     /// <summary>Подношение киллера — отдельный квадрат снимка.</summary>
     public AreaConfig KillerOffering { get; set; } = new();

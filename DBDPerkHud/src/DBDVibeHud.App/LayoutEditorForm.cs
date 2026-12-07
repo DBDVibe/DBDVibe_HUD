@@ -3,7 +3,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Windows.Forms;
 
-namespace DBDPerkHud.App;
+namespace DBDVibeHud.App;
 
 /// <summary>
 /// Редактор раскладки. Слева — снимок (по центру), справа — профили, области и список игроков.
@@ -37,7 +37,7 @@ public sealed class LayoutEditorForm : Form
 
     private static string SourcePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "DBDPerkHud", "layout_source.png");
+        "DBDVibeHud", "layout_source.png");
 
     private readonly AppSettings _settings;
     private readonly Action _apply;
@@ -55,8 +55,14 @@ public sealed class LayoutEditorForm : Form
     private float _zoom = 1f;
     private PointF _offset;
     private int _imgW, _imgH;
+    // История снимков: предыдущие изображения, чтобы «Сброс/Отмена» не теряли фон.
+    private readonly List<Bitmap> _history = new();
+    private const int HistoryMax = 5;
 
     private int _selection = SelNone;
+    // Мультивыделение (Shift+клик): набор выбранных панелей игроков и подношений.
+    // Зоны и области в мультивыбор не попадают. _selection — «активный» элемент набора.
+    private readonly HashSet<int> _multiSel = new();
     private bool _showHelp;            // HELP-подсказка поверх картинки (слева сверху)
     private bool _showGrid;            // пиксельная сетка поверх снимка (для центровки)
     private int _zoneTarget = -1;      // SelSurvivorsZone / SelKillerZone при рисовании
@@ -103,6 +109,10 @@ public sealed class LayoutEditorForm : Form
     private readonly List<PanelEffect> _detailHideExtras = new();
     // Снимок настроек объекта для «Копировать/Вставить» (не в буфер обмена, в память редактора).
     private PanelConfig? _copied; // null — ничего не скопировано
+    // Отдельные буферы секций: позиция/масштаб, появление, исчезание.
+    private (float X, float Y, float Scale, int OutW, int OutH)? _copiedPos;
+    private (int AnimShow, int ShowDur, int ShowSpd, string SlideFrom, List<PanelEffect> Extras)? _copiedShow;
+    private (int AnimHide, int HideDur, int HideSpd, string HideSlideFrom, List<PanelEffect> Extras)? _copiedHide;
     private readonly FocusWheel _scaleBox = new();
     private readonly FocusWheel _posX = new();
     private readonly FocusWheel _posY = new();
@@ -114,6 +124,7 @@ public sealed class LayoutEditorForm : Form
     private readonly Label _status = new();
     private readonly Label _killerInfo = new();
     private readonly Label _copiedInfo = new();
+    private readonly ToolTip _tooltip = new();
     private readonly Button _btnPlay = new();
     private readonly Button _btnSave = new();
     private readonly Button _btnUndo = new();
@@ -123,6 +134,9 @@ public sealed class LayoutEditorForm : Form
     private readonly WheelBar _opacity = new();
     private readonly Label _opacityValue = new();
     private readonly FocusWheel _duration = new();
+    // Количество показов (повторов HUD после одного запуска) + счётчик ▲▼.
+    private readonly Label _repeatsValue = new();
+    private readonly FocusWheel _repeats = new();
 
     public LayoutEditorForm(AppSettings settings, Action apply, Action? playPreview = null)
     {
@@ -196,10 +210,12 @@ public sealed class LayoutEditorForm : Form
         var profRow1 = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
         var btnNew = SmallButton(Loc.T("Создать новый"));
         btnNew.Width = 150;
+        _tooltip.SetToolTip(btnNew, Loc.T("Создать новый профиль раскладки"));
         btnNew.Click += (_, _) => CreateNewProfile();
         profRow1.Controls.Add(btnNew);
         var btnRename = SmallButton(Loc.T("Переименовать"));
         btnRename.Width = 150;
+        _tooltip.SetToolTip(btnRename, Loc.T("Переименовать текущий профиль"));
         btnRename.Click += (_, _) => RenameProfile();
         profRow1.Controls.Add(btnRename);
         profBtns.Controls.Add(profRow1);
@@ -216,13 +232,16 @@ public sealed class LayoutEditorForm : Form
         _btnSave.Margin = new Padding(0, 0, 6, 4); // как у соседних кнопок — не «прыгает»
         _btnSave.FlatAppearance.BorderColor = Theme.Ok;
         _btnSave.Click += (_, _) => SaveProfile();
+        _tooltip.SetToolTip(_btnSave, Loc.T("Сохранить изменения профиля"));
         profRow2.Controls.Add(_btnSave);
         var btnDelete = SmallButton(Loc.T("Удалить"));
         btnDelete.Width = 80;
+        _tooltip.SetToolTip(btnDelete, Loc.T("Удалить текущий профиль"));
         btnDelete.Click += (_, _) => DeleteProfile();
         profRow2.Controls.Add(btnDelete);
         var btnCancel = SmallButton(Loc.T("Отмена"));
         btnCancel.Width = 80;
+        _tooltip.SetToolTip(btnCancel, Loc.T("Отменить несохранённые изменения"));
         btnCancel.Click += (_, _) => RevertProfileChanges();
         profRow2.Controls.Add(btnCancel);
         profBtns.Controls.Add(profRow2);
@@ -250,6 +269,7 @@ public sealed class LayoutEditorForm : Form
         _btnUndo.Cursor = Cursors.Hand;
         _btnUndo.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         _btnUndo.Click += (_, _) => Undo();
+        _tooltip.SetToolTip(_btnUndo, Loc.T("Отменить последнее действие (Ctrl+Z)"));
         undoRow.Controls.Add(_btnUndo);
         _btnRedo.Text = "↻ " + Loc.T("Вернуть");
         _btnRedo.Width = 165;
@@ -260,6 +280,7 @@ public sealed class LayoutEditorForm : Form
         _btnRedo.Cursor = Cursors.Hand;
         _btnRedo.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         _btnRedo.Click += (_, _) => Redo();
+        _tooltip.SetToolTip(_btnRedo, Loc.T("Вернуть отменённое действие (Ctrl+Shift+Z)"));
         undoRow.Controls.Add(_btnRedo);
         stack.Controls.Add(undoRow);
         RefreshUndoButtons();
@@ -287,10 +308,16 @@ public sealed class LayoutEditorForm : Form
         var copyRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 4) };
         var btnCopy = SmallButton(Loc.T("Копировать"), primary: false);
         btnCopy.Width = 130;
+        btnCopy.Height = 34;
+        btnCopy.Margin = new Padding(0, 0, 6, 0);
+        _tooltip.SetToolTip(btnCopy, Loc.T("Скопировать настройки выбранного объекта (кроме позиции)"));
         btnCopy.Click += (_, _) => CopyObjectSettings();
         copyRow.Controls.Add(btnCopy);
-        var btnPaste = SmallButton(Loc.T("Вставить"), primary: true);
+        var btnPaste = SmallButton(Loc.T("Вставить"), primary: false);
         btnPaste.Width = 130;
+        btnPaste.Height = 34;
+        btnPaste.Margin = new Padding(0, 0, 6, 0);
+        _tooltip.SetToolTip(btnPaste, Loc.T("Вставить скопированные настройки в выбранный объект"));
         btnPaste.Click += (_, _) => PasteObjectSettings();
         copyRow.Controls.Add(btnPaste);
         stack.Controls.Add(copyRow);
@@ -395,6 +422,7 @@ public sealed class LayoutEditorForm : Form
         _hideSpd.ValueChanged += (_, _) => ApplyDetails();
 
         // Порядок полей: позиция, размеры, масштаб, затем группировки «Появление»/«Исчезание».
+        stack.Controls.Add(SectionHeader(Loc.T("Позиция и масштаб"), "pos"));
         stack.Controls.Add(FieldRow(Loc.T("Позиция X:"), _posX));
         stack.Controls.Add(FieldRow(Loc.T("Позиция Y:"), _posY));
         stack.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _sizeW));
@@ -402,7 +430,7 @@ public sealed class LayoutEditorForm : Form
         stack.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
 
         // Появление.
-        stack.Controls.Add(GroupHeader(Loc.T("Появление")));
+        stack.Controls.Add(SectionHeader(Loc.T("Появление"), "show"));
         stack.Controls.Add(FieldRow(Loc.T("Тип:"), _animShow));
         stack.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _showDur));
         stack.Controls.Add(FieldRow(Loc.T("Скорость:"), _showSpd));
@@ -410,7 +438,7 @@ public sealed class LayoutEditorForm : Form
         stack.Controls.Add(BuildExtrasRow(_extrasPanel, show: true));
 
         // Исчезание.
-        stack.Controls.Add(GroupHeader(Loc.T("Исчезание")));
+        stack.Controls.Add(SectionHeader(Loc.T("Исчезание"), "hide"));
         stack.Controls.Add(FieldRow(Loc.T("Тип:"), _animHide));
         stack.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _hideDur));
         stack.Controls.Add(FieldRow(Loc.T("Скорость:"), _hideSpd));
@@ -466,18 +494,29 @@ public sealed class LayoutEditorForm : Form
         var srcRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
         var btnCapture = SmallButton(Loc.T("Снять экран"));
         btnCapture.Click += (_, _) => CaptureScreen();
+        _tooltip.SetToolTip(btnCapture, Loc.T("Снять текущий экран (игра с открытым Tab)"));
         srcRow.Controls.Add(btnCapture);
-        var btnOpen = SmallButton(Loc.T("Открыть PNG…"));
+        // Кнопка-скрепка открывает PNG/JPEG-скриншот (квадратная, компактная).
+        var btnOpen = SmallSquareBtn("📎");
+        btnOpen.Width = 40;
+        btnOpen.Height = 34;
+        _tooltip.SetToolTip(btnOpen, Loc.T("Открыть свой скриншот Tab"));
         btnOpen.Click += (_, _) => OpenPng();
         srcRow.Controls.Add(btnOpen);
         var btnHelp = SmallButton(Loc.T("?"));
         btnHelp.Width = 40;
+        btnHelp.Height = 34;
+        _tooltip.SetToolTip(btnHelp, Loc.T("Показать/скрыть справку по управлению"));
         btnHelp.Click += (_, _) => ToggleHelp();
         srcRow.Controls.Add(btnHelp);
         var btnResetView = SmallButton(Loc.T("Сбросить вид"));
+        btnResetView.Height = 34;
+        _tooltip.SetToolTip(btnResetView, Loc.T("Сбросить зум и вписать снимок в окно"));
         btnResetView.Click += (_, _) => FitZoomButton();
         srcRow.Controls.Add(btnResetView);
         var btnGrid = SmallButton(Loc.T("Сетка"), primary: false);
+        btnGrid.Height = 34;
+        _tooltip.SetToolTip(btnGrid, Loc.T("Показать/скрыть пиксельную сетку"));
         btnGrid.Click += (_, _) =>
         {
             _showGrid = !_showGrid;
@@ -486,7 +525,125 @@ public sealed class LayoutEditorForm : Form
             _canvas.Invalidate();
         };
         srcRow.Controls.Add(btnGrid);
+        // История снимков: вернуть предыдущий / очистить.
+        var btnPrev = SmallSquareBtn("⟲");
+        btnPrev.Width = 40;
+        btnPrev.Height = 34;
+        _tooltip.SetToolTip(btnPrev, Loc.T("Вернуть предыдущий снимок"));
+        btnPrev.Click += (_, _) => RestorePreviousSnapshot();
+        srcRow.Controls.Add(btnPrev);
+        var btnClearHist = SmallSquareBtn("🗑");
+        btnClearHist.Width = 40;
+        btnClearHist.Height = 34;
+        _tooltip.SetToolTip(btnClearHist, Loc.T("Очистить историю снимков"));
+        btnClearHist.Click += (_, _) => ClearHistory();
+        srcRow.Controls.Add(btnClearHist);
+        // Удалить сохранённый снимок (layout_source.png) — очищает фон и файл.
+        var btnDelSnap = SmallButton(Loc.T("Удалить снимок"));
+        btnDelSnap.Height = 34;
+        _tooltip.SetToolTip(btnDelSnap, Loc.T("Удалить сохранённый снимок и очистить фон редактора"));
+        btnDelSnap.Click += (_, _) => DeleteSavedSnapshot();
+        srcRow.Controls.Add(btnDelSnap);
+        // Где хранится снимок — подпись под рядом (мелко, dim).
+        var pathLabel = new Label
+        {
+            Text = Loc.F("Снимок хранится здесь: {0}", SourcePath),
+            AutoSize = true,
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            Margin = new Padding(0, 2, 0, 2),
+            MaximumSize = new Size(370, 0),
+        };
+        srcRow.Controls.Add(pathLabel);
         return srcRow;
+    }
+
+    /// <summary>Сохраняет текущий снимок в историю (старые вытесняются).</summary>
+    private void PushHistory()
+    {
+        if (_image == null)
+            return;
+        try
+        {
+            var copy = new Bitmap(_image);
+            _history.Insert(0, copy);
+            while (_history.Count > HistoryMax)
+            {
+                _history[^1].Dispose();
+                _history.RemoveAt(_history.Count - 1);
+            }
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+    }
+
+    /// <summary>Восстанавливает предыдущий снимок из истории (если есть).</summary>
+    private void RestorePreviousSnapshot()
+    {
+        if (_history.Count == 0)
+        {
+            UpdateStatus(Loc.T("Нет предыдущих снимков."));
+            return;
+        }
+        // Текущий снимок уходит в «будущее» истории не нужно — просто заменяем.
+        var prev = _history[0];
+        _history.RemoveAt(0);
+        if (_image != null)
+        {
+            _history.Insert(0, _image); // текущий становится «последним» в истории (чтобы ⟲ снова вернул)
+            // отрезаем лишнее, если превысили
+            while (_history.Count > HistoryMax)
+            {
+                _history[^1].Dispose();
+                _history.RemoveAt(_history.Count - 1);
+            }
+        }
+        SetImageFromBitmap(prev);
+        UpdateStatus(Loc.T("Восстановлен предыдущий снимок."));
+    }
+
+    private void ClearHistory()
+    {
+        foreach (var b in _history)
+            b.Dispose();
+        _history.Clear();
+        UpdateStatus(Loc.T("История снимков очищена."));
+    }
+
+    /// <summary>Удаляет сохранённый снимок (файл) и очищает область редактирования.</summary>
+    private void DeleteSavedSnapshot()
+    {
+        try
+        {
+            if (File.Exists(SourcePath))
+                File.Delete(SourcePath);
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+        _image?.Dispose();
+        _image = null;
+        _imgW = 0;
+        _imgH = 0;
+        _history.Clear();
+        FitZoom();
+        _canvas.Invalidate();
+        RefreshPositionLabel();
+        UpdateStatus(Loc.T("Сохранённый снимок удалён."));
+    }
+
+    private void SetImageFromBitmap(Bitmap src)
+    {
+        _image?.Dispose();
+        _image = new Bitmap(src);
+        _imgW = src.Width;
+        _imgH = src.Height;
+        FitZoom();
+        RefreshPositionLabel();
+        _canvas.Invalidate();
     }
 
 /// <summary>Единый компактный блок: 3 кнопки-зоны + чекбоксы объектов в 2 колонки.</summary>
@@ -506,16 +663,19 @@ public sealed class LayoutEditorForm : Form
         // Кнопки-зоны (свёрнутые, компактные).
         _btnZoneSurvivors.Text = Loc.T("Выделить область выживших");
         StyleZoneButton(_btnZoneSurvivors, Theme.Warn);
+        _tooltip.SetToolTip(_btnZoneSurvivors, Loc.T("Обвести область со списком выживших на снимке"));
         _btnZoneSurvivors.Click += (_, _) => ToggleZoneMode(SelSurvivorsZone);
         box.Controls.Add(_btnZoneSurvivors);
 
         _btnZoneKiller.Text = Loc.T("Подношение киллера");
         StyleZoneButton(_btnZoneKiller, Theme.Killer);
+        _tooltip.SetToolTip(_btnZoneKiller, Loc.T("Обвести область подношения киллера"));
         _btnZoneKiller.Click += (_, _) => ToggleZoneMode(SelKillerZone);
         box.Controls.Add(_btnZoneKiller);
 
         _btnZoneMy.Text = Loc.T("Ваше подношение");
         StyleZoneButton(_btnZoneMy, Theme.Accent);
+        _tooltip.SetToolTip(_btnZoneMy, Loc.T("Обвести область вашего подношения"));
         _btnZoneMy.Click += (_, _) => ToggleZoneMode(SelMyZone);
         box.Controls.Add(_btnZoneMy);
 
@@ -637,13 +797,15 @@ private void SelectItem(int item)
         _sync = true;
 
         for (int i = 0; i < 4; i++)
-            _playerChecks[i].BackColor = i == item ? Color.FromArgb(52, 52, 70) : Theme.Card;
+            _playerChecks[i].BackColor = i == item || _multiSel.Contains(i)
+                ? Color.FromArgb(52, 52, 70)
+                : Theme.Card;
 
         bool isZone = item is SelSurvivorsZone or SelKillerZone or SelMyZone;
         _animShow.Enabled = item != SelNone && !isZone;
         _animHide.Enabled = item != SelNone && !isZone;
-        _slideCombo.Enabled = item != SelNone && !isZone && item is not (SelKiller or SelMy);
-        _hideSlideCombo.Enabled = item != SelNone && !isZone && item is not (SelKiller or SelMy);
+        _slideCombo.Enabled = item != SelNone && !isZone;
+        _hideSlideCombo.Enabled = item != SelNone && !isZone;
         _scaleBox.Enabled = item != SelNone && !isZone;
         _showDur.Enabled = item != SelNone && !isZone;
         _hideDur.Enabled = item != SelNone && !isZone;
@@ -656,8 +818,14 @@ private void SelectItem(int item)
             _detailsTitle.Text = Loc.T(item == SelKiller ? "Подношение убийцы" : "Ваше подношение");
             _animShow.SelectedIndex = Math.Clamp(a.AnimShow, 0, AnimKind.Names.Length - 1);
             _animHide.SelectedIndex = Math.Clamp(a.AnimHide, 0, AnimKind.Names.Length - 1);
-            _slideCombo.SelectedIndex = 0;
-            _hideSlideCombo.SelectedIndex = 0;
+            _slideCombo.SelectedIndex = a.SlideFrom switch
+            {
+                "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+            };
+            _hideSlideCombo.SelectedIndex = a.HideSlideFrom switch
+            {
+                "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+            };
             _scaleBox.Value = Math.Clamp((decimal)(a.Scale * 100), 50, 300);
             _showDur.Value = a.ShowDurationMs;
             _hideDur.Value = a.HideDurationMs;
@@ -763,7 +931,7 @@ private void SelectItem(int item)
                 AnimShow = a.AnimShow, AnimHide = a.AnimHide,
                 ShowDurationMs = a.ShowDurationMs, ShowSpeed = a.ShowSpeed,
                 HideDurationMs = a.HideDurationMs, HideSpeed = a.HideSpeed,
-                SlideFrom = "top", HideSlideFrom = "top",
+                SlideFrom = a.SlideFrom, HideSlideFrom = a.HideSlideFrom,
                 ShowExtras = a.ShowExtras.Select(e => e.Clone()).ToList(),
                 HideExtras = a.HideExtras.Select(e => e.Clone()).ToList(),
             };
@@ -802,19 +970,24 @@ private void SelectItem(int item)
         }
 
         var c = _copied;
+        // Снимок состояния ДО вставки — чтобы Ctrl+Z вернул прежние значения.
+        PushUndo();
         if (_selection is SelKiller or SelMy)
         {
             var a = _selection == SelKiller ? L.KillerOffering : L.MyOffering;
+            a.X = c.X; a.Y = c.Y;
             a.Scale = c.Scale; a.OutW = c.OutW; a.OutH = c.OutH;
             a.AnimShow = c.AnimShow; a.AnimHide = c.AnimHide;
             a.ShowDurationMs = c.ShowDurationMs; a.ShowSpeed = c.ShowSpeed;
             a.HideDurationMs = c.HideDurationMs; a.HideSpeed = c.HideSpeed;
+            a.SlideFrom = c.SlideFrom; a.HideSlideFrom = c.HideSlideFrom;
             a.ShowExtras = c.ShowExtras.Select(e => e.Clone()).ToList();
             a.HideExtras = c.HideExtras.Select(e => e.Clone()).ToList();
         }
         else
         {
             var p = L.Panels[_selection];
+            p.X = c.X; p.Y = c.Y;
             p.Scale = c.Scale; p.OutW = c.OutW; p.OutH = c.OutH;
             p.AnimShow = c.AnimShow; p.AnimHide = c.AnimHide;
             p.ShowDurationMs = c.ShowDurationMs; p.ShowSpeed = c.ShowSpeed;
@@ -836,6 +1009,160 @@ private void SelectItem(int item)
     {
         _showHelp = !_showHelp;
         _canvas.Invalidate();
+    }
+
+    // ------------------------------------------------------------------ секционные копировать/вставить
+
+    /// <summary>Источник текущего выбора: PanelConfig либо AreaConfig (для подношений).</summary>
+    private object CurrentTarget()
+    {
+        if (_selection is SelKiller or SelMy)
+            return _selection == SelKiller ? (object)L.KillerOffering : L.MyOffering;
+        return L.Panels[_selection];
+    }
+
+    private static (float X, float Y, float Scale, int OutW, int OutH) PosOf(object o) =>
+        o switch
+        {
+            PanelConfig p => (p.X, p.Y, p.Scale, p.OutW, p.OutH),
+            AreaConfig a => (a.X, a.Y, a.Scale, a.OutW, a.OutH),
+            _ => (0, 0, 1, 0, 0),
+        };
+
+    private static (int AnimShow, int ShowDur, int ShowSpd, string SlideFrom, List<PanelEffect> Extras) ShowOf(object o) =>
+        o switch
+        {
+            PanelConfig p => (p.AnimShow, p.ShowDurationMs, p.ShowSpeed, p.SlideFrom,
+                p.ShowExtras.Select(e => e.Clone()).ToList()),
+            AreaConfig a => (a.AnimShow, a.ShowDurationMs, a.ShowSpeed, a.SlideFrom,
+                a.ShowExtras.Select(e => e.Clone()).ToList()),
+            _ => (AnimKind.Fade, 400, 50, "top", new List<PanelEffect>()),
+        };
+
+    private static (int AnimHide, int HideDur, int HideSpd, string HideSlideFrom, List<PanelEffect> Extras) HideOf(object o) =>
+        o switch
+        {
+            PanelConfig p => (p.AnimHide, p.HideDurationMs, p.HideSpeed, p.HideSlideFrom,
+                p.HideExtras.Select(e => e.Clone()).ToList()),
+            AreaConfig a => (a.AnimHide, a.HideDurationMs, a.HideSpeed, a.HideSlideFrom,
+                a.HideExtras.Select(e => e.Clone()).ToList()),
+            _ => (AnimKind.Fade, 400, 50, "top", new List<PanelEffect>()),
+        };
+
+    private void CopySection(string which)
+    {
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
+        {
+            _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
+            return;
+        }
+        var o = CurrentTarget();
+        switch (which)
+        {
+            case "pos":
+                _copiedPos = PosOf(o);
+                break;
+            case "show":
+                _copiedShow = ShowOf(o);
+                break;
+            case "hide":
+                _copiedHide = HideOf(o);
+                break;
+        }
+        _copiedInfo.Text = Loc.T("Секция скопирована.");
+        UpdateStatus(Loc.T("Секция скопирована."));
+    }
+
+    private void PasteSection(string which)
+    {
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
+        {
+            _copiedInfo.Text = Loc.T("Выберите объект для вставки настроек.");
+            return;
+        }
+        var o = CurrentTarget();
+        // Снимок состояния ДО вставки — чтобы Ctrl+Z вернул прежние позицию/анимации.
+        PushUndo();
+        switch (which)
+        {
+            case "pos":
+                if (_copiedPos is not { } pos) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
+                // «Позиция и масштаб» применяем ко всем выделенным (мультивыбор) либо к одному объекту.
+                foreach (var t in _multiSel.Count > 0 ? new List<int>(_multiSel) : new List<int> { _selection })
+                {
+                    if (t >= 0 && t < 4)
+                    {
+                        var pp = L.Panels[t];
+                        pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.OutW = pos.OutW; pp.OutH = pos.OutH;
+                    }
+                    else if (t is SelKiller or SelMy)
+                    {
+                        var aa = t == SelKiller ? L.KillerOffering : L.MyOffering;
+                        aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.OutW = pos.OutW; aa.OutH = pos.OutH;
+                    }
+                }
+                break;
+            case "show":
+                if (_copiedShow is not { } sh) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
+                if (o is PanelConfig p2) { p2.AnimShow = sh.AnimShow; p2.ShowDurationMs = sh.ShowDur; p2.ShowSpeed = sh.ShowSpd; p2.SlideFrom = sh.SlideFrom; CopyExtras(sh.Extras, p2.ShowExtras); }
+                if (o is AreaConfig a2) { a2.AnimShow = sh.AnimShow; a2.ShowDurationMs = sh.ShowDur; a2.ShowSpeed = sh.ShowSpd; a2.SlideFrom = sh.SlideFrom; CopyExtras(sh.Extras, a2.ShowExtras); }
+                break;
+            case "hide":
+                if (_copiedHide is not { } hd) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
+                if (o is PanelConfig p3) { p3.AnimHide = hd.AnimHide; p3.HideDurationMs = hd.HideDur; p3.HideSpeed = hd.HideSpd; p3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, p3.HideExtras); }
+                if (o is AreaConfig a3) { a3.AnimHide = hd.AnimHide; a3.HideDurationMs = hd.HideDur; a3.HideSpeed = hd.HideSpd; a3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, a3.HideExtras); }
+                break;
+        }
+        SelectItem(_selection);
+        Touch();
+        _canvas.Invalidate();
+        _copiedInfo.Text = Loc.T("Секция вставлена.");
+        UpdateStatus(Loc.T("Секция вставлена."));
+    }
+
+    /// <summary>Заголовок секции с маленькими квадратными кнопками «копировать/вставить» справа.</summary>
+    private Control SectionHeader(string title, string which)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 2) };
+        row.Controls.Add(new Label
+        {
+            Text = title,
+            AutoSize = true,
+            Font = new Font("Segoe UI Semibold", 9f),
+            ForeColor = Theme.Killer,
+            Margin = new Padding(0, 5, 10, 0),
+        });
+        var copy = SmallSquareBtn("⧉");
+        copy.Width = 30;
+        copy.Height = 30;
+        _tooltip.SetToolTip(copy, Loc.T("Скопировать раздел: ") + title);
+        copy.Click += (_, _) => CopySection(which);
+        row.Controls.Add(copy);
+        var paste = SmallSquareBtn("⇪");
+        paste.Width = 30;
+        paste.Height = 30;
+        _tooltip.SetToolTip(paste, Loc.T("Вставить раздел: ") + title);
+        paste.Click += (_, _) => PasteSection(which);
+        row.Controls.Add(paste);
+        return row;
+    }
+
+    private static Button SmallSquareBtn(string glyph)
+    {
+        var b = new Button
+        {
+            Text = glyph,
+            Width = 26,
+            Height = 26,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(52, 52, 70),
+            ForeColor = Theme.Text,
+            Cursor = Cursors.Hand,
+            Font = new Font("Segoe UI", 11f),
+            Margin = new Padding(0, 0, 6, 4), // как у SmallButton — ровный ряд
+        };
+        b.FlatAppearance.BorderColor = Color.FromArgb(80, 80, 100);
+        return b;
     }
 
     /// <summary>Рисует подсказку об управлении поверх картинки — слева сверху по угловому маркеру.</summary>
@@ -900,6 +1227,8 @@ private void SelectItem(int item)
             var a = _selection == SelKiller ? L.KillerOffering : L.MyOffering;
             a.AnimShow = animShow;
             a.AnimHide = animHide;
+            a.SlideFrom = slide;
+            a.HideSlideFrom = hideSlide;
             a.Scale = scale;
             a.ShowDurationMs = showDur;
             a.ShowSpeed = showSpd;
@@ -1114,6 +1443,34 @@ private void SelectItem(int item)
         _btnPlay.Cursor = Cursors.Hand;
         _btnPlay.FlatAppearance.BorderColor = Theme.Ok;
         _btnPlay.Click += (_, _) => PlayPreview();
+        _tooltip.SetToolTip(_btnPlay, Loc.T("Показать превью анимации объектов по снимку"));
+
+        // Количество показов: сколько раз подряд проигрывать HUD после одного запуска.
+        _repeats.Minimum = 1;
+        _repeats.Maximum = 20;
+        _repeats.AutoSize = false;
+        _repeats.Width = 60;
+        _repeats.Height = 28;
+        _repeats.BackColor = Theme.InputBg;
+        _repeats.ForeColor = Theme.Text;
+        _repeats.Value = Math.Clamp(L.ShowRepeats, 1, 20);
+        _repeatsValue.AutoSize = false;
+        _repeatsValue.Width = 70;
+        _repeatsValue.Height = 28;
+        _repeatsValue.ForeColor = Theme.Dim;
+        _repeatsValue.Font = Theme.Small;
+        _repeatsValue.TextAlign = ContentAlignment.MiddleLeft;
+        _repeats.ValueChanged += (_, _) =>
+        {
+            if (_sync)
+                return;
+            _repeatsValue.Text = $"{_repeats.Value}";
+            L.ShowRepeats = Math.Max(1, (int)_repeats.Value);
+            MarkProfileDirty();
+        };
+        _repeatsValue.Text = $"{_repeats.Value}";
+        _tooltip.SetToolTip(_repeats, Loc.T("Сколько раз подряд показывать HUD после одного нажатия (1–20)"));
+        _tooltip.SetToolTip(_repeatsValue, Loc.T("Сколько раз подряд показывать HUD после одного нажатия (1–20)"));
 
         var stack = new FlowLayoutPanel
         {
@@ -1127,8 +1484,36 @@ private void SelectItem(int item)
         };
         stack.Controls.Add(DisplayRow(Loc.T("Непрозрачность (0 = прозрачно):"), SliderPair(_opacity, _opacityValue)));
         stack.Controls.Add(DisplayRow(Loc.T("Показ на экране, сек (0 = всегда):"), _duration));
+        stack.Controls.Add(DisplayRow(Loc.T("Показов:"), RepeatsPair()));
         stack.Controls.Add(_btnPlay);
         return stack;
+    }
+
+    /// <summary>Счётчик показов: число + стрелки ▲▼ справа.</summary>
+    private Control RepeatsPair()
+    {
+        var up = SmallButton("▲");
+        up.Width = 26;
+        up.Height = 24;
+        up.Click += (_, _) =>
+        {
+            _sync = false;
+            _repeats.Value = Math.Min(_repeats.Maximum, _repeats.Value + 1);
+        };
+        var down = SmallButton("▼");
+        down.Width = 26;
+        down.Height = 24;
+        down.Click += (_, _) =>
+        {
+            _sync = false;
+            _repeats.Value = Math.Max(_repeats.Minimum, _repeats.Value - 1);
+        };
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        row.Controls.Add(_repeats);
+        row.Controls.Add(_repeatsValue);
+        row.Controls.Add(up);
+        row.Controls.Add(down);
+        return row;
     }
 
     private static FlowLayoutPanel SliderPair(TrackBar bar, Label value)
@@ -1171,6 +1556,8 @@ private void SelectItem(int item)
         _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
         _opacityValue.Text = $"{_opacity.Value}%";
         _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
+        _repeats.Value = Math.Clamp(L.ShowRepeats, 1, 20);
+        _repeatsValue.Text = $"{_repeats.Value}";
         _sync = false;
     }
 
@@ -1190,6 +1577,7 @@ private void SelectItem(int item)
         };
         var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
         btn.Width = 168;
+        _tooltip.SetToolTip(btn, Loc.T("Добавить дополнительный эффект (затем блок под кнопкой)"));
         btn.Click += (_, _) =>
         {
             var list = show ? _detailShowExtras : _detailHideExtras;
@@ -1274,6 +1662,7 @@ private void SelectItem(int item)
             Cursor = Cursors.Hand,
             Margin = new Padding(0, 0, 0, 0),
         };
+        _tooltip.SetToolTip(del, Loc.T("Удалить этот эффект"));
         del.Click += (_, _) =>
         {
             // Удаляем эффект и пересобираем панель: индексы оставшихся блоков сдвинулись,
@@ -1407,7 +1796,9 @@ private void SelectItem(int item)
         Control durRow, Control speedRow)
     {
         bool isSlide = effect.Kind == AnimKind.Slide;
-        bool hasSettings = effect.Kind != AnimKind.None && !AnimKind.HasParticles(effect.Kind);
+        // Настройки показываем для любых ненулевых типов, включая частицы:
+        // у звёзд/искр/дыма работают Сила (яркость), Длительность и Скорость.
+        bool hasSettings = effect.Kind != AnimKind.None;
         dirRow.Visible = isSlide;
         intensityRow.Visible = hasSettings;
         durRow.Visible = hasSettings;
@@ -1737,6 +2128,15 @@ private void SelectItem(int item)
     private void CaptureScreen()
     {
         CancelZoneMode(silent: true);
+        // Если текущий снимок уже есть — не стираем молча: спрашиваем подтверждение (фон сохранится в истории).
+        if (_image != null)
+        {
+            var q = MessageBox.Show(this,
+                Loc.T("Заменить текущий снимок на новый? Прежний сохранится в истории (⟲)."),
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (q != DialogResult.Yes)
+                return;
+        }
         Hide();
         Application.DoEvents();
         Thread.Sleep(250);
@@ -1774,6 +2174,10 @@ private void SelectItem(int item)
         {
             using var bmp = new Bitmap(path);
             SetImage(BitsFromBitmap(bmp), bmp.Width, bmp.Height);
+            // Открытая картинка становится текущим фоном редактора: сохраняем её в общий
+            // файл layout_source.png, чтобы и «Воспроизвести», и следующий запуск редактора
+            // показывали именно её, а не какой-то старый снимок.
+            SaveSourceCopy();
         }
         catch (Exception ex)
         {
@@ -1800,6 +2204,8 @@ private void SelectItem(int item)
 
     private void SetImage(byte[] bgra, int w, int h)
     {
+        // Прежний снимок не выбрасываем — он уходит в историю (кнопка «⟲» вернёт его).
+        PushHistory();
         _image?.Dispose();
         _image = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         var data = _image.LockBits(new Rectangle(0, 0, w, h),
@@ -2210,36 +2616,52 @@ private void SelectItem(int item)
         float fx = (float)dxPx / _imgW;
         float fy = (float)dyPx / _imgH;
 
-        if (_selection == SelSurvivorsZone)
+        // База перемещения: при активном мультивыборе двигаем все элементы набора.
+        var targets = _multiSel.Count > 0
+            ? new List<int>(_multiSel)
+            : new List<int> { _selection };
+
+        bool moved = false;
+        foreach (int item in targets)
         {
-            L.CaptLeft = Math.Clamp(L.CaptLeft + fx, 0f, 1f);
-            L.CaptTop = Math.Clamp(L.CaptTop + fy, 0f, 1f);
-        }
-        else if (_selection == SelKillerZone)
-        {
-            var k = L.KillerOffering;
-            k.CaptLeft = Math.Clamp(k.CaptLeft + fx, 0f, 1f);
-            k.CaptTop = Math.Clamp(k.CaptTop + fy, 0f, 1f);
-        }
-        else if (_selection == SelMyZone)
-        {
-            var m = L.MyOffering;
-            m.CaptLeft = Math.Clamp(m.CaptLeft + fx, 0f, 1f);
-            m.CaptTop = Math.Clamp(m.CaptTop + fy, 0f, 1f);
-        }
-        else if (_selection is SelKiller or SelMy)
-        {
-            var a = _selection == SelKiller ? L.KillerOffering : L.MyOffering;
-            a.X = Math.Clamp(a.X + fx, 0f, 1f);
-            a.Y = Math.Clamp(a.Y + fy, 0f, 1f);
-        }
-        else
-        {
-            var p = L.Panels[_selection];
-            p.X = Math.Clamp(p.X + fx, 0f, 1f);
-            p.Y = Math.Clamp(p.Y + fy, 0f, 1f);
+            if (item == SelSurvivorsZone)
+            {
+                L.CaptLeft = Math.Clamp(L.CaptLeft + fx, 0f, 1f);
+                L.CaptTop = Math.Clamp(L.CaptTop + fy, 0f, 1f);
+                moved = true;
+            }
+            else if (item == SelKillerZone)
+            {
+                var k = L.KillerOffering;
+                k.CaptLeft = Math.Clamp(k.CaptLeft + fx, 0f, 1f);
+                k.CaptTop = Math.Clamp(k.CaptTop + fy, 0f, 1f);
+                moved = true;
+            }
+            else if (item == SelMyZone)
+            {
+                var m = L.MyOffering;
+                m.CaptLeft = Math.Clamp(m.CaptLeft + fx, 0f, 1f);
+                m.CaptTop = Math.Clamp(m.CaptTop + fy, 0f, 1f);
+                moved = true;
+            }
+            else if (item is SelKiller or SelMy)
+            {
+                var a = item == SelKiller ? L.KillerOffering : L.MyOffering;
+                a.X = Math.Clamp(a.X + fx, 0f, 1f);
+                a.Y = Math.Clamp(a.Y + fy, 0f, 1f);
+                moved = true;
+            }
+            else
+            {
+                var p = L.Panels[item];
+                p.X = Math.Clamp(p.X + fx, 0f, 1f);
+                p.Y = Math.Clamp(p.Y + fy, 0f, 1f);
+                moved = true;
+            }
         }
 
+        if (!moved)
+            return false;
         Touch();
         RefreshPositionLabel();
         _canvas.Invalidate();
@@ -2290,9 +2712,13 @@ private void SelectItem(int item)
             {
                 _dragMode = 2;
                 _dragStart = e.Location;
-                _dragScaleStart = _selection is SelKiller or SelMy
-                    ? (_selection == SelKiller ? L.KillerOffering.Scale : L.MyOffering.Scale)
-                    : L.Panels[_selection].Scale;
+                _dragScaleStart = _selection switch
+                {
+                    SelKiller => L.KillerOffering.Scale,
+                    SelMy => L.MyOffering.Scale,
+                    SelSurvivorsZone or SelKillerZone or SelMyZone => 1f,
+                    _ => L.Panels[_selection].Scale,
+                };
                 _dragRectStart = _selection switch
                 {
                     SelSurvivorsZone => Rectangle.Round(SurvivorsZoneImage()),
@@ -2342,6 +2768,20 @@ private void SelectItem(int item)
             _lastSelClick = e.Location;
             _lastSelClickItem = item;
 
+            if ((ModifierKeys & Keys.Shift) != 0 && item is >= 0 or SelKiller or SelMy)
+            {
+                // Shift+клик по панели/подношению — мультивыбор: добавляем/убираем элемент,
+                // оставляя остальные. Активным становится кликнутый.
+                if (!_multiSel.Add(item))
+                    _multiSel.Remove(item);
+                _selection = item;
+                _canvas.Invalidate();
+                Touch();
+                return;
+            }
+
+            // Обычный клик — единичный выбор: набор сбрасываем.
+            _multiSel.Clear();
             SelectItem(item);
 
             if (item is SelSurvivorsZone or SelKillerZone or SelMyZone)
