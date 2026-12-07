@@ -488,10 +488,10 @@ public sealed class LayoutEditorForm : Form
             ?.SetValue(_canvas, true);
     }
 
-    /// <summary>Ряд кнопок секции «Снимок»: захват, открыть PNG, справка, сброс вида, сетка.</summary>
+    /// <summary>Ряд кнопок секции «Снимок»: захват, открыть PNG, справка, сброс вида, сетка, история, удаление.</summary>
     private Control BuildSnapshotRow()
     {
-        var srcRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        var srcRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
         var btnCapture = SmallButton(Loc.T("Снять экран"));
         btnCapture.Click += (_, _) => CaptureScreen();
         _tooltip.SetToolTip(btnCapture, Loc.T("Снять текущий экран (игра с открытым Tab)"));
@@ -544,7 +544,7 @@ public sealed class LayoutEditorForm : Form
         _tooltip.SetToolTip(btnDelSnap, Loc.T("Удалить сохранённый снимок и очистить фон редактора"));
         btnDelSnap.Click += (_, _) => DeleteSavedSnapshot();
         srcRow.Controls.Add(btnDelSnap);
-        // Где хранится снимок — подпись под рядом (мелко, dim).
+        // Подпись «где хранится» — на отдельной строке, чтобы не толкала кнопки за край.
         var pathLabel = new Label
         {
             Text = Loc.F("Снимок хранится здесь: {0}", SourcePath),
@@ -554,6 +554,7 @@ public sealed class LayoutEditorForm : Form
             Margin = new Padding(0, 2, 0, 2),
             MaximumSize = new Size(370, 0),
         };
+        srcRow.SetFlowBreak(pathLabel, true);
         srcRow.Controls.Add(pathLabel);
         return srcRow;
     }
