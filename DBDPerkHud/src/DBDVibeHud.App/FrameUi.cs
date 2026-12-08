@@ -1,0 +1,245 @@
+﻿using System.Drawing;
+using System.Windows.Forms;
+
+namespace DBDVibeHud.App;
+
+/// <summary>
+/// UI-контейнер секции «Рамка» в редакторе: чекбоксы, поля, кнопки цвета.
+/// Держит ссылки на контролы и умеет загружать/применять FrameStyle.
+/// </summary>
+public sealed class FrameUi
+{
+    // Цвета темы редактора (дублируются из LayoutEditorForm.Theme, чтобы FrameUi был отдельным
+    // файлом и не зависел от вложенного private-класса).
+    private static readonly Color TText = Color.FromArgb(235, 235, 242);
+    private static readonly Color TDim = Color.FromArgb(160, 160, 180);
+    private static readonly Color TAccent = Color.FromArgb(110, 145, 255);
+    private static readonly Color TInputBg = Color.FromArgb(46, 46, 60);
+
+    public readonly FlowLayoutPanel Root = new()
+    {
+        FlowDirection = FlowDirection.TopDown,
+        WrapContents = false,
+        AutoSize = true,
+        AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        Margin = new Padding(0, 2, 0, 2),
+    };
+
+    // Подложка.
+    public readonly CheckBox BackdropEnabled = new() { Text = "", AutoSize = true };
+    public readonly Button BackdropColorBtn = SmallButton("", primary: false);
+    public readonly FocusWheel BackdropAlpha = NewWheel(0, 255, 5);
+    public readonly FocusWheel Padding = NewWheel(0, 200, 1);
+    public readonly FocusWheel CornerRadius = NewWheel(0, 300, 1);
+
+    // Обводка.
+    public readonly CheckBox BorderEnabled = new() { Text = "", AutoSize = true };
+    public readonly WheelBox BorderStyle = new();
+    public readonly FocusWheel BorderWidth = NewWheel(1, 60, 1);
+    public readonly Button BorderColorBtn = SmallButton("", primary: false);
+    public readonly FocusWheel BorderAlpha = NewWheel(0, 255, 5);
+    public readonly FocusWheel BorderOutset = NewWheel(0, 200, 1);
+
+    // Тень.
+    public readonly CheckBox ShadowEnabled = new() { Text = "", AutoSize = true };
+    public readonly Button ShadowColorBtn = SmallButton("", primary: false);
+    public readonly FocusWheel ShadowAlpha = NewWheel(0, 255, 5);
+    public readonly FocusWheel ShadowOffsetX = NewWheel(-300, 300, 1);
+    public readonly FocusWheel ShadowOffsetY = NewWheel(-300, 300, 1);
+    public readonly FocusWheel ShadowBlur = NewWheel(0, 200, 1);
+
+    // Наложение.
+    public readonly WheelBox Blend = new();
+
+    public FrameUi()
+    {
+        BorderStyle.Items.AddRange(DBDVibeHud.App.BorderStyleKind.Names.Select(n => (object)Loc.T(n)).ToArray());
+        Blend.Items.AddRange(DBDVibeHud.App.BlendKind.Names.Select(n => (object)Loc.T(n)).ToArray());
+    }
+
+    /// <summary>Строит секцию (панель) в переданный родительский контейнер. Вызывается один раз.</summary>
+    public void Build()
+    {
+        Root.Controls.Clear();
+        Root.Controls.Add(FieldRow(Loc.T("Подложка:"), Toggle(BackdropEnabled)));
+        Root.Controls.Add(ColorRow(Loc.T("Цвет подложки:"), BackdropColorBtn, BackdropEnabled));
+        Root.Controls.Add(FieldRow(Loc.T("Прозрачность:"), BackdropAlpha));
+        Root.Controls.Add(FieldRow(Loc.T("Отступ:"), Padding));
+        Root.Controls.Add(FieldRow(Loc.T("Скругление:"), CornerRadius));
+
+        Root.Controls.Add(FieldRow(Loc.T("Обводка:"), Toggle(BorderEnabled)));
+        Root.Controls.Add(ColorRow(Loc.T("Цвет обводки:"), BorderColorBtn, BorderEnabled));
+        Root.Controls.Add(FieldRow(Loc.T("Стиль:"), BorderStyle));
+        Root.Controls.Add(FieldRow(Loc.T("Толщина:"), BorderWidth));
+        Root.Controls.Add(FieldRow(Loc.T("Прозрачность:"), BorderAlpha));
+        Root.Controls.Add(FieldRow(Loc.T("Отступ рамки:"), BorderOutset));
+
+        Root.Controls.Add(FieldRow(Loc.T("Тень:"), Toggle(ShadowEnabled)));
+        Root.Controls.Add(ColorRow(Loc.T("Цвет тени:"), ShadowColorBtn, ShadowEnabled));
+        Root.Controls.Add(FieldRow(Loc.T("Прозрачность:"), ShadowAlpha));
+        Root.Controls.Add(FieldRow(Loc.T("Смещение X:"), ShadowOffsetX));
+        Root.Controls.Add(FieldRow(Loc.T("Смещение Y:"), ShadowOffsetY));
+        Root.Controls.Add(FieldRow(Loc.T("Размытие:"), ShadowBlur));
+
+        Root.Controls.Add(FieldRow(Loc.T("Наложение:"), Blend));
+    }
+
+    /// <summary>Заполняет контролы из стиля.</summary>
+    public void Load(FrameStyle s)
+    {
+        BackdropEnabled.Checked = s.BackdropEnabled;
+        BackdropColorBtn.BackColor = s.BackdropColor;
+        BackdropAlpha.Value = s.BackdropAlpha;
+        Padding.Value = s.Padding;
+        CornerRadius.Value = s.CornerRadius;
+
+        BorderEnabled.Checked = s.BorderEnabled;
+        BorderColorBtn.BackColor = s.BorderColor;
+        BorderStyle.SelectedIndex = Math.Clamp(s.BorderStyle, 0, DBDVibeHud.App.BorderStyleKind.Names.Length - 1);
+        BorderWidth.Value = Math.Clamp(s.BorderWidth, 1, 60);
+        BorderAlpha.Value = s.BorderAlpha;
+        BorderOutset.Value = s.BorderOutset;
+
+        ShadowEnabled.Checked = s.ShadowEnabled;
+        ShadowColorBtn.BackColor = s.ShadowColor;
+        ShadowAlpha.Value = s.ShadowAlpha;
+        ShadowOffsetX.Value = s.ShadowOffsetX;
+        ShadowOffsetY.Value = s.ShadowOffsetY;
+        ShadowBlur.Value = s.ShadowBlur;
+
+        Blend.SelectedIndex = s.Blend == DBDVibeHud.App.BlendKind.Multiply ? 1 : 0;
+    }
+
+    /// <summary>Применяет значения контролов к стилю.</summary>
+    public void Apply(FrameStyle s)
+    {
+        s.BackdropEnabled = BackdropEnabled.Checked;
+        s.BackdropColorArgb = BackdropColorBtn.BackColor.ToArgb();
+        s.BackdropAlpha = (int)BackdropAlpha.Value;
+        s.Padding = (int)Padding.Value;
+        s.CornerRadius = (int)CornerRadius.Value;
+
+        s.BorderEnabled = BorderEnabled.Checked;
+        s.BorderColorArgb = BorderColorBtn.BackColor.ToArgb();
+        s.BorderStyle = Math.Max(0, BorderStyle.SelectedIndex);
+        s.BorderWidth = (int)BorderWidth.Value;
+        s.BorderAlpha = (int)BorderAlpha.Value;
+        s.BorderOutset = (int)BorderOutset.Value;
+
+        s.ShadowEnabled = ShadowEnabled.Checked;
+        s.ShadowColorArgb = ShadowColorBtn.BackColor.ToArgb();
+        s.ShadowAlpha = (int)ShadowAlpha.Value;
+        s.ShadowOffsetX = (int)ShadowOffsetX.Value;
+        s.ShadowOffsetY = (int)ShadowOffsetY.Value;
+        s.ShadowBlur = (int)ShadowBlur.Value;
+
+        s.Blend = Blend.SelectedIndex == 1 ? DBDVibeHud.App.BlendKind.Multiply : DBDVibeHud.App.BlendKind.SourceOver;
+    }
+
+    private static CheckBox Toggle(CheckBox c)
+    {
+        c.Text = "";
+        c.Width = 40;
+        c.CheckAlign = ContentAlignment.MiddleLeft;
+        return c;
+    }
+
+    private Control ColorRow(string label, Button btn, CheckBox enable)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
+        row.Controls.Add(new Label
+        {
+            Text = label,
+            AutoSize = true,
+            ForeColor = TText,
+            Margin = new Padding(0, 6, 8, 0),
+        });
+        btn.Width = 60;
+        btn.Height = 28;
+        btn.Text = "";
+        btn.Cursor = Cursors.Hand;
+        btn.FlatStyle = FlatStyle.Flat;
+        btn.Margin = new Padding(0, 1, 4, 0);
+        btn.Click += (_, _) =>
+        {
+            using var dlg = new ColorDialog { Color = btn.BackColor, FullOpen = true };
+            if (dlg.ShowDialog() == DialogResult.OK)
+            {
+                btn.BackColor = dlg.Color;
+                OnChanged?.Invoke();
+            }
+        };
+        row.Controls.Add(btn);
+        var lbl = new Label
+        {
+            Text = enable?.Checked == true ? "●" : "○",
+            AutoSize = true,
+            ForeColor = TDim,
+            Margin = new Padding(0, 6, 0, 0),
+        };
+        if (enable != null)
+        {
+            enable.CheckedChanged += (_, _) => lbl.Text = enable.Checked ? "●" : "○";
+        }
+        row.Controls.Add(lbl);
+        return row;
+    }
+
+    private static TableLayoutPanel FieldRow(string label, Control input)
+    {
+        var row = new TableLayoutPanel
+        {
+            AutoSize = false,
+            Height = 34,
+            Width = 350,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0, 2, 0, 2),
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        row.Controls.Add(new Label
+        {
+            Text = label,
+            AutoSize = false,
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            ForeColor = TText,
+            Margin = new Padding(0),
+        }, 0, 0);
+        input.Dock = DockStyle.Left;
+        input.Anchor = AnchorStyles.Left;
+        row.Controls.Add(input, 1, 0);
+        return row;
+    }
+
+    private static Button SmallButton(string text, bool primary)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Height = 34,
+            AutoSize = false,
+            Width = primary ? 150 : 130,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = primary ? TAccent : TInputBg,
+            ForeColor = primary ? Color.White : TText,
+            Margin = new Padding(0, 0, 6, 4),
+            Cursor = Cursors.Hand,
+        };
+        b.FlatAppearance.BorderColor = primary ? TAccent : Color.FromArgb(70, 70, 90);
+        return b;
+    }
+
+    private static FocusWheel NewWheel(int min, int max, int inc)
+    {
+        var w = new FocusWheel { Minimum = min, Maximum = max, Increment = inc, Width = 90, Height = 28 };
+        w.BackColor = TInputBg;
+        w.ForeColor = TText;
+        return w;
+    }
+
+    /// <summary>Событие изменения любого контрола секции.</summary>
+    public event Action? OnChanged;
+}

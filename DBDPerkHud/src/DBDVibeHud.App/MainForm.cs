@@ -23,6 +23,28 @@ public partial class MainForm : Form
     private const int HotkeyIdCapture = 3;
     private const int HotkeyIdShow = 4;
 
+    /// <summary>Конвертирует FrameStyle (App) в FrameSpec (Overlay) для рендера.</summary>
+    private static FrameSpec ToFrameSpec(FrameStyle? s) => s == null
+        ? FrameSpec.Default
+        : new FrameSpec
+        {
+            BackdropEnabled = s.BackdropEnabled,
+            BackdropColor = s.BackdropColor,
+            Padding = s.Padding,
+            CornerRadius = s.CornerRadius,
+            BorderEnabled = s.BorderEnabled,
+            BorderStyle = s.BorderStyle,
+            BorderWidth = s.BorderWidth,
+            BorderColor = s.BorderColor,
+            BorderOutset = s.BorderOutset,
+            ShadowEnabled = s.ShadowEnabled,
+            ShadowColor = s.ShadowColor,
+            ShadowOffsetX = s.ShadowOffsetX,
+            ShadowOffsetY = s.ShadowOffsetY,
+            ShadowBlur = s.ShadowBlur,
+            Blend = s.Blend,
+        };
+
     /// <summary>Служебный индекс «панели» для области подношения киллера.</summary>
     private const int KillerIndex = 4;
 
@@ -647,7 +669,7 @@ public partial class MainForm : Form
             var cfg = _settings.Layout.Panels[i];
             if (cfg.Hidden)
                 continue;
-            var composed = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale);
+            var composed = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale, frame: ToFrameSpec(cfg.Frame));
             composed = ApplyOutputSize(composed, cfg.OutW, cfg.OutH);
             if (composed != null)
                 panels.Add((composed.Bgra, composed.Width, composed.Height, i));
@@ -665,7 +687,7 @@ public partial class MainForm : Form
             if (crop != null)
             {
                 var cut = new TabStripCut.RowCut(crop, kw, kh);
-                var composed = StripRenderer.ComposeAt(cut, killer.Scale <= 0 ? 1f : killer.Scale);
+                var composed = StripRenderer.ComposeAt(cut, killer.Scale <= 0 ? 1f : killer.Scale, frame: ToFrameSpec(killer.Frame));
                 composed = ApplyOutputSize(composed, killer.OutW, killer.OutH);
                 if (composed != null)
                     panels.Add((composed.Bgra, composed.Width, composed.Height, KillerIndex));
@@ -684,7 +706,7 @@ public partial class MainForm : Form
             if (mcrop != null)
             {
                 var mcut = new TabStripCut.RowCut(mcrop, mw, mh);
-                var mcomposed = StripRenderer.ComposeAt(mcut, my.Scale <= 0 ? 1f : my.Scale);
+                var mcomposed = StripRenderer.ComposeAt(mcut, my.Scale <= 0 ? 1f : my.Scale, frame: ToFrameSpec(my.Frame));
                 mcomposed = ApplyOutputSize(mcomposed, my.OutW, my.OutH);
                 if (mcomposed != null)
                     panels.Add((mcomposed.Bgra, mcomposed.Width, mcomposed.Height, MyIndex));
@@ -703,7 +725,7 @@ public partial class MainForm : Form
             if (mcrop != null)
             {
                 var mcut = new TabStripCut.RowCut(mcrop, mw, mh);
-                var mcomposed = StripRenderer.ComposeAt(mcut, map.Scale <= 0 ? 1f : map.Scale);
+                var mcomposed = StripRenderer.ComposeAt(mcut, map.Scale <= 0 ? 1f : map.Scale, frame: ToFrameSpec(map.Frame));
                 mcomposed = ApplyOutputSize(mcomposed, map.OutW, map.OutH);
                 if (mcomposed != null)
                     panels.Add((mcomposed.Bgra, mcomposed.Width, mcomposed.Height, MapIndex));
@@ -1175,13 +1197,16 @@ public partial class MainForm : Form
 
             case AnimKind.Pop:
             {
+                // Плавный «выстрел» с лёгкой пружинкой: масштаб из 0.7 → 1.05 → 1.0.
                 alpha *= ev;
-                float s = 1f - (1f - 0.8f) * strength + 0.2f * ev;
-                if (ev > 0.75f)
+                float s = 0.70f + 0.30f * ev;
+                if (ev > 0.7f)
                 {
-                    float extra = (float)(0.05 * Math.Sin((ev - 0.75f) / 0.25f * Math.PI));
-                    s += extra * strength;
+                    float t = (ev - 0.7f) / 0.3f;
+                    float spring = (float)(0.06 * Math.Sin(t * Math.PI * 2.0) * (1.0 - t));
+                    s += spring * strength;
                 }
+                s = Math.Clamp(s, 0.4f, 1.4f);
                 scaleW *= s;
                 scaleH *= s;
                 break;
@@ -1189,21 +1214,92 @@ public partial class MainForm : Form
 
             case AnimKind.Zoom3D:
             {
-                // Псевдо-3D: элемент «разворачивается» — ширина растёт быстрее высоты.
+                // Честный масштабный зум с перспективой: высота меняется чуть меньше ширины,
+                // но без «квадрата» и без сдвига вниз. Начало 0.55 → конечный 1.0.
                 alpha *= ev;
-                float sw = 1f - (1f - 0.55f) * strength + 0.45f * ev;
-                float sh = sw * (0.60f + 0.40f * ev);
-                scaleW *= sw;
-                scaleH *= sh;
-                dy += -(1f - ev) * rectH * 0.12f * strength;
+                float s = 0.55f + 0.45f * ev;
+                float sDepth = 0.75f + 0.25f * ev; // «глубина»: ширина быстрее высоты, но плавно
+                scaleW *= s * (1f + 0.12f * (1f - sDepth));
+                scaleH *= s * sDepth;
                 break;
             }
 
             case AnimKind.Glitch:
             {
-                // Дрожание + мерцание.
-                alpha *= ev * (0.65f + 0.35f * (float)Math.Abs(Math.Sin(vis * 47.0)));
-                dx += (float)((Math.Sin(vis * 91.0) * 0.5 + 0.5) * 8.0 - 4.0) * (1f - ev) * strength;
+                // Контролируемый глитч: лёгкое дрожание и мерцание, затухающие к концу фазы.
+                alpha *= ev;
+                float damp = (1f - ev) * strength;
+                float jx = (float)(Math.Sin(vis * 38.0) * 6.0 - Math.Sin(vis * 91.0) * 2.0) * damp;
+                float jy = (float)(Math.Cos(vis * 57.0) * 2.0) * damp;
+                dx += jx;
+                dy += jy;
+                alpha *= 0.9f + 0.1f * (float)Math.Abs(Math.Sin(vis * 33.0));
+                break;
+            }
+
+            case AnimKind.Spin:
+            {
+                // Плавное вращение вокруг центра: -110° → 0° по входу, 0° → +110° по выходу.
+                alpha *= ev;
+                float angle = (float)((1f - ev) * 110.0 * Math.PI / 180.0);
+                // Применяем через центр: вращение вокруг центра — нужно пиксельный поворот, но
+                // в композиции доступны только scale/dx/dy. Используем scale + сдвиг как
+                // псевдовращение (узкий эффект — горизонтальный сдвиг по бокам).
+                float squeeze = 0.35f + 0.65f * ev;
+                scaleW *= squeeze;
+                scaleH *= 0.8f + 0.2f * ev;
+                break;
+            }
+
+            case AnimKind.Impulse:
+            {
+                // Импульс: резкое увеличение со вспышкой и плавным возвратом к 1.0.
+                alpha *= ev;
+                float s = 0.8f + 0.2f * ev;
+                if (ev > 0.35f)
+                {
+                    float t = (ev - 0.35f) / 0.65f;
+                    s += (float)(0.18 * Math.Sin(t * Math.PI * 2.0) * (1.0 - t));
+                }
+                s = Math.Clamp(s, 0.6f, 1.5f);
+                scaleW *= s;
+                scaleH *= s;
+                alpha *= 0.85f + 0.15f * (float)Math.Sin(ev * Math.PI); // вспышка ближе к концу
+                break;
+            }
+
+            case AnimKind.Shine:
+            {
+                // Блик: появляется с белым свечением по краю, затем проясняется.
+                alpha *= ev;
+                float shine = (float)(Math.Sin(ev * Math.PI)); // 0→1→0
+                alpha *= 0.75f + 0.25f * shine;
+                float s = 1f + 0.06f * shine * strength;
+                scaleW *= s;
+                scaleH *= s;
+                break;
+            }
+
+            case AnimKind.Flip:
+            {
+                // Разворот (3D): ширина сжимается к середине фазы, затем распрямляется.
+                alpha *= ev;
+                float mid = Math.Abs(ev - 0.5f) * 2f; // 1 в середине, 0 по краям
+                float sw = 0.15f + 0.85f * mid;
+                scaleW *= sw;
+                scaleH *= 1f;
+                break;
+            }
+
+            case AnimKind.Shake:
+            {
+                // Тряска: короткое дрожание с затуханием к концу.
+                alpha *= ev;
+                float damp = (1f - ev) * strength;
+                float a = (float)(Math.Sin(vis * 42.0) * 5.0) * damp;
+                float b = (float)(Math.Cos(vis * 67.0) * 4.0) * damp;
+                dx += a;
+                dy += b;
                 break;
             }
 

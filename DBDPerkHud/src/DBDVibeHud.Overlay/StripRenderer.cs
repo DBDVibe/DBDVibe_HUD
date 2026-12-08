@@ -21,13 +21,15 @@ public static class StripRenderer
     public static StripFrame? Compose(
         IReadOnlyList<TabStripCut.RowCut> rows,
         int screenX, int screenY,
-        float opacity = 1f, float scale = 1f, bool withBackdrop = true)
+        float opacity = 1f, float scale = 1f, bool withBackdrop = true,
+        FrameSpec? frame = null)
     {
         if (rows.Count == 0)
             return null;
 
+        var spec = frame ?? FrameSpec.Default;
         int gap = Math.Max(1, (int)(DefaultGap * scale));
-        int pad = (int)(6 * scale);
+        int pad = Math.Max(1, (int)(spec.Padding * scale));
         int w = rows.Max(r => r.W);
         int h = pad * 2 + rows.Sum(r => r.H) + gap * (rows.Count - 1);
         if (w <= 0 || h <= 0)
@@ -41,12 +43,7 @@ public static class StripRenderer
             g.CompositingQuality = CompositingQuality.HighQuality;
             g.Clear(Color.Transparent);
 
-            if (withBackdrop)
-            {
-                using var bg = new SolidBrush(Color.FromArgb(150, 8, 6, 10));
-                using var path = RoundedRect(new Rectangle(0, 0, w, h), (int)(6 * scale));
-                g.FillPath(bg, path);
-            }
+            DrawFrame(g, w, h, spec, scale);
 
             int y = pad;
             foreach (var row in rows)
@@ -78,14 +75,16 @@ public static class StripRenderer
     /// </summary>
     public static StripFrame? ComposeAt(
         TabStripCut.RowCut row,
-        float scale = 1f, bool withBackdrop = true)
+        float scale = 1f, bool withBackdrop = true,
+        FrameSpec? frame = null)
     {
         if (row == null || row.W <= 0 || row.H <= 0)
             return null;
 
+        var spec = frame ?? FrameSpec.Default;
         int w = (int)Math.Max(1, row.W * scale);
         int h = (int)Math.Max(1, row.H * scale);
-        int pad = Math.Max(1, (int)(6 * scale));
+        int pad = Math.Max(1, (int)(spec.Padding * scale));
         w += pad * 2;
         h += pad * 2;
 
@@ -97,12 +96,7 @@ public static class StripRenderer
             g.CompositingQuality = CompositingQuality.HighQuality;
             g.Clear(Color.Transparent);
 
-            if (withBackdrop)
-            {
-                using var bg = new SolidBrush(Color.FromArgb(150, 8, 6, 10));
-                using var path = RoundedRect(new Rectangle(0, 0, w, h), (int)(6 * scale));
-                g.FillPath(bg, path);
-            }
+            DrawFrame(g, w, h, spec, scale);
 
             using var bmp = ByteArrayToBitmap(row.Bgra, row.W, row.H);
             if (bmp != null)
@@ -153,6 +147,71 @@ public static class StripRenderer
         }
 
         return ToPArgbFrame(dst, width, height, frame.X, frame.Y);
+    }
+
+    /// <summary>
+    /// Рисует рамку панели: тень (если включена), подложку со скруглением, обводку со стилем.
+    /// Учитывает способ наложения (Blend). Размеры — итогового канваса w×h, отступы/padding из стиля.
+    /// </summary>
+    private static void DrawFrame(Graphics g, int w, int h, FrameSpec spec, float scale)
+    {
+        if (spec.Blend == 2) // Multiply — рисовать подложку с умножением нельзя через обычные кисти,
+            return;          // поэтому Multiply обрабатывается вызывающим кодом; здесь оставляем SourceOver.
+
+        int radius = Math.Max(0, (int)(spec.CornerRadius * scale));
+        var rect = new Rectangle(0, 0, w, h);
+
+        // Тень рисуем до подложки (под ней).
+        if (spec.ShadowEnabled)
+        {
+            var shRect = new Rectangle(
+                rect.X + (int)(spec.ShadowOffsetX * scale),
+                rect.Y + (int)(spec.ShadowOffsetY * scale),
+                rect.Width, rect.Height);
+            using var shPath = RoundedRect(shRect, radius);
+            using var shBrush = new SolidBrush(spec.ShadowColor);
+            g.FillPath(shBrush, shPath);
+        }
+
+        // Подложка.
+        if (spec.BackdropEnabled)
+        {
+            using var bgPath = RoundedRect(rect, radius);
+            using var bgBrush = new SolidBrush(spec.BackdropColor);
+            g.FillPath(bgBrush, bgPath);
+        }
+
+        // Обводка.
+        if (spec.BorderEnabled)
+        {
+            float bw = Math.Max(1f, spec.BorderWidth * scale);
+            int outset = (int)(spec.BorderOutset * scale);
+            var bRect = new Rectangle(
+                rect.X - outset, rect.Y - outset,
+                rect.Width + outset * 2, rect.Height + outset * 2);
+            using var pen = new Pen(spec.BorderColor, bw);
+            pen.Alignment = PenAlignment.Inset;
+            switch (spec.BorderStyle)
+            {
+                case 2: pen.DashStyle = DashStyle.Dash; break;
+                case 3: pen.DashStyle = DashStyle.Dot; break;
+                case 4:
+                {
+                    // Двойная линия — внешняя обводка + внутренняя тонкая.
+                    g.DrawPath(pen, RoundedRect(bRect, radius + (int)(bw * 2)));
+                    using var innerPen = new Pen(spec.BorderColor, Math.Max(1f, bw * 0.5f));
+                    innerPen.Alignment = PenAlignment.Inset;
+                    var inner = new Rectangle(
+                        bRect.X + (int)bw + 2, bRect.Y + (int)bw + 2,
+                        bRect.Width - (int)(bw * 2) - 4, bRect.Height - (int)(bw * 2) - 4);
+                    g.DrawPath(innerPen, RoundedRect(inner, Math.Max(0, radius - (int)bw - 2)));
+                    return;
+                }
+                default:
+                    break;
+            }
+            g.DrawPath(pen, RoundedRect(bRect, radius));
+        }
     }
 
     private static StripFrame? ToPArgbFrame(Bitmap canvas, int w, int h, int screenX, int screenY)

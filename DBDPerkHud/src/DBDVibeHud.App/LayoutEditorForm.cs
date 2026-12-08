@@ -126,12 +126,15 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     // Рабочие списки дополнительных эффектов текущего выбора (ShowExtras/HideExtras).
     private readonly List<PanelEffect> _detailShowExtras = new();
     private readonly List<PanelEffect> _detailHideExtras = new();
+    // Контролы секции «Рамка» (подложка/обводка/скругление/тень/наложение).
+    private readonly FrameUi _frameUi = new();
     // Снимок настроек объекта для «Копировать/Вставить» (не в буфер обмена, в память редактора).
     private PanelConfig? _copied; // null — ничего не скопировано
     // Отдельные буферы секций: позиция/масштаб, появление, исчезание.
     private (float X, float Y, float Scale, int OutW, int OutH)? _copiedPos;
     private (int AnimShow, int ShowDur, int ShowSpd, string SlideFrom, List<PanelEffect> Extras)? _copiedShow;
     private (int AnimHide, int HideDur, int HideSpd, string HideSlideFrom, List<PanelEffect> Extras)? _copiedHide;
+    private FrameStyle? _copiedFrame;
     private readonly FocusWheel _scaleBox = new();
     private readonly FocusWheel _posX = new();
     private readonly FocusWheel _posY = new();
@@ -460,6 +463,12 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         stack.Controls.Add(FieldRow(Loc.T("Скорость:"), _hideSpd));
         stack.Controls.Add(FieldRow(Loc.T("Slide из:"), _hideSlideCombo));
         stack.Controls.Add(BuildExtrasRow(_hideExtrasPanel, show: false));
+
+        // Рамка (подложка/обводка/скругление/тень/наложение).
+        stack.Controls.Add(SectionHeader(Loc.T("Рамка"), "frame"));
+        _frameUi.OnChanged += () => ApplyFrameDetails();
+        _frameUi.Build();
+        stack.Controls.Add(_frameUi.Root);
 
         _status.ForeColor = Theme.Dim;
         _status.Font = Theme.Small;
@@ -988,6 +997,12 @@ private void SelectItem(int item)
         _showSpd.Enabled = item != SelNone && !isZone;
         _hideSpd.Enabled = item != SelNone && !isZone;
 
+        // Секция «Рамка» доступна для объектов, у которых есть Frame.
+        var fr = FrameOf();
+        _frameUi.Root.Enabled = fr != null;
+        if (fr != null)
+            _frameUi.Load(fr);
+
         if (item is SelKiller or SelMy)
         {
             var a = item == SelKiller ? L.KillerOffering : L.MyOffering;
@@ -1223,6 +1238,52 @@ private void SelectItem(int item)
         return L.Panels[_selection];
     }
 
+    /// <summary>FrameStyle текущего выбранного объекта (панель/область/зона).</summary>
+    private FrameStyle? FrameOf()
+    {
+        if (_selection is SelKiller or SelMy or SelMap)
+            return AreaItem(_selection).Frame;
+        if (_selection == SelSurvivorsZone)
+            return L.SurvivorsFrame;
+        if (_selection is >= 0 and < 4)
+            return L.Panels[_selection].Frame;
+        return null;
+    }
+
+    /// <summary>Применяет значения секции «Рамка» к текущему объекту.</summary>
+    private void ApplyFrameDetails()
+    {
+        var f = FrameOf();
+        if (f == null)
+            return;
+        _frameUi.Apply(f);
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Копирует значения FrameStyle src в dst.</summary>
+    private static void ApplyFrameStyle(FrameStyle dst, FrameStyle src)
+    {
+        dst.BackdropEnabled = src.BackdropEnabled;
+        dst.BackdropColorArgb = src.BackdropColorArgb;
+        dst.BackdropAlpha = src.BackdropAlpha;
+        dst.Padding = src.Padding;
+        dst.CornerRadius = src.CornerRadius;
+        dst.BorderEnabled = src.BorderEnabled;
+        dst.BorderStyle = src.BorderStyle;
+        dst.BorderWidth = src.BorderWidth;
+        dst.BorderColorArgb = src.BorderColorArgb;
+        dst.BorderAlpha = src.BorderAlpha;
+        dst.BorderOutset = src.BorderOutset;
+        dst.ShadowEnabled = src.ShadowEnabled;
+        dst.ShadowColorArgb = src.ShadowColorArgb;
+        dst.ShadowAlpha = src.ShadowAlpha;
+        dst.ShadowOffsetX = src.ShadowOffsetX;
+        dst.ShadowOffsetY = src.ShadowOffsetY;
+        dst.ShadowBlur = src.ShadowBlur;
+        dst.Blend = src.Blend;
+    }
+
     private static (float X, float Y, float Scale, int OutW, int OutH) PosOf(object o) =>
         o switch
         {
@@ -1253,6 +1314,20 @@ private void SelectItem(int item)
 
     private void CopySection(string which)
     {
+        // «Рамка» копируется с любого объекта, у которого есть Frame (панель, подношения, карта);
+        // позиция/анимации — как раньше (игрок/подношение).
+        if (which == "frame")
+        {
+            if (FrameOf() is null)
+            {
+                _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
+                return;
+            }
+            _copiedFrame = FrameOf()!.Clone();
+            _copiedInfo.Text = Loc.T("Секция скопирована.");
+            UpdateStatus(Loc.T("Секция скопирована."));
+            return;
+        }
         if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
         {
             _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
@@ -1314,6 +1389,12 @@ private void SelectItem(int item)
                 if (o is PanelConfig p3) { p3.AnimHide = hd.AnimHide; p3.HideDurationMs = hd.HideDur; p3.HideSpeed = hd.HideSpd; p3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, p3.HideExtras); }
                 if (o is AreaConfig a3) { a3.AnimHide = hd.AnimHide; a3.HideDurationMs = hd.HideDur; a3.HideSpeed = hd.HideSpd; a3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, a3.HideExtras); }
                 break;
+            case "frame":
+                if (_copiedFrame is not { } fr) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
+                var ff = FrameOf();
+                if (ff != null)
+                    ApplyFrameStyle(ff, fr.Clone());
+                break;
         }
         SelectItem(_selection);
         Touch();
@@ -1346,6 +1427,33 @@ private void SelectItem(int item)
         _tooltip.SetToolTip(paste, Loc.T("Вставить раздел: ") + title);
         paste.Click += (_, _) => PasteSection(which);
         row.Controls.Add(paste);
+
+        if (which == "frame")
+        {
+            var applyAll = SmallSquareBtn("⤢", theme: false);
+            applyAll.Width = 30;
+            applyAll.Height = 30;
+            _tooltip.SetToolTip(applyAll, Loc.T("Применить рамку ко всем элементам профиля"));
+            applyAll.Click += (_, _) =>
+            {
+                PushUndo();
+                var src = FrameOf()?.Clone();
+                if (src == null)
+                    return;
+                foreach (var p in L.Panels)
+                    ApplyFrameStyle(p.Frame, src.Clone());
+                ApplyFrameStyle(L.KillerOffering.Frame, src.Clone());
+                ApplyFrameStyle(L.MyOffering.Frame, src.Clone());
+                ApplyFrameStyle(L.MapZone.Frame, src.Clone());
+                ApplyFrameStyle(L.SurvivorsFrame, src.Clone());
+                SelectItem(_selection);
+                Touch();
+                _canvas.Invalidate();
+                _copiedInfo.Text = Loc.T("Рамка применена ко всем.");
+                UpdateStatus(Loc.T("Рамка применена ко всем."));
+            };
+            row.Controls.Add(applyAll);
+        }
         return row;
     }
 

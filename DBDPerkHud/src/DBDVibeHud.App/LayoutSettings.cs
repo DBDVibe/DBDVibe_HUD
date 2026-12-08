@@ -12,11 +12,18 @@ public static class AnimKind
     public const int Stars = 6;
     public const int Sparks = 7;
     public const int Smoke = 8;
+    // Новые (добавлены: вращение/импульс/блик/разворот/тряска).
+    public const int Spin = 9;
+    public const int Impulse = 10;
+    public const int Shine = 11;
+    public const int Flip = 12;
+    public const int Shake = 13;
 
     public static readonly string[] Names =
     {
         "Нет (мгновенно)", "Fade", "Slide", "Pop", "Zoom 3D",
         "Glitch", "Звёзды", "Искры", "Дым",
+        "Вращение", "Импульс", "Блик", "Разворот", "Тряска",
     };
 
     public static string Name(int kind) =>
@@ -72,8 +79,8 @@ public sealed class PanelConfig
     /// <summary>Явная высота вывода на экране, px (0 — автоматически по Scale).</summary>
     public int OutH { get; set; }
 
-    /// <summary>Анимация появления (AnimKind).</summary>
-    public int AnimShow { get; set; } = AnimKind.Fade;
+    /// <summary>Анимация появления (AnimKind); по умолчанию Slide — самая настраиваемая и стабильная.</summary>
+    public int AnimShow { get; set; } = AnimKind.Slide;
 
     /// <summary>Анимация исчезания (AnimKind).</summary>
     public int AnimHide { get; set; } = AnimKind.Fade;
@@ -103,6 +110,9 @@ public sealed class PanelConfig
 
     public bool Hidden { get; set; }
 
+    /// <summary>Настройки рамки (подложка/обводка/скругление/тень) этого объекта.</summary>
+    public FrameStyle Frame { get; set; } = new();
+
     /// <summary>Старое поле (единая анимация); используется только для миграции.</summary>
     public int Animation { get; set; }
 }
@@ -130,7 +140,7 @@ public sealed class AreaConfig
     /// <summary>Явная высота вывода, px (0 — авто).</summary>
     public int OutH { get; set; }
 
-    public int AnimShow { get; set; } = AnimKind.Zoom3D;
+    public int AnimShow { get; set; } = AnimKind.Slide;
     public int AnimHide { get; set; } = AnimKind.Fade;
 
     /// <summary>Длительность появления, мс.</summary>
@@ -157,6 +167,9 @@ public sealed class AreaConfig
     /// <summary>Направление Slide при исчезании области.</summary>
     public string HideSlideFrom { get; set; } = "top";
 
+    /// <summary>Настройки рамки (подложка/обводка/скругление/тень) этой области.</summary>
+    public FrameStyle Frame { get; set; } = new();
+
     public AreaConfig Clone() => new()
     {
         Enabled = Enabled,
@@ -168,6 +181,7 @@ public sealed class AreaConfig
         SlideFrom = SlideFrom, HideSlideFrom = HideSlideFrom,
         ShowExtras = ShowExtras.Select(e => e.Clone()).ToList(),
         HideExtras = HideExtras.Select(e => e.Clone()).ToList(),
+        Frame = Frame.Clone(),
     };
 }
 
@@ -185,6 +199,9 @@ public sealed class LayoutSettings
     public float RowHeightFrac { get; set; } = 0.0806f;
     public float RowStepFrac { get; set; } = 0.0903f;
     public int Rows { get; set; } = 4;
+
+    /// <summary>Настройки рамки зоны «Область всех выживших» (общий стиль для 4 строк).</summary>
+    public FrameStyle SurvivorsFrame { get; set; } = new();
 
     public List<PanelConfig> Panels { get; set; } = DefaultPanels();
 
@@ -227,6 +244,15 @@ public sealed class LayoutSettings
     public bool ShowMyZone { get; set; } = true;
     /// <summary>Показывать ли рамку зоны «Карта» на канвасе редактора.</summary>
     public bool ShowMapZone { get; set; } = true;
+
+    /// <summary>Нормализует Frame у MapZone и SurvivorsFrame.</summary>
+    private void NormalizeFrames()
+    {
+        MapZone.Frame ??= new FrameStyle();
+        MapZone.Frame.Normalize();
+        SurvivorsFrame ??= new FrameStyle();
+        SurvivorsFrame.Normalize();
+    }
 
     public static List<PanelConfig> DefaultPanels() => new()
     {
@@ -293,6 +319,8 @@ public sealed class LayoutSettings
                 p.HideSlideFrom = p.SlideFrom;
             p.ShowExtras ??= new List<PanelEffect>();
             p.HideExtras ??= new List<PanelEffect>();
+            p.Frame ??= new FrameStyle();
+            p.Frame.Normalize();
             foreach (var e in p.ShowExtras.Concat(p.HideExtras))
             {
                 e.Kind = Math.Clamp(e.Kind, 0, AnimKind.Names.Length - 1);
@@ -326,6 +354,8 @@ public sealed class LayoutSettings
         k.HideDurationMs = Math.Clamp(k.HideDurationMs, 0, 5000);
         k.ShowSpeed = Math.Clamp(k.ShowSpeed, 0, 100);
         k.HideSpeed = Math.Clamp(k.HideSpeed, 0, 100);
+        k.Frame ??= new FrameStyle();
+        k.Frame.Normalize();
 
         // Третья область «Ваше подношение»: включается пользователем, клонируем настройки килера.
         MyOffering ??= new AreaConfig { Enabled = false };
@@ -363,6 +393,8 @@ public sealed class LayoutSettings
         m.HideDurationMs = Math.Clamp(m.HideDurationMs, 0, 5000);
         m.ShowSpeed = Math.Clamp(m.ShowSpeed, 0, 100);
         m.HideSpeed = Math.Clamp(m.HideSpeed, 0, 100);
+        m.Frame ??= new FrameStyle();
+        m.Frame.Normalize();
 
         if (Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal) && Panels.Skip(1).All(p => p.Hidden))
             Panels[0].Hidden = true;
@@ -370,6 +402,8 @@ public sealed class LayoutSettings
         // «Пользователь» → «Игрок 1» (единое именование панелей).
         if (Panels.Count > 0 && Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal))
             Panels[0].Name = "Игрок 1";
+
+        NormalizeFrames();
     }
 
     public LayoutSettings Clone() => new()
@@ -378,6 +412,7 @@ public sealed class LayoutSettings
         CaptWidth = CaptWidth, CaptHeight = CaptHeight,
         RowHeightFrac = RowHeightFrac, RowStepFrac = RowStepFrac,
         Rows = Rows,
+        SurvivorsFrame = SurvivorsFrame?.Clone() ?? new FrameStyle(),
         Opacity = Opacity, ShowDurationMs = ShowDurationMs,
         ShowRepeats = ShowRepeats,
         KillerOffering = KillerOffering.Clone(),
@@ -396,6 +431,7 @@ public sealed class LayoutSettings
             HideDurationMs = p.HideDurationMs, HideSpeed = p.HideSpeed,
             SlideFrom = p.SlideFrom, Hidden = p.Hidden,
             HideSlideFrom = p.HideSlideFrom,
+            Frame = p.Frame?.Clone() ?? new FrameStyle(),
             ShowExtras = p.ShowExtras.Select(e => e.Clone()).ToList(),
             HideExtras = p.HideExtras.Select(e => e.Clone()).ToList(),
         }).ToList(),
