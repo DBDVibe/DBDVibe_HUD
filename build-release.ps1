@@ -25,12 +25,15 @@ $zipB  = Join-Path $root "DBDVibeHud-portable-win-x64.zip"
 if (Test-Path $small) { Remove-Item -LiteralPath $small -Recurse -Force }
 & $dotnet publish $csproj -c Release -o $small --nologo
 if ($LASTEXITCODE -ne 0) { throw "publish (small) failed" }
-Remove-Item -LiteralPath (Join-Path $small "*.pdb") -Force -ErrorAction SilentlyContinue
+# ВАЖНО: убираем отладочные .pdb (Path, а не LiteralPath — нужен wildcard)
+Get-ChildItem -LiteralPath $small -Filter "*.pdb" | Remove-Item -Force
 
 # 2. Большая (self-contained)
 if (Test-Path $big) { Remove-Item -LiteralPath $big -Recurse -Force }
 & $dotnet publish $csproj -c Release -r win-x64 --self-contained true -o $big --nologo
 if ($LASTEXITCODE -ne 0) { throw "publish (big) failed" }
+# Убираем .pdb и из большой
+Get-ChildItem -LiteralPath $big -Filter "*.pdb" | Remove-Item -Force
 
 # 3. ZIP
 if (Test-Path $zipS) { Remove-Item -LiteralPath $zipS -Force }
