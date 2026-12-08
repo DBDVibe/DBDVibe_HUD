@@ -122,7 +122,10 @@ public static class Loc
         ["Переименовать профиль"] = "Rename profile",
         ["Профиль с таким именем уже существует."] = "A profile with that name already exists.",
         ["Профиль переименован в «{0}»."] = "Profile renamed to «{0}».",
-        ["«Базовый» профиль нельзя переименовать."] = "The «Базовый» profile cannot be renamed.",
+        ["«{0}» — базовый профиль, его нельзя переименовать."] = "«{0}» is the base profile and cannot be renamed.",
+        ["«{0}» — базовый профиль, его нельзя удалить."] = "«{0}» is the base profile and cannot be deleted.",
+        ["«{0}» — базовый профиль, сохранить его нельзя.\nСоздать профиль «{1}» и сохранить правки в него?"] =
+            "«{0}» is the base profile and cannot be saved.\nCreate profile «{1}» and save changes to it?",
         ["сверху"] = "top",
         ["снизу"] = "bottom",
         ["слева"] = "left",
@@ -170,9 +173,6 @@ public static class Loc
             "Select the survivors area first: «Select survivors area».",
         ["Профиль «{0}» загружен."] = "Profile «{0}» loaded.",
         ["Профиль «{0}» сохранён."] = "Profile «{0}» saved.",
-        ["«Базовый» профиль не редактируется."] = "The «Базовый» profile is read-only.",
-        ["Базовый профиль не редактируется — создан «{0}». Нажмите «Сохранить», чтобы сохранить его."] =
-            "The base profile is read-only — «{0}» created. Press «Save» to keep it.",
         ["Удалить профиль «{0}»?"] = "Delete profile «{0}»?",
         ["Название профиля"] = "Profile name",
         ["Сохранить раскладку как"] = "Save layout as",
@@ -199,8 +199,8 @@ public static class Loc
         ["Открыть окно программы"] = "Open app window",
         ["Свернуть в трей"] = "Minimize to tray",
         ["Сбросить настройки"] = "Reset settings",
-        ["Сбросить все настройки и раскладку к значениям по умолчанию? «Базовый» профиль будет восстановлен."] =
-            "Reset all settings and layout to defaults? The «Базовый» profile will be restored.",
+        ["Сбросить все настройки и раскладку к значениям по умолчанию? Профиль «{0}» будет восстановлен."] =
+            "Reset all settings and layout to defaults? Profile «{0}» will be restored.",
         ["Координатор — редактор раскладки захвата: положение и размер областей вырезки\n" +
          "(строки игроков, подношения), анимация показа/скрытия, скорость и длительность."] =
             "Coordinator — the capture-layout editor: position and size of the cut areas\n" +
@@ -235,8 +235,8 @@ public static class Loc
         ["Выделить область подношения убийцы"] = "Select killer offering area",
         ["Выделить область вашего подношения"] = "Select your offering area",
         ["Переименовать"] = "Rename",
-        ["Переименование всех профилей, кроме «Базового» — кнопкой или двойным кликом."] =
-            "Rename any profile except «Базовый» — with the button or by double-click.",
+        ["Переименование всех профилей, кроме «{0}» — кнопкой или двойным кликом."] =
+            "Rename any profile except «{0}» — with the button or by double-click.",
         ["Профиль «{0}» создан."] = "Profile «{0}» created.",
         ["Отменить"] = "Undo",
         ["Вернуть"] = "Redo",

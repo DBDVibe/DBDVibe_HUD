@@ -379,8 +379,14 @@ public sealed class LayoutSettings
         RowHeightFrac = RowHeightFrac, RowStepFrac = RowStepFrac,
         Rows = Rows,
         Opacity = Opacity, ShowDurationMs = ShowDurationMs,
+        ShowRepeats = ShowRepeats,
         KillerOffering = KillerOffering.Clone(),
         MyOffering = MyOffering.Clone(),
+        MapZone = MapZone.Clone(),
+        ShowSurvivorsZone = ShowSurvivorsZone,
+        ShowKillerZone = ShowKillerZone,
+        ShowMyZone = ShowMyZone,
+        ShowMapZone = ShowMapZone,
         Panels = Panels.Select(p => new PanelConfig
         {
             Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale,

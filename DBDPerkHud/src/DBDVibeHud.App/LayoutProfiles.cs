@@ -9,7 +9,7 @@ namespace DBDVibeHud.App;
 /// </summary>
 public static class LayoutProfiles
 {
-    public const string BaseName = "Базовый";
+    public const string BaseName = "2560x1440";
 
     /// <summary>«Базовый» — эталон: редактирование уводится в новый профиль.</summary>
     public static bool IsBase(string name) =>
@@ -135,13 +135,43 @@ public static class LayoutProfiles
         }
     }
 
-    /// <summary>Гарантирует, что «Базовый» существует и равен переданному конфигу (создаёт один раз).</summary>
+    /// <summary>Гарантирует, что базовый профиль «2560x1440» существует и равен переданному конфигу (создаёт один раз).</summary>
     public static void EnsureBase(LayoutSettings current)
     {
         string path = Path.Combine(Dir, BaseName + ".json");
         if (File.Exists(path))
             return;
-        Save(BaseName, current);
+
+        // Миграция на новый базовый «2560x1440»: наполняем его содержимым «Профиля 1»
+        // (предыдущего рабочего) либо старого «Базовый», если «Профиля 1» нет.
+        LayoutSettings? source = null;
+        try
+        {
+            source = Load("Профиль 1") ?? Load("Базовый");
+        }
+        catch (Exception)
+        {
+            // не критично — ниже используем current
+        }
+
+        if (Save(BaseName, source ?? current))
+        {
+            // Перенос завершён: старые «Профиль 1» и «Базовый» вытеснены базовым
+            // «2560x1440» — удаляем их файлы, чтобы не висели в списке профилей.
+            foreach (string old in new[] { "Базовый", "Профиль 1" })
+            {
+                try
+                {
+                    string oldPath = Path.Combine(Dir, old + ".json");
+                    if (File.Exists(oldPath))
+                        File.Delete(oldPath);
+                }
+                catch (Exception)
+                {
+                    // не критично
+                }
+            }
+        }
     }
 
     private static string Sanitize(string name)

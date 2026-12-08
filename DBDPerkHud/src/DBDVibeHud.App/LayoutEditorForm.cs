@@ -85,8 +85,9 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     private bool _drawingZone;
     private bool _zoneMode;
     private int _dragMode;             // 1 = перемещение, 2 = масштаб/размер
-    private bool _dragging;          // идёт перетаскивание: снимок для Undo берём один раз
-    private bool _undoPushed;        // снимок для Undo уже положен (при реальном движении)
+    private bool _dragging;          // идёт перетаскивание: состояние для отмены берём один раз
+    private bool _undoPushed;        // состояние для отмены уже зафиксировано
+    private bool _undoPendingOnMouseUp; // запись сделана на клике-старте, убрать её, если движения не было
     private Point _dragStart;
     private PointF _dragPosStart;
     private Rectangle _dragRectStart;
@@ -265,7 +266,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         // Подсказка: как переименовать.
         var hint = new Label
         {
-            Text = Loc.T("Переименование всех профилей, кроме «Базового» — кнопкой или двойным кликом."),
+            Text = Loc.F("Переименование всех профилей, кроме «{0}» — кнопкой или двойным кликом.", LayoutProfiles.BaseName),
             AutoSize = true,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
@@ -2018,8 +2019,8 @@ private void SelectItem(int item)
         {
             string newName = LayoutProfiles.NextFreeName();
             var r = MessageBox.Show(this,
-                Loc.F("«Базовый» — эталон, сохранить его нельзя.\nСоздать профиль «{0}» и сохранить правки в него?",
-                    newName),
+                Loc.F("«{0}» — базовый профиль, сохранить его нельзя.\nСоздать профиль «{1}» и сохранить правки в него?",
+                    LayoutProfiles.BaseName, newName),
                 Loc.T("Сохранить как новый профиль"),
                 MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (r != DialogResult.Yes)
@@ -2096,7 +2097,7 @@ private void SelectItem(int item)
             return;
         if (LayoutProfiles.IsBase(old))
         {
-            MessageBox.Show(this, Loc.T("«Базовый» профиль нельзя переименовать."), Text,
+            MessageBox.Show(this, Loc.F("«{0}» — базовый профиль, его нельзя переименовать.", LayoutProfiles.BaseName), Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -2122,7 +2123,7 @@ private void SelectItem(int item)
             return;
         if (LayoutProfiles.IsBase(name))
         {
-            MessageBox.Show(this, Loc.T("«Базовый» профиль нельзя удалить."), Text,
+            MessageBox.Show(this, Loc.F("«{0}» — базовый профиль, его нельзя удалить.", LayoutProfiles.BaseName), Text,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -2157,15 +2158,13 @@ private void SelectItem(int item)
         _dirty = true;
         RefreshDirty();
 
-        // Во время перетаскивания снимок для Undo кладём при первом реальном изменении,
-        // а не на клике-выделении. Вне перетаскивания — каждое действие даёт снимок.
+        // Во время перетаскивания состояние для отмены (до первого изменения) уже
+        // зафиксировано в StartDragMove/StartDragZone — здесь его НЕ кладём, только
+        // помечаем, что реальное изменение произошло. Вне перетаскивания каждое
+        // действие даёт своё состояние для отмены.
         if (_dragging)
         {
-            if (!_undoPushed)
-            {
-                _undoPushed = true;
-                PushUndo();
-            }
+            _undoPushed = true;
         }
         else
         {
@@ -2190,6 +2189,11 @@ private void SelectItem(int item)
         _redoStack.Add(L.Clone());
         L = _undoStack[^1]; // восстановить
         _undoStack.RemoveAt(_undoStack.Count - 1);
+        // Отмена прерывает текущее перетаскивание/рисование — иначе следующий
+        // Touch() не положит снимок в историю (из-за _dragging && _undoPushed).
+        _dragging = false;
+        _undoPushed = false;
+        CancelZoneMode(silent: true);
         AfterHistoryRestore();
     }
 
@@ -2200,6 +2204,9 @@ private void SelectItem(int item)
         _undoStack.Add(L.Clone());
         L = _redoStack[^1];
         _redoStack.RemoveAt(_redoStack.Count - 1);
+        _dragging = false;
+        _undoPushed = false;
+        CancelZoneMode(silent: true);
         AfterHistoryRestore();
     }
 
@@ -2219,8 +2226,10 @@ private void SelectItem(int item)
         _mapShowCheck.Checked = L.MapZone.Enabled;
         _sync = false;
         RefreshKillerInfo();
+        RefreshDisplayControls();
         RefreshDirty();
         SelectItem(_selection);
+        RestoreZoneFromLayout();
         _canvas.Invalidate();
     }
 
@@ -2587,6 +2596,28 @@ private void SelectItem(int item)
     private static RectangleF HandleRect(RectangleF canvasRect) => new(
         canvasRect.Right - 7, canvasRect.Bottom - 7, 14, 14);
 
+    /// <summary>True, если канвас-точка лежит внутри области выбранного объекта (не только маркера).</summary>
+    private bool IsInsideSelectionArea(Point canvasPoint)
+    {
+        if (_selection == SelNone || _selection is SelKiller or SelMy or SelMap)
+        {
+            if (_selection is SelKiller or SelMy or SelMap)
+                return ToCanvas(PanelRectImage(_selection)).Contains(canvasPoint);
+            return false;
+        }
+        if (_selection == SelSurvivorsZone)
+            return ToCanvas(SurvivorsZoneImage()).Contains(canvasPoint);
+        if (_selection == SelKillerZone)
+            return ToCanvas(KillerZoneImage()).Contains(canvasPoint);
+        if (_selection == SelMyZone)
+            return ToCanvas(MyZoneImage()).Contains(canvasPoint);
+        if (_selection == SelMapZone)
+            return ToCanvas(MapZoneImage()).Contains(canvasPoint);
+        if (_selection >= 0 && _selection < 4)
+            return ToCanvas(PanelRectImage(_selection)).Contains(canvasPoint);
+        return false;
+    }
+
     // ------------------------------------------------------------------ отрисовка
 
     private void CanvasPaint(object? sender, PaintEventArgs e)
@@ -2949,9 +2980,14 @@ private void SelectItem(int item)
         if (_zoneMode && _zoneTarget >= 0)
         {
             _drawingZone = true;
-            // Снимок для Undo — при первом реальном движении, не на клике-старте.
+            // Состояние для отмены фиксируем до рисования рамки (один раз).
+            if (!_undoPushed)
+            {
+                _undoPushed = true;
+                _undoPendingOnMouseUp = true;
+                PushUndo();
+            }
             _dragging = true;
-            _undoPushed = false;
             var p = ToImage(e.Location);
             var rect = new Rectangle((int)p.X, (int)p.Y, 1, 1);
             SetZone(_zoneTarget, rect, touch: false); // клик-старт рисования — не помечает dirty
@@ -2986,11 +3022,31 @@ private void SelectItem(int item)
                     SelMapZone => Rectangle.Round(MapZoneImage()),
                     _ => Rectangle.Round(PanelRectImage(_selection)),
                 };
-                // Снимок для Undo — при первом реальном движении, не на клике-выделении.
+                // Состояние для отмены фиксируем до реального изменения (один раз).
+                if (!_undoPushed)
+                {
+                    _undoPushed = true;
+                    _undoPendingOnMouseUp = true;
+                    PushUndo();
+                }
                 _dragging = true;
-                _undoPushed = false;
                 return;
             }
+        }
+
+        // Повторный клик в ту же точку — переключение слоя под курсором.
+        bool repeatedClick = _lastSelClick == e.Location && _lastSelClickItem != SelNone;
+
+        // Клик внутри уже выбранного объекта (не маркер, не повторный) — тащим его,
+        // НЕ переключая выбор на перекрывающий слой. Иначе при наложении зон
+        // первая же попытка переноса «сбрасывает» выбранную зону на другую.
+        if (!repeatedClick && _selection != SelNone && IsInsideSelectionArea(e.Location))
+        {
+            if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
+                StartDragZone(e, _selection);
+            else
+                StartDragMove(e);
+            return;
         }
 
         // Кандидаты под курсором: порядок z — сверху вниз (панели игроков 3..0,
@@ -3067,9 +3123,16 @@ private void SelectItem(int item)
         _dragPosStart = _selection is SelKiller or SelMy or SelMap
             ? new PointF(AreaItem(_selection).X, AreaItem(_selection).Y)
             : new PointF(L.Panels[_selection].X, L.Panels[_selection].Y);
-        // Снимок для Undo кладётся при первом реальном движении, а не на простом клике-выделении.
+        // Состояние для отмены фиксируем ДО первого реального изменения, в момент
+        // начала перетаскивания. Возможный простой клик-выделение (без движения)
+        // подтверждается в CanvasMouseUp и не создаёт истории.
+        if (!_undoPushed)
+        {
+            _undoPushed = true;
+            _undoPendingOnMouseUp = true;
+            PushUndo();
+        }
         _dragging = true;
-        _undoPushed = false;
         _canvas.Cursor = Cursors.SizeAll;
     }
 
@@ -3084,9 +3147,14 @@ private void SelectItem(int item)
             SelMapZone => Rectangle.Round(MapZoneImage()),
             _ => Rectangle.Round(SurvivorsZoneImage()),
         };
-        // Снимок для Undo — при первом реальном движении, не на клике-выделении.
+        // Состояние для отмены фиксируем до реального изменения (см. StartDragMove).
+        if (!_undoPushed)
+        {
+            _undoPushed = true;
+            _undoPendingOnMouseUp = true;
+            PushUndo();
+        }
         _dragging = true;
-        _undoPushed = false;
         _canvas.Cursor = Cursors.SizeAll;
     }
 
@@ -3337,6 +3405,10 @@ private void SelectItem(int item)
             if (target >= 0)
             {
                 SelectItem(target);
+                // Активная зона (по которой идёт перетаскивание) восстанавливается после
+                // CancelZoneMode — иначе _zoneTarget=-1 и следующий клик/перетаскивание
+                // зоны не находит активную область.
+                _zoneTarget = target;
                 var r = target switch
                 {
                     SelKillerZone => KillerZoneImage(),
@@ -3352,6 +3424,17 @@ private void SelectItem(int item)
         }
         _dragMode = 0;
         _dragging = false;
+        // Простой клик-выделение (без реального движения) не должен оставлять запись
+        // в истории отмены: убираем запись, положенную в StartDragMove/StartDragZone.
+        // Порог 3px совпадает с порогом реального движения в CanvasMouseMove.
+        if (_undoPendingOnMouseUp)
+        {
+            _undoPendingOnMouseUp = false;
+            int dist = Math.Abs(e.Location.X - _dragStart.X) + Math.Abs(e.Location.Y - _dragStart.Y);
+            if (dist < 3 && _undoStack.Count > 0)
+                _undoStack.RemoveAt(_undoStack.Count - 1);
+            RefreshUndoButtons();
+        }
         _undoPushed = false;
         if (_canvas.Cursor is null
             || _canvas.Cursor == Cursors.SizeAll
