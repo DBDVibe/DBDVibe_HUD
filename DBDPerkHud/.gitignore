@@ -15,7 +15,3 @@ profiles.json
 
 # Пак иконок (скачивается отдельно)
 icons/
-
-# Данные оценки (шумные PNG)
-data/eval/
-data/eval_icons/

@@ -1296,9 +1296,9 @@ private void SelectItem(int item)
                         var pp = L.Panels[t];
                         pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.OutW = pos.OutW; pp.OutH = pos.OutH;
                     }
-                    else if (t is SelKiller or SelMy)
+                    else if (t is SelKiller or SelMy or SelMap)
                     {
-                        var aa = t == SelKiller ? L.KillerOffering : L.MyOffering;
+                        var aa = AreaItem(t);
                         aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.OutW = pos.OutW; aa.OutH = pos.OutH;
                     }
                 }
@@ -3064,10 +3064,8 @@ private void SelectItem(int item)
     {
         _dragMode = 1;
         _dragStart = e.Location;
-        _dragPosStart = _selection is SelKiller or SelMy
-            ? new PointF(
-                _selection == SelKiller ? L.KillerOffering.X : L.MyOffering.X,
-                _selection == SelKiller ? L.KillerOffering.Y : L.MyOffering.Y)
+        _dragPosStart = _selection is SelKiller or SelMy or SelMap
+            ? new PointF(AreaItem(_selection).X, AreaItem(_selection).Y)
             : new PointF(L.Panels[_selection].X, L.Panels[_selection].Y);
         // Снимок для Undo кладётся при первом реальном движении, а не на простом клике-выделении.
         _dragging = true;
@@ -3183,10 +3181,11 @@ private void SelectItem(int item)
                 L.KillerOffering.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
                 L.KillerOffering.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
             }
-            else if (_selection == SelMy)
+            else if (_selection is SelMy or SelMap)
             {
-                L.MyOffering.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
-                L.MyOffering.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
+                var a = AreaItem(_selection);
+                a.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
+                a.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
             }
             else
             {

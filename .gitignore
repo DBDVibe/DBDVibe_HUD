@@ -25,25 +25,5 @@ profiles.json
 # Пак иконок (скачивается отдельно) и копии пака в AppData
 icons/
 
-# Крупные/временные PNG-кадры и тестовые данные (не исходники)
-DBDPerkHud/data/eval/
-DBDPerkHud/data/eval_icons/
-DBDPerkHud/data/eval_real/
-DBDPerkHud/data/sample_pack/
-DBDPerkHud/data/user_tab*.png
-DBDPerkHud/data/*_zoom.png
-DBDPerkHud/data/compare*.png
-DBDPerkHud/data/row1_closeup.png
-DBDPerkHud/data/perk*.png
-DBDPerkHud/data/eye_vs_weave.png
-DBDPerkHud/data/adrenaline_*.png
-DBDPerkHud/data/cutLoose_gallery.png
-DBDPerkHud/data/user_tab_*.png
-
-# Пак иконок в data (полная копия 228 PNG)
-DBDPerkHud/data/dbd_icon_pack/
-data/*
-
-# Ключи (тестовые) и временные кадры в data
+# Ключи (тестовые)
 *.pem
-DBDPerkHud/data/panel_perk1.png
