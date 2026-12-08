@@ -48,9 +48,9 @@ public static class Loc
         ["В игре: зажмите{0} при открытии меню — снимок.{1} Воспроизвести."] =
             "In game: hold{0} while opening the menu — snapshot.{1} Playback.",
         ["Режим:"] = "Mode:",
-        ["По Tab"] = "By Tab",
+        ["Зажатие"] = "Hold",
+        ["Клавиша меню Tab"] = "Menu key Tab",
         ["Ручной"] = "Manual",
-        ["Клавиша меню:"] = "Menu key:",
         ["Нажмите и удерживайте клавишу меню в игре — снимок снимет себя сам; отпустили раньше — отмена."] =
             "Press and hold the in-game menu key — the snapshot takes itself; early release cancels.",
         ["мс задержка"] = "ms delay",
@@ -229,6 +229,9 @@ public static class Loc
         ["Область всех выживших"] = "Survivors area",
         ["Подношение киллера"] = "Killer offering",
         ["Ваше подношение"] = "Your offering",
+        ["Карта"] = "Map",
+        ["Область карты"] = "Map area",
+        ["Выделить область карты"] = "Select map area",
         ["Выделить область подношения убийцы"] = "Select killer offering area",
         ["Выделить область вашего подношения"] = "Select your offering area",
         ["Переименовать"] = "Rename",
@@ -271,6 +274,7 @@ public static class Loc
         ["Слот {0} пуст."] = "Slot {0} is empty.",
         ["Очищать снимок после N показов:"] =
             "Clear the snapshot after N shows:",
+        ["0 — выкл"] = "0 — off",
         ["рамка"] = "frame",
         ["Показывать рамку зоны на холсте (не влияет на показ в игре)"] =
             "Show the zone frame on the canvas (does not affect the in-game display)",
@@ -304,6 +308,7 @@ public static class Loc
             "Draw the survivors list area on the snapshot",
         ["Обвести область подношения киллера"] = "Draw the killer offering area",
         ["Обвести область вашего подношения"] = "Draw your offering area",
+        ["Обвести область карты (название локации)"] = "Draw the map area (location name)",
         ["Добавить дополнительный эффект (затем блок под кнопкой)"] =
             "Add an extra effect (block appears below)",
         ["Удалить этот эффект"] = "Delete this effect",

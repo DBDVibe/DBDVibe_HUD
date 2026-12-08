@@ -29,6 +29,9 @@ public partial class MainForm : Form
     /// <summary>Служебный индекс «панели» для области «Ваше подношение» (выжившего).</summary>
     private const int MyIndex = 5;
 
+    /// <summary>Служебный индекс «панели» для области «Карта».</summary>
+    private const int MapIndex = 6;
+
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
@@ -110,7 +113,7 @@ public partial class MainForm : Form
     private DateTime _particleClock;
 
     /// <summary>Признак, что на F4 был собран хотя бы один комплект панелей.</summary>
-    private bool PanelsReady => _panels.Count == 3;
+    private bool PanelsReady => _panels.Count > 0;
 
     public MainForm(EventWaitHandle showSignal)
     {
@@ -688,6 +691,25 @@ public partial class MainForm : Form
             }
         }
 
+        // Отдельная область «Карта» (название локации), выключена по умолчанию.
+        var map = _settings.Layout.MapZone;
+        if (map.Enabled && map.CaptWidth > 0.001f && map.CaptHeight > 0.001f)
+        {
+            int mx = (int)(map.CaptLeft * w);
+            int my_ = (int)(map.CaptTop * h);
+            int mw = Math.Max(1, (int)(map.CaptWidth * w));
+            int mh = Math.Max(1, (int)(map.CaptHeight * h));
+            var mcrop = CropArea(frame, w, h, mx, my_, mw, mh);
+            if (mcrop != null)
+            {
+                var mcut = new TabStripCut.RowCut(mcrop, mw, mh);
+                var mcomposed = StripRenderer.ComposeAt(mcut, map.Scale <= 0 ? 1f : map.Scale);
+                mcomposed = ApplyOutputSize(mcomposed, map.OutW, map.OutH);
+                if (mcomposed != null)
+                    panels.Add((mcomposed.Bgra, mcomposed.Width, mcomposed.Height, MapIndex));
+            }
+        }
+
         return panels;
     }
 
@@ -907,7 +929,7 @@ public partial class MainForm : Form
         return rects;
     }
 
-    /// <summary>Центр вывода элемента: панель игрока или область подношения киллера/своего.</summary>
+    /// <summary>Центр вывода элемента: панель игрока или область подношения киллера/своего/карты.</summary>
     private (float X, float Y) ItemCenter(int item)
     {
         if (item == KillerIndex)
@@ -920,6 +942,11 @@ public partial class MainForm : Form
             var m = _settings.Layout.MyOffering;
             return (m.X, m.Y);
         }
+        if (item == MapIndex)
+        {
+            var m = _settings.Layout.MapZone;
+            return (m.X, m.Y);
+        }
         var p = _settings.Layout.Panels[item];
         return (p.X, p.Y);
     }
@@ -927,9 +954,11 @@ public partial class MainForm : Form
     /// <summary>Свойства анимации элемента: типы появления/исчезания и направление Slide в обе стороны.</summary>
     private (int Show, int Hide, string SlideFrom, string HideSlideFrom) ItemAnim(int item)
     {
-        if (item is KillerIndex or MyIndex)
+        if (item is KillerIndex or MyIndex or MapIndex)
         {
-            var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
+            var k = item == KillerIndex ? _settings.Layout.KillerOffering
+                : item == MyIndex ? _settings.Layout.MyOffering
+                : _settings.Layout.MapZone;
             return (k.AnimShow, k.AnimHide, k.SlideFrom, k.HideSlideFrom);
         }
         var p = _settings.Layout.Panels[item];
@@ -939,9 +968,11 @@ public partial class MainForm : Form
     /// <summary>Дополнительные эффекты элемента для фазы показа/скрытия.</summary>
     private List<PanelEffect> ItemExtras(int item, bool show)
     {
-        if (item is KillerIndex or MyIndex)
+        if (item is KillerIndex or MyIndex or MapIndex)
         {
-            var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
+            var k = item == KillerIndex ? _settings.Layout.KillerOffering
+                : item == MyIndex ? _settings.Layout.MyOffering
+                : _settings.Layout.MapZone;
             return show ? k.ShowExtras : k.HideExtras;
         }
         var p = _settings.Layout.Panels[item];
@@ -952,9 +983,11 @@ public partial class MainForm : Form
     private double PhaseDuration(int item, bool show)
     {
         int durMs, speed;
-        if (item is KillerIndex or MyIndex)
+        if (item is KillerIndex or MyIndex or MapIndex)
         {
-            var k = item == KillerIndex ? _settings.Layout.KillerOffering : _settings.Layout.MyOffering;
+            var k = item == KillerIndex ? _settings.Layout.KillerOffering
+                : item == MyIndex ? _settings.Layout.MyOffering
+                : _settings.Layout.MapZone;
             durMs = show ? k.ShowDurationMs : k.HideDurationMs;
             speed = show ? k.ShowSpeed : k.HideSpeed;
         }
@@ -1758,7 +1791,7 @@ public partial class MainForm : Form
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        _autoModeBtn = ModeButton(Loc.T("По Tab"));
+        _autoModeBtn = ModeButton(Loc.T("Зажатие"));
         _manualModeBtn = ModeButton(Loc.T("Ручной"));
         _autoModeBtn.Margin = new Padding(0, 0, 3, 0);
         _manualModeBtn.Margin = new Padding(3, 0, 0, 0);
@@ -1813,7 +1846,7 @@ public partial class MainForm : Form
             _manualModeBtn.ForeColor = auto ? Theme.Dim : Color.White;
         }
         if (_captureLabel is Label lbl)
-            lbl.Text = auto ? Loc.T("Клавиша меню:") : Loc.T("Захват:");
+            lbl.Text = auto ? Loc.T("Клавиша меню Tab") : Loc.T("Захват:");
         if (_captureManualRow != null)
             _captureManualRow.Visible = !auto;
         if (_captureMenuRow != null)
@@ -1936,7 +1969,7 @@ public partial class MainForm : Form
         _showLimit.Minimum = 0;
         _showLimit.Maximum = 50;
         _showLimit.Value = Math.Clamp(_settings.ShowLimit, 0, 50);
-        _showLimit.Width = 70;
+        _showLimit.Width = 64;
         _showLimit.BackColor = Theme.InputBg;
         _showLimit.ForeColor = Theme.Text;
         _showLimit.BorderStyle = BorderStyle.FixedSingle;
@@ -1947,6 +1980,30 @@ public partial class MainForm : Form
             ForeColor = Theme.Text,
             Margin = new Padding(0, 0, 6, 0),
         };
+        var showLimitHint = new Label
+        {
+            Text = Loc.T("0 — выкл"),
+            AutoSize = true,
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            Margin = new Padding(6, 0, 0, 0),
+        };
+        // Подпись + поле + пояснение — в один ряд.
+        var showLimitRow = new TableLayoutPanel
+        {
+            AutoSize = true,
+            ColumnCount = 3,
+            RowCount = 1,
+            Margin = new Padding(0, 2, 0, 2),
+            BackColor = Theme.Card,
+        };
+        showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        showLimitRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        showLimitRow.Controls.Add(showLimitLabel, 0, 0);
+        showLimitRow.Controls.Add(_showLimit, 1, 0);
+        showLimitRow.Controls.Add(showLimitHint, 2, 0);
 
         _tt.SetToolTip(_startMinimized, Loc.T("При запуске не показывать окно — программа живёт в трее."));
         _tt.SetToolTip(_hideFromCapture, Loc.T("Не показывать в записи OBS/стрима (Windows Display Affinity)."));
@@ -2043,10 +2100,8 @@ public partial class MainForm : Form
         card.SetColumnSpan(_hideFromCapture, 2);
         card.Controls.Add(_autoClearBuffer, 0, 2);
         card.SetColumnSpan(_autoClearBuffer, 2);
-        card.Controls.Add(showLimitLabel, 0, 3);
-        card.SetColumnSpan(showLimitLabel, 2);
-        card.Controls.Add(_showLimit, 0, 4);
-        card.SetColumnSpan(_showLimit, 2);
+        card.Controls.Add(showLimitRow, 0, 3);
+        card.SetColumnSpan(showLimitRow, 2);
         card.Controls.Add(_chkShowLogo, 0, 5);
         card.SetColumnSpan(_chkShowLogo, 2);
         card.Controls.Add(_chkStartupSound, 0, 6);

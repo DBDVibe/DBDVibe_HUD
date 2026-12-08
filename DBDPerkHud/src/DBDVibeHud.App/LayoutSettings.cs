@@ -203,12 +203,30 @@ public sealed class LayoutSettings
     /// <summary>Ваше подношение (выжившего) — отдельный квадрат снимка; по умолчанию выключено.</summary>
     public AreaConfig MyOffering { get; set; } = new() { Enabled = false };
 
+    /// <summary>
+    /// Карта (название локации на экране Tab). Захват — снизу по центру; показ — сверху у края.
+    /// По умолчанию выключено.
+    /// </summary>
+    public AreaConfig MapZone { get; set; } = new()
+    {
+        Enabled = false,
+        CaptLeft = 0.30f,
+        CaptTop = 0.91f,
+        CaptWidth = 0.20f,
+        CaptHeight = 0.045f,
+        X = 0.5f,
+        Y = 0.07f,
+        Scale = 1f,
+    };
+
     /// <summary>Показывать ли рамку зоны «Область всех выживших» на канвасе редактора.</summary>
     public bool ShowSurvivorsZone { get; set; } = true;
     /// <summary>Показывать ли рамку зоны «Подношение киллера» на канвасе редактора.</summary>
     public bool ShowKillerZone { get; set; } = true;
     /// <summary>Показывать ли рамку зоны «Ваше подношение» на канвасе редактора.</summary>
     public bool ShowMyZone { get; set; } = true;
+    /// <summary>Показывать ли рамку зоны «Карта» на канвасе редактора.</summary>
+    public bool ShowMapZone { get; set; } = true;
 
     public static List<PanelConfig> DefaultPanels() => new()
     {
