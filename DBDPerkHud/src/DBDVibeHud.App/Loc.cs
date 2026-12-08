@@ -252,19 +252,34 @@ public static class Loc
         ["Секция скопирована."] = "Section copied.",
         ["Секция вставлена."] = "Section pasted.",
         ["Сначала скопируйте секцию."] = "Copy a section first.",
-        ["Сбросить вид"] = "Reset view",
-        ["Вернуть предыдущий снимок"] = "Restore previous snapshot",
-        ["Очистить историю снимков"] = "Clear snapshot history",
-        ["Нет предыдущих снимков."] = "No previous snapshots.",
-        ["Восстановлен предыдущий снимок."] = "Previous snapshot restored.",
-        ["История снимков очищена."] = "Snapshot history cleared.",
+        ["Сбросить зум"] = "Reset zoom",
+        ["Снимок {0}"] = "Snapshot {0}",
         ["Снимок хранится здесь: {0}"] = "Snapshot is stored at: {0}",
-        ["Удалить снимок"] = "Delete snapshot",
-        ["Удалить сохранённый снимок и очистить фон редактора"] =
-            "Delete the saved snapshot and clear the editor background",
-        ["Сохранённый снимок удалён."] = "Saved snapshot deleted.",
-        ["Заменить текущий снимок на новый? Прежний сохранится в истории (⟲)."] =
-            "Replace the current snapshot with a new one? The previous one stays in history (⟲).",
+        ["Очистить снимок"] = "Clear snapshot",
+        ["Очистить снимок в активном слоте и удалить сохранённый файл?"] =
+            "Clear the snapshot in the active slot and delete the saved file?",
+        ["Открыть папку, где хранится снимок (layout_source.png)"] =
+            "Open the folder where the snapshot is stored (layout_source.png)",
+        ["Снимок в активном слоте очищен."] = "Snapshot in the active slot is cleared.",
+        ["Слот 0 — вшитый базовый снимок (записывать/удалять нельзя)"] =
+            "Slot 0 — embedded base snapshot (cannot be overwritten or deleted)",
+        ["Слот {0} — свой снимок или файл"] =
+            "Slot {0} — your own snapshot or file",
+        ["Базовый слот нельзя удалить."] =
+            "The base slot cannot be deleted.",
+        ["Снимки загружены."] = "Snapshots loaded.",
+        ["Слот {0} пуст."] = "Slot {0} is empty.",
+        ["Очищать снимок после N показов:"] =
+            "Clear the snapshot after N shows:",
+        ["рамка"] = "frame",
+        ["Показывать рамку зоны на холсте (не влияет на показ в игре)"] =
+            "Show the zone frame on the canvas (does not affect the in-game display)",
+        ["Снять текущий экран (игра с открытым Tab) в активный слот"] =
+            "Capture the current screen (game with Tab open) into the active slot",
+        ["Открыть свой скриншот Tab в активный слот"] =
+            "Open your own Tab screenshot into the active slot",
+        ["Заменить текущий снимок на новый?"] =
+            "Replace the current snapshot with a new one?",
         ["Показать/скрыть справку по управлению"] = "Show/hide editor help",
         ["Скопировать настройки выбранного объекта (кроме позиции)"] =
             "Copy selected object settings (except position)",

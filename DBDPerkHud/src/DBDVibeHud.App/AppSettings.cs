@@ -35,6 +35,11 @@ public sealed class AppSettings
     public int ShowDurationMs { get; set; } = 5000;
     /// <summary>После автоскрытия очищать буфер захвата (повторный F2 не покажет старое).</summary>
     public bool AutoClearBuffer { get; set; }
+    /// <summary>
+    /// Лимит показов: после N нажатий «Показ» (F2 / ▶ в редакторе) снимок очищается.
+    /// 0 — не очищать (снимок живёт, пока не заменён или не удалён вручную).
+    /// </summary>
+    public int ShowLimit { get; set; }
 
     /// <summary>Показывать растворяющийся логотип при запуске.</summary>
     public bool ShowStartupLogo { get; set; } = true;

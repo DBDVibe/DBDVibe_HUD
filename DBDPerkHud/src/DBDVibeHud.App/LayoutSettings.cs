@@ -203,6 +203,13 @@ public sealed class LayoutSettings
     /// <summary>Ваше подношение (выжившего) — отдельный квадрат снимка; по умолчанию выключено.</summary>
     public AreaConfig MyOffering { get; set; } = new() { Enabled = false };
 
+    /// <summary>Показывать ли рамку зоны «Область всех выживших» на канвасе редактора.</summary>
+    public bool ShowSurvivorsZone { get; set; } = true;
+    /// <summary>Показывать ли рамку зоны «Подношение киллера» на канвасе редактора.</summary>
+    public bool ShowKillerZone { get; set; } = true;
+    /// <summary>Показывать ли рамку зоны «Ваше подношение» на канвасе редактора.</summary>
+    public bool ShowMyZone { get; set; } = true;
+
     public static List<PanelConfig> DefaultPanels() => new()
     {
         new PanelConfig { Name = "Игрок 1", X = 0.5f, Y = 0.10f, Hidden = true },

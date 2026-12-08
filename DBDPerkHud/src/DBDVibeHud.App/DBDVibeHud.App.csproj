@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\logo.png" />
+    <EmbeddedResource Include="Resources\base_slot.png" />
     <EmbeddedResource Include="Resources\startup.mp3" />
     <EmbeddedResource Include="Resources\app.ico" />
   </ItemGroup>

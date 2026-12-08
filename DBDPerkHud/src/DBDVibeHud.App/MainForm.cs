@@ -61,6 +61,9 @@ public partial class MainForm : Form
     private readonly CheckBox _startMinimized = new();
     private readonly CheckBox _hideFromCapture = new();
     private readonly CheckBox _autoClearBuffer = new();
+    // Лимит показов перед очисткой: после N нажатий «Показ» снимок очищается (0 — не очищать).
+    private readonly NumericUpDown _showLimit = new();
+    private int _showCount;
     private readonly CheckBox _chkShowLogo = new();
     private readonly CheckBox _chkStartupSound = new();
     // Растворяющаяся надпись «Изменения сохранены» внизу главного окна.
@@ -90,11 +93,6 @@ public partial class MainForm : Form
 
     // Панели текущей анимации: демо-показ из снимка не затирает буфер, собранный по F4.
     private List<(byte[] Bgra, int W, int H, int Player)>? _animPanels;
-
-    // Повторы показа (счётчик из редактора): один вызов F2/▶ проигрывает HUD несколько раз.
-    private List<(byte[] Bgra, int W, int H, int Player)>? _repeatPanels;
-    private int _repeatLeft;
-    private bool _repeatIsDemo;
 
     // Состояние текущей анимации показа/скрытия.
     private sealed class AnimState
@@ -609,6 +607,8 @@ public partial class MainForm : Form
                 _hasSnapshot = true;
                 _animPanels = null;
             }
+            // Новый снимок обнуляет счётчик показов: лимит отсчитывается от свежего захвата.
+            _showCount = 0;
             // Таймер автоочистки: снимок живёт максимум 20 минут после захвата.
             _captureTime = DateTime.UtcNow;
             _autoClearTimer.Stop();
@@ -748,17 +748,30 @@ public partial class MainForm : Form
     /// <summary>Показ набора панелей с анимацией (demo — из снимка редактора, автоскрытие всегда).</summary>
     private void ShowPanels(List<(byte[] Bgra, int W, int H, int Player)> panels, bool demo)
     {
-        // Повторы: один запуск (F2/▶) проигрывает HUD столько раз, сколько задано в редакторе.
-        _repeatPanels = panels;
-        _repeatLeft = Math.Max(1, _settings.Layout.ShowRepeats);
-        _repeatIsDemo = demo;
-        StartShowOnce();
+        // Один вызов «Показ» = один показ панели. Число показов — отдельный счётчик
+        // (лимит перед очисткой), а не повторы подряд.
+        _showCount++;
+        StartShowOnce(panels, demo);
+        ApplyShowLimit();
+    }
+
+    /// <summary>Если достигнут лимит показов (ShowLimit > 0) — очищаем снимок после показа.</summary>
+    private void ApplyShowLimit()
+    {
+        if (_settings.ShowLimit <= 0)
+            return;
+        if (_showCount >= _settings.ShowLimit)
+        {
+            _showCount = 0;
+            _autoClearTimer.Stop();
+            if (_hasSnapshot)
+                ClearSnapshot();
+        }
     }
 
     /// <summary>Один цикл показа (появление + автоскрытие).</summary>
-    private void StartShowOnce()
+    private void StartShowOnce(List<(byte[] Bgra, int W, int H, int Player)> panels, bool demo)
     {
-        var panels = _repeatPanels;
         if (panels == null || panels.Count == 0)
             return;
         var rects = BuildRects(panels);
@@ -779,10 +792,10 @@ public partial class MainForm : Form
         // Сразу рисуем первый кадр (при maxShow<=0 длительность 0 → ev=1, панель сразу видна).
         RenderPanelsAtTime(panels, rects, 0.0, hidePhase: false);
         _overlay.SetVisible(true);
-        ScheduleAutoHide(_repeatIsDemo);
+        ScheduleAutoHide(demo);
     }
 
-    /// <summary>Завершение одного цикла показа: следующий повтор или полный финал.</summary>
+    /// <summary>Завершение одного цикла показа.</summary>
     private void FinishShowCycle()
     {
         _animTimer.Stop();
@@ -791,13 +804,7 @@ public partial class MainForm : Form
         _animPanels = null;
         _overlay.SetVisible(false);
 
-        _repeatLeft--;
-        if (_repeatLeft > 0)
-        {
-            StartShowOnce();
-            return;
-        }
-        _repeatPanels = null;
+        // Автоочистка по чекбоксу «Очищать снимок после показа» — прежнее поведение.
         if (_settings.AutoClearBuffer)
             ClearSnapshot();
     }
@@ -1258,13 +1265,6 @@ public partial class MainForm : Form
         double maxHide = MaxPhaseDuration(panels, show: false);
         if (maxHide <= 0)
         {
-            _repeatLeft--;
-            if (_repeatLeft > 0)
-            {
-                StartShowOnce();
-                return;
-            }
-            _repeatPanels = null;
             _animPanels = null;
             _overlay.SetVisible(false);
             if (_settings.AutoClearBuffer)
@@ -1932,6 +1932,22 @@ public partial class MainForm : Form
         StyleCheck(_chkShowLogo, Loc.T("Показывать логотип при запуске"), _settings.ShowStartupLogo);
         StyleCheck(_chkStartupSound, Loc.T("Звук при запуске"), _settings.StartupSound);
 
+        // Лимит показов перед очисткой: после N нажатий «Показ» снимок очищается (0 — не очищать).
+        _showLimit.Minimum = 0;
+        _showLimit.Maximum = 50;
+        _showLimit.Value = Math.Clamp(_settings.ShowLimit, 0, 50);
+        _showLimit.Width = 70;
+        _showLimit.BackColor = Theme.InputBg;
+        _showLimit.ForeColor = Theme.Text;
+        _showLimit.BorderStyle = BorderStyle.FixedSingle;
+        var showLimitLabel = new Label
+        {
+            Text = Loc.T("Очищать снимок после N показов:"),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 0, 6, 0),
+        };
+
         _tt.SetToolTip(_startMinimized, Loc.T("При запуске не показывать окно — программа живёт в трее."));
         _tt.SetToolTip(_hideFromCapture, Loc.T("Не показывать в записи OBS/стрима (Windows Display Affinity)."));
         _tt.SetToolTip(_autoClearBuffer, Loc.T("После автоскрытия панели очистить снимок — повторный F2 ничего не покажет, пока снова не нажать F4."));
@@ -1951,6 +1967,12 @@ public partial class MainForm : Form
             // При установке галочки (была снята) сразу проигрываем звук — проверка/справка.
             if (!was && _chkStartupSound.Checked)
                 PlayStartupSound();
+        };
+        _showLimit.ValueChanged += (_, _) =>
+        {
+            _settings.ShowLimit = (int)_showLimit.Value;
+            _settings.Save();
+            ShowSavedFlash();
         };
 
         // Режим регистрации хоткеев: только в игре (по умолчанию, хук к процессу DBD)
@@ -2014,22 +2036,26 @@ public partial class MainForm : Form
             ShowSavedFlash();
         };
 
-        var card = Card(8, 30, 30, 28, 28, 30, 34, 34, 96);
+        var card = Card(9, 30, 30, 28, 28, 30, 30, 34, 34, 96);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
         card.SetColumnSpan(_hideFromCapture, 2);
         card.Controls.Add(_autoClearBuffer, 0, 2);
         card.SetColumnSpan(_autoClearBuffer, 2);
-        card.Controls.Add(_chkShowLogo, 0, 3);
+        card.Controls.Add(showLimitLabel, 0, 3);
+        card.SetColumnSpan(showLimitLabel, 2);
+        card.Controls.Add(_showLimit, 0, 4);
+        card.SetColumnSpan(_showLimit, 2);
+        card.Controls.Add(_chkShowLogo, 0, 5);
         card.SetColumnSpan(_chkShowLogo, 2);
-        card.Controls.Add(_chkStartupSound, 0, 4);
+        card.Controls.Add(_chkStartupSound, 0, 6);
         card.SetColumnSpan(_chkStartupSound, 2);
-        card.Controls.Add(modeLabel, 0, 5);
+        card.Controls.Add(modeLabel, 0, 7);
         card.SetColumnSpan(modeLabel, 2);
-        card.Controls.Add(mode, 0, 6);
+        card.Controls.Add(mode, 0, 8);
         card.SetColumnSpan(mode, 2);
-        card.Controls.Add(modeHint, 0, 7);
+        card.Controls.Add(modeHint, 0, 9);
         card.SetColumnSpan(modeHint, 2);
         return card;
     }

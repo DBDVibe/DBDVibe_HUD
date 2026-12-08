@@ -39,6 +39,15 @@ public sealed class LayoutEditorForm : Form
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "DBDVibeHud", "layout_source.png");
 
+    // Слоты снимков хранятся отдельными файлами, чтобы переживать перезапуск:
+    // slot1.png — базовый (вшитый по умолчанию), slot2/slot3 — по мере сохранения.
+    private static string SlotPath(int idx) => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "DBDVibeHud", "slots", $"slot{idx + 1}.png");
+    private static string SlotsDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "DBDVibeHud", "slots");
+
     private readonly AppSettings _settings;
     private readonly Action _apply;
     private readonly Action? _playPreview;
@@ -55,9 +64,13 @@ public sealed class LayoutEditorForm : Form
     private float _zoom = 1f;
     private PointF _offset;
     private int _imgW, _imgH;
-    // История снимков: предыдущие изображения, чтобы «Сброс/Отмена» не теряли фон.
-    private readonly List<Bitmap> _history = new();
-    private const int HistoryMax = 5;
+    // Четыре слота снимков: индекс 0 — вшитый базовый (из ресурсов exe, нельзя перезаписать/удалить);
+// 1–3 — пользовательские, каждый хранится файлом slots\slotN.png. Активный слот — в него
+// пишут «Снять экран»/«Открыть PNG»; клик по кнопке показывает его снимок.
+private readonly Bitmap?[] _slotImages = new Bitmap?[4];
+private int _slotIndex;
+private const int SlotCount = 4;
+private readonly Button[] _slotButtons = new Button[SlotCount];
 
     private int _selection = SelNone;
     // Мультивыделение (Shift+клик): набор выбранных панелей игроков и подношений.
@@ -134,9 +147,6 @@ public sealed class LayoutEditorForm : Form
     private readonly WheelBar _opacity = new();
     private readonly Label _opacityValue = new();
     private readonly FocusWheel _duration = new();
-    // Количество показов (повторов HUD после одного запуска) + счётчик ▲▼.
-    private readonly Label _repeatsValue = new();
-    private readonly FocusWheel _repeats = new();
 
     public LayoutEditorForm(AppSettings settings, Action apply, Action? playPreview = null)
     {
@@ -488,19 +498,40 @@ public sealed class LayoutEditorForm : Form
             ?.SetValue(_canvas, true);
     }
 
-    /// <summary>Ряд кнопок секции «Снимок»: захват, открыть PNG, справка, сброс вида, сетка, история, удаление.</summary>
+    /// <summary>Ряд кнопок секции «Снимок»: 3 слота, захват, открыть PNG, сброс зума, сетка, очистка/папка.</summary>
     private Control BuildSnapshotRow()
     {
         var srcRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
+
+        // Слоты снимков: четыре квадратные кнопки 0–1–2–3 (0 — вшитый базовый, 1–3 — пользовательские).
+        var slotsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        for (int i = 0; i < SlotCount; i++)
+        {
+            int idx = i;
+            var b = SmallSquareBtn(i.ToString());
+            b.Width = 34;
+            b.Height = 34;
+            b.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            _tooltip.SetToolTip(b,
+                idx == 0
+                    ? Loc.T("Слот 0 — вшитый базовый снимок (записывать/удалять нельзя)")
+                    : Loc.F("Слот {0} — свой снимок или файл", idx));
+            b.Click += (_, _) => SelectSlot(idx);
+            _slotButtons[i] = b;
+            slotsRow.Controls.Add(b);
+        }
+        srcRow.Controls.Add(slotsRow);
+        srcRow.SetFlowBreak(slotsRow, true);
+
         var btnCapture = SmallButton(Loc.T("Снять экран"));
         btnCapture.Click += (_, _) => CaptureScreen();
-        _tooltip.SetToolTip(btnCapture, Loc.T("Снять текущий экран (игра с открытым Tab)"));
+        _tooltip.SetToolTip(btnCapture, Loc.T("Снять текущий экран (игра с открытым Tab) в активный слот"));
         srcRow.Controls.Add(btnCapture);
         // Кнопка-скрепка открывает PNG/JPEG-скриншот (квадратная, компактная).
         var btnOpen = SmallSquareBtn("📎");
         btnOpen.Width = 40;
         btnOpen.Height = 34;
-        _tooltip.SetToolTip(btnOpen, Loc.T("Открыть свой скриншот Tab"));
+        _tooltip.SetToolTip(btnOpen, Loc.T("Открыть свой скриншот Tab в активный слот"));
         btnOpen.Click += (_, _) => OpenPng();
         srcRow.Controls.Add(btnOpen);
         var btnHelp = SmallButton(Loc.T("?"));
@@ -509,42 +540,51 @@ public sealed class LayoutEditorForm : Form
         _tooltip.SetToolTip(btnHelp, Loc.T("Показать/скрыть справку по управлению"));
         btnHelp.Click += (_, _) => ToggleHelp();
         srcRow.Controls.Add(btnHelp);
-        var btnResetView = SmallButton(Loc.T("Сбросить вид"));
+        var btnResetView = SmallButton(Loc.T("Сбросить зум"));
         btnResetView.Height = 34;
         _tooltip.SetToolTip(btnResetView, Loc.T("Сбросить зум и вписать снимок в окно"));
         btnResetView.Click += (_, _) => FitZoomButton();
         srcRow.Controls.Add(btnResetView);
-        var btnGrid = SmallButton(Loc.T("Сетка"), primary: false);
+        // Кнопка «Сетка» — квадратная с рисунком сетки 3×3 (без текста и внешних рамок).
+        var btnGrid = SmallSquareBtn("", theme: false);
+        btnGrid.Width = 34;
         btnGrid.Height = 34;
+        btnGrid.Paint += (_, pe) =>
+        {
+            using var pen = new Pen(btnGrid.ForeColor, 1.2f);
+            var r = new Rectangle(6, 6, btnGrid.Width - 12, btnGrid.Height - 12);
+            // 3×3: две вертикальные и две горизонтальные линии внутри отступа, без внешней рамки.
+            for (int i = 1; i <= 2; i++)
+            {
+                int x = r.Left + (int)(r.Width * i / 3f);
+                pe.Graphics.DrawLine(pen, x, r.Top, x, r.Bottom);
+                int y = r.Top + (int)(r.Height * i / 3f);
+                pe.Graphics.DrawLine(pen, r.Left, y, r.Right, y);
+            }
+            if (_showGrid)
+            {
+                using var fill = new SolidBrush(Color.FromArgb(60, 110, 145, 255));
+                pe.Graphics.FillRectangle(fill, pe.ClipRectangle);
+            }
+        };
         _tooltip.SetToolTip(btnGrid, Loc.T("Показать/скрыть пиксельную сетку"));
         btnGrid.Click += (_, _) =>
         {
             _showGrid = !_showGrid;
             btnGrid.BackColor = _showGrid ? Theme.Accent : Theme.InputBg;
             btnGrid.ForeColor = _showGrid ? Color.White : Theme.Text;
+            btnGrid.Invalidate();
             _canvas.Invalidate();
         };
         srcRow.Controls.Add(btnGrid);
-        // История снимков: вернуть предыдущий / очистить.
-        var btnPrev = SmallSquareBtn("⟲");
-        btnPrev.Width = 40;
-        btnPrev.Height = 34;
-        _tooltip.SetToolTip(btnPrev, Loc.T("Вернуть предыдущий снимок"));
-        btnPrev.Click += (_, _) => RestorePreviousSnapshot();
-        srcRow.Controls.Add(btnPrev);
-        var btnClearHist = SmallSquareBtn("🗑");
-        btnClearHist.Width = 40;
-        btnClearHist.Height = 34;
-        _tooltip.SetToolTip(btnClearHist, Loc.T("Очистить историю снимков"));
-        btnClearHist.Click += (_, _) => ClearHistory();
-        srcRow.Controls.Add(btnClearHist);
-        // Удалить сохранённый снимок (layout_source.png) — очищает фон и файл.
-        var btnDelSnap = SmallButton(Loc.T("Удалить снимок"));
-        btnDelSnap.Height = 34;
-        _tooltip.SetToolTip(btnDelSnap, Loc.T("Удалить сохранённый снимок и очистить фон редактора"));
-        btnDelSnap.Click += (_, _) => DeleteSavedSnapshot();
-        srcRow.Controls.Add(btnDelSnap);
-        // Подпись «где хранится» — на отдельной строке, чтобы не толкала кнопки за край.
+        // Очистить активный слот (с подтверждением) — квадратная с корзиной.
+        var btnClearSlot = SmallSquareBtn("🗑");
+        btnClearSlot.Width = 34;
+        btnClearSlot.Height = 34;
+        _tooltip.SetToolTip(btnClearSlot, Loc.T("Очистить снимок в активном слоте (с подтверждением)"));
+        btnClearSlot.Click += (_, _) => DeleteSavedSnapshot(ask: true);
+        srcRow.Controls.Add(btnClearSlot);
+        // Подпись «где хранится» — на отдельной строке, рядом маленькая кнопка-папка.
         var pathLabel = new Label
         {
             Text = Loc.F("Снимок хранится здесь: {0}", SourcePath),
@@ -552,27 +592,89 @@ public sealed class LayoutEditorForm : Form
             ForeColor = Theme.Dim,
             Font = Theme.Small,
             Margin = new Padding(0, 2, 0, 2),
-            MaximumSize = new Size(370, 0),
+            MaximumSize = new Size(330, 0),
         };
-        srcRow.SetFlowBreak(pathLabel, true);
-        srcRow.Controls.Add(pathLabel);
+        var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
+        pathRow.Controls.Add(pathLabel);
+        // Маленькая кнопка-папка открывает папку со снимком.
+        var btnOpenFolder = SmallSquareBtn("📂");
+        btnOpenFolder.Width = 22;
+        btnOpenFolder.Height = 22;
+        btnOpenFolder.Font = new Font("Segoe UI", 8.5f);
+        _tooltip.SetToolTip(btnOpenFolder, Loc.T("Открыть папку, где хранится снимок (layout_source.png)"));
+        btnOpenFolder.Click += (_, _) =>
+        {
+            string dir = Path.GetDirectoryName(SourcePath) ?? "";
+            try
+            {
+                Directory.CreateDirectory(dir);
+                System.Diagnostics.Process.Start("explorer.exe", $"\"{dir}\"");
+            }
+            catch (Exception)
+            {
+                UpdateStatus("Не удалось открыть папку со снимком.");
+            }
+        };
+        pathRow.Controls.Add(btnOpenFolder);
+        srcRow.SetFlowBreak(pathRow, true);
+        srcRow.Controls.Add(pathRow);
+        RefreshSlotChecks();
         return srcRow;
     }
 
-    /// <summary>Сохраняет текущий снимок в историю (старые вытесняются).</summary>
-    private void PushHistory()
+    private void RefreshSlotChecks()
+    {
+        for (int i = 0; i < SlotCount; i++)
+        {
+            if (_slotButtons[i] == null)
+                continue;
+            bool active = i == _slotIndex;
+            _slotButtons[i].BackColor = active ? Theme.Accent : Color.FromArgb(52, 52, 70);
+            _slotButtons[i].ForeColor = active ? Color.White : Theme.Text;
+        }
+    }
+
+    /// <summary>Выбор слота: показывает его снимок (если есть) и подсвечивает активный.</summary>
+    private void SelectSlot(int idx)
+    {
+        if (idx < 0 || idx >= SlotCount)
+            return;
+        _slotIndex = idx;
+        RefreshSlotChecks();
+        if (_slotImages[idx] != null)
+        {
+            SetImageFromBitmap(_slotImages[idx]!);
+            UpdateStatus(Loc.F("Снимок {0}.", idx));
+        }
+        else
+        {
+            // Слот пуст — снимок не показываем, канвас очищаем.
+            _image?.Dispose();
+            _image = null;
+            _imgW = 0;
+            _imgH = 0;
+            FitZoom();
+            _canvas.Invalidate();
+            RefreshPositionLabel();
+            UpdateStatus(Loc.F("Слот {0} пуст.", idx));
+        }
+    }
+
+    /// <summary>Кладёт текущий снимок в активный слот и пишет его файл.</summary>
+    private void StoreCurrentToSlot()
     {
         if (_image == null)
             return;
+        if (_slotIndex == 0)
+            return; // вшитый базовый слот нельзя перезаписать
         try
         {
-            var copy = new Bitmap(_image);
-            _history.Insert(0, copy);
-            while (_history.Count > HistoryMax)
-            {
-                _history[^1].Dispose();
-                _history.RemoveAt(_history.Count - 1);
-            }
+            _slotImages[_slotIndex]?.Dispose();
+            _slotImages[_slotIndex] = new Bitmap(_image);
+            Directory.CreateDirectory(SlotsDir);
+            _slotImages[_slotIndex]!.Save(SlotPath(_slotIndex), System.Drawing.Imaging.ImageFormat.Png);
+            // Глобальный файл-источник тоже обновляем, чтобы «Воспроизвести» видело активный снимок.
+            SaveSourceCopy();
         }
         catch (Exception)
         {
@@ -580,42 +682,26 @@ public sealed class LayoutEditorForm : Form
         }
     }
 
-    /// <summary>Восстанавливает предыдущий снимок из истории (если есть).</summary>
-    private void RestorePreviousSnapshot()
+    /// <summary>
+    /// Очищает активный слот. Если ask — спрашиваем подтверждение; также удаляет
+    /// сохранённый файл layout_source.png, чтобы следующий запуск не показал старый снимок.
+    /// </summary>
+    private void DeleteSavedSnapshot(bool ask)
     {
-        if (_history.Count == 0)
+        if (_slotIndex == 0)
         {
-            UpdateStatus(Loc.T("Нет предыдущих снимков."));
+            UpdateStatus(Loc.T("Базовый слот нельзя удалить."));
             return;
         }
-        // Текущий снимок уходит в «будущее» истории не нужно — просто заменяем.
-        var prev = _history[0];
-        _history.RemoveAt(0);
-        if (_image != null)
+        if (ask)
         {
-            _history.Insert(0, _image); // текущий становится «последним» в истории (чтобы ⟲ снова вернул)
-            // отрезаем лишнее, если превысили
-            while (_history.Count > HistoryMax)
-            {
-                _history[^1].Dispose();
-                _history.RemoveAt(_history.Count - 1);
-            }
+            var q = MessageBox.Show(this,
+                Loc.T("Очистить снимок в активном слоте и удалить сохранённый файл?"),
+                Loc.T("Очистить снимок"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (q != DialogResult.Yes)
+                return;
         }
-        SetImageFromBitmap(prev);
-        UpdateStatus(Loc.T("Восстановлен предыдущий снимок."));
-    }
-
-    private void ClearHistory()
-    {
-        foreach (var b in _history)
-            b.Dispose();
-        _history.Clear();
-        UpdateStatus(Loc.T("История снимков очищена."));
-    }
-
-    /// <summary>Удаляет сохранённый снимок (файл) и очищает область редактирования.</summary>
-    private void DeleteSavedSnapshot()
-    {
         try
         {
             if (File.Exists(SourcePath))
@@ -625,15 +711,31 @@ public sealed class LayoutEditorForm : Form
         {
             // не критично
         }
-        _image?.Dispose();
-        _image = null;
-        _imgW = 0;
-        _imgH = 0;
-        _history.Clear();
+        if (_slotIndex >= 0 && _slotIndex < SlotCount)
+        {
+            _slotImages[_slotIndex]?.Dispose();
+            _slotImages[_slotIndex] = null;
+            try
+            {
+                if (File.Exists(SlotPath(_slotIndex)))
+                    File.Delete(SlotPath(_slotIndex));
+            }
+            catch (Exception)
+            {
+                // не критично
+            }
+        }
+        if (_image != null)
+        {
+            _image.Dispose();
+            _image = null;
+            _imgW = 0;
+            _imgH = 0;
+        }
         FitZoom();
         _canvas.Invalidate();
         RefreshPositionLabel();
-        UpdateStatus(Loc.T("Сохранённый снимок удалён."));
+        UpdateStatus(Loc.T("Снимок в активном слоте очищен."));
     }
 
     private void SetImageFromBitmap(Bitmap src)
@@ -661,24 +763,21 @@ public sealed class LayoutEditorForm : Form
             Margin = new Padding(0, 0, 0, 4),
         };
 
-        // Кнопки-зоны (свёрнутые, компактные).
-        _btnZoneSurvivors.Text = Loc.T("Выделить область выживших");
-        StyleZoneButton(_btnZoneSurvivors, Theme.Warn);
-        _tooltip.SetToolTip(_btnZoneSurvivors, Loc.T("Обвести область со списком выживших на снимке"));
-        _btnZoneSurvivors.Click += (_, _) => ToggleZoneMode(SelSurvivorsZone);
-        box.Controls.Add(_btnZoneSurvivors);
+        // Кнопки-зоны (свёрнутые, компактные) + чекбокс видимости рамки зоны на канвасе.
+        AddZoneVisibilityRow(box, _btnZoneSurvivors, SelSurvivorsZone, Theme.Warn,
+            Loc.T("Выделить область выживших"),
+            Loc.T("Обвести область со списком выживших на снимке"),
+            () => L.ShowSurvivorsZone, v => L.ShowSurvivorsZone = v);
 
-        _btnZoneKiller.Text = Loc.T("Подношение киллера");
-        StyleZoneButton(_btnZoneKiller, Theme.Killer);
-        _tooltip.SetToolTip(_btnZoneKiller, Loc.T("Обвести область подношения киллера"));
-        _btnZoneKiller.Click += (_, _) => ToggleZoneMode(SelKillerZone);
-        box.Controls.Add(_btnZoneKiller);
+        AddZoneVisibilityRow(box, _btnZoneKiller, SelKillerZone, Theme.Killer,
+            Loc.T("Подношение киллера"),
+            Loc.T("Обвести область подношения киллера"),
+            () => L.ShowKillerZone, v => L.ShowKillerZone = v);
 
-        _btnZoneMy.Text = Loc.T("Ваше подношение");
-        StyleZoneButton(_btnZoneMy, Theme.Accent);
-        _tooltip.SetToolTip(_btnZoneMy, Loc.T("Обвести область вашего подношения"));
-        _btnZoneMy.Click += (_, _) => ToggleZoneMode(SelMyZone);
-        box.Controls.Add(_btnZoneMy);
+        AddZoneVisibilityRow(box, _btnZoneMy, SelMyZone, Theme.Accent,
+            Loc.T("Ваше подношение"),
+            Loc.T("Обвести область вашего подношения"),
+            () => L.ShowMyZone, v => L.ShowMyZone = v);
 
         // Чекбоксы объектов в 2 колонки.
         var grid = new TableLayoutPanel
@@ -768,6 +867,38 @@ public sealed class LayoutEditorForm : Form
         box.Controls.Add(_killerInfo);
 
         return box;
+    }
+
+    /// <summary>Строка «кнопка зоны + чекбокс видимости рамки» в блоке «Области и объекты».</summary>
+    private void AddZoneVisibilityRow(FlowLayoutPanel box, Button btn, int item, Color accent,
+        string label, string tooltip, Func<bool> getVisible, Action<bool> setVisible)
+    {
+        btn.Text = label;
+        StyleZoneButton(btn, accent);
+        _tooltip.SetToolTip(btn, tooltip);
+        btn.Click += (_, _) => ToggleZoneMode(item);
+        box.Controls.Add(btn);
+
+        var vis = new CheckBox
+        {
+            Text = Loc.T("рамка"),
+            Checked = getVisible(),
+            AutoSize = true,
+            ForeColor = Theme.Dim,
+            BackColor = Theme.Card,
+            FlatStyle = FlatStyle.Flat,
+            Margin = new Padding(6, 0, 0, 2),
+            Cursor = Cursors.Hand,
+        };
+        _tooltip.SetToolTip(vis, Loc.T("Показывать рамку зоны на холсте (не влияет на показ в игре)"));
+        vis.CheckedChanged += (_, _) =>
+        {
+            if (_sync) return;
+            setVisible(vis.Checked);
+            Touch();
+            _canvas.Invalidate();
+        };
+        box.Controls.Add(vis);
     }
 
     private static void StyleZoneButton(Button b, Color accent)
@@ -1148,7 +1279,8 @@ private void SelectItem(int item)
         return row;
     }
 
-    private static Button SmallSquareBtn(string glyph)
+    /// <summary>Квадратная кнопка-иконка; theme:false — тёмная заливка без акцента.</summary>
+    private static Button SmallSquareBtn(string glyph, bool theme = true)
     {
         var b = new Button
         {
@@ -1156,7 +1288,7 @@ private void SelectItem(int item)
             Width = 26,
             Height = 26,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(52, 52, 70),
+            BackColor = theme ? Color.FromArgb(52, 52, 70) : Theme.InputBg,
             ForeColor = Theme.Text,
             Cursor = Cursors.Hand,
             Font = new Font("Segoe UI", 11f),
@@ -1446,33 +1578,6 @@ private void SelectItem(int item)
         _btnPlay.Click += (_, _) => PlayPreview();
         _tooltip.SetToolTip(_btnPlay, Loc.T("Показать превью анимации объектов по снимку"));
 
-        // Количество показов: сколько раз подряд проигрывать HUD после одного запуска.
-        _repeats.Minimum = 1;
-        _repeats.Maximum = 20;
-        _repeats.AutoSize = false;
-        _repeats.Width = 60;
-        _repeats.Height = 28;
-        _repeats.BackColor = Theme.InputBg;
-        _repeats.ForeColor = Theme.Text;
-        _repeats.Value = Math.Clamp(L.ShowRepeats, 1, 20);
-        _repeatsValue.AutoSize = false;
-        _repeatsValue.Width = 70;
-        _repeatsValue.Height = 28;
-        _repeatsValue.ForeColor = Theme.Dim;
-        _repeatsValue.Font = Theme.Small;
-        _repeatsValue.TextAlign = ContentAlignment.MiddleLeft;
-        _repeats.ValueChanged += (_, _) =>
-        {
-            if (_sync)
-                return;
-            _repeatsValue.Text = $"{_repeats.Value}";
-            L.ShowRepeats = Math.Max(1, (int)_repeats.Value);
-            MarkProfileDirty();
-        };
-        _repeatsValue.Text = $"{_repeats.Value}";
-        _tooltip.SetToolTip(_repeats, Loc.T("Сколько раз подряд показывать HUD после одного нажатия (1–20)"));
-        _tooltip.SetToolTip(_repeatsValue, Loc.T("Сколько раз подряд показывать HUD после одного нажатия (1–20)"));
-
         var stack = new FlowLayoutPanel
         {
             FlowDirection = FlowDirection.TopDown,
@@ -1485,36 +1590,8 @@ private void SelectItem(int item)
         };
         stack.Controls.Add(DisplayRow(Loc.T("Непрозрачность (0 = прозрачно):"), SliderPair(_opacity, _opacityValue)));
         stack.Controls.Add(DisplayRow(Loc.T("Показ на экране, сек (0 = всегда):"), _duration));
-        stack.Controls.Add(DisplayRow(Loc.T("Показов:"), RepeatsPair()));
         stack.Controls.Add(_btnPlay);
         return stack;
-    }
-
-    /// <summary>Счётчик показов: число + стрелки ▲▼ справа.</summary>
-    private Control RepeatsPair()
-    {
-        var up = SmallButton("▲");
-        up.Width = 26;
-        up.Height = 24;
-        up.Click += (_, _) =>
-        {
-            _sync = false;
-            _repeats.Value = Math.Min(_repeats.Maximum, _repeats.Value + 1);
-        };
-        var down = SmallButton("▼");
-        down.Width = 26;
-        down.Height = 24;
-        down.Click += (_, _) =>
-        {
-            _sync = false;
-            _repeats.Value = Math.Max(_repeats.Minimum, _repeats.Value - 1);
-        };
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        row.Controls.Add(_repeats);
-        row.Controls.Add(_repeatsValue);
-        row.Controls.Add(up);
-        row.Controls.Add(down);
-        return row;
     }
 
     private static FlowLayoutPanel SliderPair(TrackBar bar, Label value)
@@ -1557,8 +1634,6 @@ private void SelectItem(int item)
         _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
         _opacityValue.Text = $"{_opacity.Value}%";
         _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
-        _repeats.Value = Math.Clamp(L.ShowRepeats, 1, 20);
-        _repeatsValue.Text = $"{_repeats.Value}";
         _sync = false;
     }
 
@@ -2092,12 +2167,35 @@ private void SelectItem(int item)
 
     private void LoadStartupImage()
     {
-        if (File.Exists(SourcePath))
+        Directory.CreateDirectory(SlotsDir);
+        // Слот 0 — вшитый базовый из ресурсов exe.
+        LoadEmbeddedSlot(0, "DBDVibeHud.App.Resources.base_slot.png");
+
+        bool any = _slotImages[0] != null;
+        // Слоты 1–3 — пользовательские файлы.
+        for (int i = 1; i < SlotCount; i++)
         {
-            LoadImageFile(SourcePath);
-            UpdateStatus(Loc.T("Загружен сохранённый снимок."));
+            string p = SlotPath(i);
+            if (File.Exists(p))
+            {
+                LoadSlotFromFile(i, p);
+                any = true;
+            }
+        }
+
+        if (any)
+        {
+            // Показываем активный слот (по умолчанию 1) или первый непустой.
+            int show = _slotImages[_slotIndex] != null ? _slotIndex : FirstNonEmptySlot();
+            if (show >= 0 && _slotImages[show] != null)
+            {
+                _slotIndex = show;
+                SetImageFromBitmap(_slotImages[show]!);
+            }
+            UpdateStatus(Loc.T("Снимки загружены."));
             return;
         }
+
         if (!string.IsNullOrEmpty(_settings.LastLayoutPng) && File.Exists(_settings.LastLayoutPng))
         {
             LoadImageFile(_settings.LastLayoutPng);
@@ -2105,6 +2203,47 @@ private void SelectItem(int item)
             return;
         }
         UpdateStatus(Loc.T("Нет снимка: нажмите «Снять экран» или «Открыть PNG…»."));
+    }
+
+    /// <summary>Загружает вшитый базовый слот из ресурсов сборки.</summary>
+    private void LoadEmbeddedSlot(int idx, string resourceName)
+    {
+        try
+        {
+            using var s = typeof(LayoutEditorForm).Assembly.GetManifestResourceStream(resourceName);
+            if (s == null)
+                return;
+            using var bmp = new Bitmap(s);
+            _slotImages[idx]?.Dispose();
+            _slotImages[idx] = new Bitmap(bmp);
+        }
+        catch (Exception)
+        {
+            // ресурс отсутствует/битый — слот пуст
+        }
+    }
+
+    private int FirstNonEmptySlot()
+    {
+        for (int i = 0; i < SlotCount; i++)
+            if (_slotImages[i] != null)
+                return i;
+        return -1;
+    }
+
+    /// <summary>Загружает снимок слота в сам слот (без объявления текущим изображением).</summary>
+    private void LoadSlotFromFile(int idx, string path)
+    {
+        try
+        {
+            using var bmp = new Bitmap(path);
+            _slotImages[idx]?.Dispose();
+            _slotImages[idx] = new Bitmap(bmp);
+        }
+        catch (Exception)
+        {
+            // битый файл — слот остаётся пустым
+        }
     }
 
     private void OpenPng()
@@ -2133,7 +2272,7 @@ private void SelectItem(int item)
         if (_image != null)
         {
             var q = MessageBox.Show(this,
-                Loc.T("Заменить текущий снимок на новый? Прежний сохранится в истории (⟲)."),
+                Loc.T("Заменить текущий снимок на новый?"),
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (q != DialogResult.Yes)
                 return;
@@ -2205,8 +2344,6 @@ private void SelectItem(int item)
 
     private void SetImage(byte[] bgra, int w, int h)
     {
-        // Прежний снимок не выбрасываем — он уходит в историю (кнопка «⟲» вернёт его).
-        PushHistory();
         _image?.Dispose();
         _image = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         var data = _image.LockBits(new Rectangle(0, 0, w, h),
@@ -2222,6 +2359,9 @@ private void SelectItem(int item)
         }
         _imgW = w;
         _imgH = h;
+
+        // Снимок кладём в активный слот (копия).
+        StoreCurrentToSlot();
 
         FitZoom();
         // Пиксельные подписи зависят от размера снимка — обновляем их сразу.
@@ -2378,11 +2518,12 @@ private void SelectItem(int item)
         if (_showGrid)
             DrawPixelGrid(g);
 
-        // Области.
-        DrawZone(g, SurvivorsZoneImage(), Theme.Warn, Loc.T("Область всех выживших"), _selection == SelSurvivorsZone);
-        if (L.KillerOffering.Enabled || L.KillerOffering.CaptWidth > 0.001f)
+        // Области (рамки скрываются чекбоксами «рамка» рядом с кнопками зон).
+        if (L.ShowSurvivorsZone)
+            DrawZone(g, SurvivorsZoneImage(), Theme.Warn, Loc.T("Область всех выживших"), _selection == SelSurvivorsZone);
+        if (L.ShowKillerZone && (L.KillerOffering.Enabled || L.KillerOffering.CaptWidth > 0.001f))
             DrawZone(g, KillerZoneImage(), Theme.Killer, Loc.T("Подношение киллера"), _selection == SelKillerZone);
-        if (L.MyOffering.Enabled || L.MyOffering.CaptWidth > 0.001f)
+        if (L.ShowMyZone && (L.MyOffering.Enabled || L.MyOffering.CaptWidth > 0.001f))
             DrawZone(g, MyZoneImage(), Theme.Accent, Loc.T("Ваше подношение"), _selection == SelMyZone);
 
         // Панели игроков.
@@ -2748,11 +2889,11 @@ private void SelectItem(int item)
             candidates.Add(SelKiller);
         if (L.MyOffering.Enabled && ToCanvas(PanelRectImage(SelMy)).Contains(e.Location))
             candidates.Add(SelMy);
-        if (ToCanvas(SurvivorsZoneImage()).Contains(e.Location))
+        if (L.ShowSurvivorsZone && ToCanvas(SurvivorsZoneImage()).Contains(e.Location))
             candidates.Add(SelSurvivorsZone);
-        if (ToCanvas(KillerZoneImage()).Contains(e.Location))
+        if (L.ShowKillerZone && ToCanvas(KillerZoneImage()).Contains(e.Location))
             candidates.Add(SelKillerZone);
-        if (ToCanvas(MyZoneImage()).Contains(e.Location))
+        if (L.ShowMyZone && ToCanvas(MyZoneImage()).Contains(e.Location))
             candidates.Add(SelMyZone);
 
         if (candidates.Count > 0)
@@ -3184,7 +3325,14 @@ private void SelectItem(int item)
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             _image?.Dispose();
+            for (int i = 0; i < SlotCount; i++)
+            {
+                _slotImages[i]?.Dispose();
+                _slotImages[i] = null;
+            }
+        }
         base.Dispose(disposing);
     }
 
