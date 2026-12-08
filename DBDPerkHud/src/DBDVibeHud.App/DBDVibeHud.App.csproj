@@ -1,4 +1,10 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Сборка релиза (две версии) — см. build-release.ps1 в корне репозитория:
+      1) dist-fd            — маленькая framework-dependent (~1 МБ), требует .NET Desktop Runtime;
+      2) dist-publish       — large self-contained (~75 МБ), runtime уже внутри.
+    Скрипт собирает обе и пакует DBDVibeHud-small-win-x64.zip + DBDVibeHud-portable-win-x64.zip.
+  -->
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>

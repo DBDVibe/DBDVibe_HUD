@@ -1,0 +1,43 @@
+# Сборка релиза: две версии DBDVibeHud для передачи пользователю.
+#   1) dist-fd  — маленькая (framework-dependent, ~1 МБ): работает на машине с установленным
+#                 .NET Desktop Runtime (win-x64). Если runtime нет — Windows сама предложит
+#                 скачать его одним кликом.
+#   2) dist-publish — большая (self-contained, ~75 МБ): runtime уже внутри, работает на любой
+#                 машине без установки .NET.
+# Итог: DBDVibeHud-small-win-x64.zip и DBDVibeHud-portable-win-x64.zip
+#
+# Запуск: powershell -ExecutionPolicy Bypass -File build-release.ps1
+# Требует: dotnet SDK (см. $DOTNET_ROOT ниже, в этом проекте SDK лежит в Y:\Client\MultiTool_Project\DBD_OVERLAY\.dotnet)
+
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$csproj = Join-Path $root "DBDPerkHud\src\DBDVibeHud.App\DBDVibeHud.App.csproj"
+$dotnet = Join-Path $root "..\DBD_OVERLAY\.dotnet\dotnet.exe"
+if (-not (Test-Path $dotnet)) { $dotnet = "dotnet" }
+
+$small = Join-Path $root "dist-fd"
+$big   = Join-Path $root "dist-publish"
+$zipS  = Join-Path $root "DBDVibeHud-small-win-x64.zip"
+$zipB  = Join-Path $root "DBDVibeHud-portable-win-x64.zip"
+
+# 1. Маленькая (framework-dependent)
+if (Test-Path $small) { Remove-Item -LiteralPath $small -Recurse -Force }
+& $dotnet publish $csproj -c Release -o $small --nologo
+if ($LASTEXITCODE -ne 0) { throw "publish (small) failed" }
+Remove-Item -LiteralPath (Join-Path $small "*.pdb") -Force -ErrorAction SilentlyContinue
+
+# 2. Большая (self-contained)
+if (Test-Path $big) { Remove-Item -LiteralPath $big -Recurse -Force }
+& $dotnet publish $csproj -c Release -r win-x64 --self-contained true -o $big --nologo
+if ($LASTEXITCODE -ne 0) { throw "publish (big) failed" }
+
+# 3. ZIP
+if (Test-Path $zipS) { Remove-Item -LiteralPath $zipS -Force }
+if (Test-Path $zipB) { Remove-Item -LiteralPath $zipB -Force }
+Compress-Archive -Path (Join-Path $small "*") -DestinationPath $zipS -CompressionLevel Optimal
+Compress-Archive -Path (Join-Path $big "*")   -DestinationPath $zipB -CompressionLevel Optimal
+
+"OK:"
+"  small  {0:N1} МБ -> {1}" -f ((Get-Item $zipS).Length / 1MB), $zipS
+"  big    {0:N1} МБ -> {1}" -f ((Get-Item $zipB).Length / 1MB), $zipB
