@@ -135,43 +135,15 @@ public static class LayoutProfiles
         }
     }
 
-    /// <summary>Гарантирует, что базовый профиль «2560x1440» существует и равен переданному конфигу (создаёт один раз).</summary>
+    /// <summary>Гарантирует, что базовый профиль «2560x1440» существует (создаёт один раз из вшитого эталона).</summary>
     public static void EnsureBase(LayoutSettings current)
     {
         string path = Path.Combine(Dir, BaseName + ".json");
         if (File.Exists(path))
             return;
 
-        // Миграция на новый базовый «2560x1440»: наполняем его содержимым «Профиля 1»
-        // (предыдущего рабочего) либо старого «Базовый», если «Профиля 1» нет.
-        LayoutSettings? source = null;
-        try
-        {
-            source = Load("Профиль 1") ?? Load("Базовый");
-        }
-        catch (Exception)
-        {
-            // не критично — ниже используем current
-        }
-
-        if (Save(BaseName, source ?? current))
-        {
-            // Перенос завершён: старые «Профиль 1» и «Базовый» вытеснены базовым
-            // «2560x1440» — удаляем их файлы, чтобы не висели в списке профилей.
-            foreach (string old in new[] { "Базовый", "Профиль 1" })
-            {
-                try
-                {
-                    string oldPath = Path.Combine(Dir, old + ".json");
-                    if (File.Exists(oldPath))
-                        File.Delete(oldPath);
-                }
-                catch (Exception)
-                {
-                    // не критично
-                }
-            }
-        }
+        // Новая машина: создаём базовый из эталона, вшитого в ресурсы приложения.
+        Save(BaseName, LoadEmbeddedBase() ?? current);
     }
 
     private static string Sanitize(string name)
@@ -180,5 +152,25 @@ public static class LayoutProfiles
         var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
         string cleaned = new string(chars).Trim();
         return string.IsNullOrWhiteSpace(cleaned) ? "profile" : cleaned;
+    }
+
+    /// <summary>Эталонный базовый профиль, вшитый в ресурсы приложения (наш «2560x1440»).</summary>
+    private static LayoutSettings? LoadEmbeddedBase()
+    {
+        try
+        {
+            using var s = typeof(LayoutProfiles).Assembly
+                .GetManifestResourceStream("DBDVibeHud.App.Resources.base_layout.json");
+            if (s == null)
+                return null;
+            using var r = new System.IO.StreamReader(s);
+            var layout = System.Text.Json.JsonSerializer.Deserialize<LayoutSettings>(r.ReadToEnd());
+            layout?.Normalize();
+            return layout;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }
