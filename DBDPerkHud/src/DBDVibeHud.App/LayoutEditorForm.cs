@@ -103,6 +103,15 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     private readonly Button _btnZoneKiller = new();
     private readonly Button _btnZoneMy = new();
     private readonly Button _btnZoneMap = new();
+    private Button? _btnZoneAuto;
+    private Button? _btnZoneManual;
+    private FlowLayoutPanel? _manualZonesPanel;
+    /// <summary>Индекс первой ручной зоны (совпадает с MainForm.ManualBase).</summary>
+    private const int ManualBase = 100;
+    /// <summary>Кнопки «Выделить область…» авто-зон (скрываются в ручном режиме).</summary>
+    private readonly Button[] _zoneButtons = new Button[4];
+    /// <summary>Чекбоксы «рамка» авто-зон (скрываются в ручном режиме).</summary>
+    private readonly CheckBox[] _zoneVisChecks = new CheckBox[4];
     private readonly CheckBox[] _playerChecks = new CheckBox[4];
     private readonly CheckBox _killerShowCheck = new();
     private readonly CheckBox _myShowCheck = new();
@@ -311,7 +320,10 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
 
         // Области + объекты — одна компактная секция (по 2 в ряд).
         stack.Controls.Add(Section(Loc.T("Области и объекты")));
-        stack.Controls.Add(BuildZonesAndObjects());
+        var zonesBox = BuildZonesAndObjects();
+        stack.Controls.Add(zonesBox);
+        // Подсветка активного режима и панель ручных зон при первом открытии.
+        SetZoneMode(L.ZoneMode);
 
         // Отображение (прозрачность, длительность показа и кнопка воспроизведения).
         stack.Controls.Add(Section(Loc.T("Отображение")));
@@ -792,6 +804,26 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
             Margin = new Padding(0, 0, 0, 4),
         };
 
+        // Переключатель режима зоны выживших: Авто (нарезка по строкам) / Ручное (свои области).
+        var modeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        var lblMode = new Label
+        {
+            Text = Loc.T("Зона выживших:"),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 6, 8, 0),
+        };
+        modeRow.Controls.Add(lblMode);
+        _btnZoneAuto = SmallButton(Loc.T("Авто"), primary: true);
+        _btnZoneManual = SmallButton(Loc.T("Ручное"), primary: false);
+        _tooltip.SetToolTip(_btnZoneAuto, Loc.T("Автоматически резать область выживших на панели игроков"));
+        _tooltip.SetToolTip(_btnZoneManual, Loc.T("Создавать свои области вручную (для любых разрешений и задач)"));
+        _btnZoneAuto.Click += (_, _) => SetZoneMode(0);
+        _btnZoneManual.Click += (_, _) => SetZoneMode(1);
+        modeRow.Controls.Add(_btnZoneAuto);
+        modeRow.Controls.Add(_btnZoneManual);
+        box.Controls.Add(modeRow);
+
         // Кнопки-зоны (свёрнутые, компактные) + чекбокс видимости рамки зоны на канвасе.
         AddZoneVisibilityRow(box, _btnZoneSurvivors, SelSurvivorsZone, Theme.Warn,
             Loc.T("Выделить область выживших"),
@@ -812,6 +844,19 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
             Loc.T("Карта"),
             Loc.T("Обвести область карты (название локации)"),
             () => L.ShowMapZone, v => L.ShowMapZone = v);
+
+        // Панель ручных зон (в режиме «Ручное»): список + кнопки.
+        _manualZonesPanel = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Theme.Card,
+            Margin = new Padding(0, 4, 0, 0),
+        };
+        box.Controls.Add(_manualZonesPanel);
+        RebuildManualZonesPanel();
 
         // Чекбоксы объектов в 2 колонки.
         var grid = new TableLayoutPanel
@@ -922,15 +967,142 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         return box;
     }
 
+    /// <summary>Устанавливает режим зоны выживших: 0 — Авто, 1 — Ручное.</summary>
+    private void SetZoneMode(int mode)
+    {
+        if (_sync) return;
+        L.ZoneMode = mode;
+        if (_btnZoneAuto != null && _btnZoneManual != null)
+        {
+            _btnZoneAuto.BackColor = mode == 0 ? Theme.Accent : Theme.InputBg;
+            _btnZoneAuto.ForeColor = mode == 0 ? Color.White : Theme.Text;
+            _btnZoneManual.BackColor = mode == 1 ? Theme.Accent : Theme.InputBg;
+            _btnZoneManual.ForeColor = mode == 1 ? Color.White : Theme.Text;
+        }
+        // В ручном режиме кнопки-зоны и чекбоксы «рамка» авто-зон не нужны — скрываем.
+        bool manual = mode == 1;
+        foreach (var b in _zoneButtons)
+            if (b != null) b.Visible = !manual;
+        foreach (var c in _zoneVisChecks)
+            if (c != null) c.Visible = !manual;
+        RebuildManualZonesPanel();
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Перестраивает список ручных зон в панели (в ручном режиме видим, в авто скрыт).</summary>
+    private void RebuildManualZonesPanel()
+    {
+        if (_manualZonesPanel == null)
+            return;
+        _manualZonesPanel.SuspendLayout();
+        _manualZonesPanel.Controls.Clear();
+        _manualZonesPanel.Visible = L.ZoneMode == 1;
+        if (L.ZoneMode == 1)
+        {
+            var addBtn = SmallButton("+ " + Loc.T("Создать зону"), primary: true);
+            addBtn.Width = 200;
+            addBtn.Click += (_, _) => AddManualZone();
+            _manualZonesPanel.Controls.Add(addBtn);
+
+            for (int i = 0; i < L.ManualZones.Count; i++)
+            {
+                int idx = i;
+                var z = L.ManualZones[i];
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0), BackColor = Theme.Card };
+                var name = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (idx + 1) : z.Name;
+                var btn = SmallButton(Loc.T(name), primary: _selection == ManualBase + idx);
+                btn.Width = 170;
+                btn.Click += (_, _) => SelectItem(ManualBase + idx);
+                row.Controls.Add(btn);
+                var rename = SmallSquareBtn("✎", theme: false);
+                rename.Width = 26;
+                rename.Height = 26;
+                _tooltip.SetToolTip(rename, Loc.T("Переименовать зону"));
+                rename.Click += (_, _) => RenameManualZone(idx);
+                row.Controls.Add(rename);
+                var del = SmallSquareBtn("✕", theme: false);
+                del.Width = 26;
+                del.Height = 26;
+                _tooltip.SetToolTip(del, Loc.T("Удалить зону"));
+                del.Click += (_, _) => DeleteManualZone(idx);
+                row.Controls.Add(del);
+                _manualZonesPanel.Controls.Add(row);
+            }
+        }
+        _manualZonesPanel.ResumeLayout(true);
+    }
+
+    /// <summary>Создаёт новую ручную зону с дефолтным прямоугольником в центре снимка.</summary>
+    private void AddManualZone()
+    {
+        PushUndo();
+        var z = new AreaConfig
+        {
+            Name = "Зона " + (L.ManualZones.Count + 1),
+            Enabled = true,
+            CaptLeft = 0.4f,
+            CaptTop = 0.4f,
+            CaptWidth = 0.2f,
+            CaptHeight = 0.12f,
+            X = 0.5f,
+            Y = 0.4f,
+            Scale = 1f,
+            AnimShow = AnimKind.Slide,
+            AnimHide = AnimKind.Fade,
+        };
+        L.ManualZones.Add(z);
+        RebuildManualZonesPanel();
+        SelectItem(ManualBase + (L.ManualZones.Count - 1));
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    private void RenameManualZone(int idx)
+    {
+        if (idx < 0 || idx >= L.ManualZones.Count)
+            return;
+        var old = L.ManualZones[idx].Name;
+        var name = Prompt.Show(Loc.T("Имя зоны:"), Loc.T("Переименовать зону"), old);
+        if (name == null)
+            return;
+        L.ManualZones[idx].Name = name.Trim();
+        RebuildManualZonesPanel();
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    private void DeleteManualZone(int idx)
+    {
+        if (idx < 0 || idx >= L.ManualZones.Count)
+            return;
+        if (MessageBox.Show(this, Loc.T("Удалить зону?") + "\n" + L.ManualZones[idx].Name,
+                Loc.T("Удалить зону"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        PushUndo();
+        L.ManualZones.RemoveAt(idx);
+        RebuildManualZonesPanel();
+        if (_selection >= ManualBase)
+            SelectItem(SelNone);
+        Touch();
+        _canvas.Invalidate();
+    }
+
     /// <summary>Строка «кнопка зоны + чекбокс видимости рамки» в блоке «Области и объекты».</summary>
     private void AddZoneVisibilityRow(FlowLayoutPanel box, Button btn, int item, Color accent,
         string label, string tooltip, Func<bool> getVisible, Action<bool> setVisible)
     {
-        btn.Text = label;
         StyleZoneButton(btn, accent);
         _tooltip.SetToolTip(btn, tooltip);
         btn.Click += (_, _) => ToggleZoneMode(item);
         box.Controls.Add(btn);
+        _zoneButtons[item switch
+        {
+            SelSurvivorsZone => 0,
+            SelKillerZone => 1,
+            SelMyZone => 2,
+            _ => 3,
+        }] = btn;
 
         var vis = new CheckBox
         {
@@ -944,6 +1116,13 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
             Cursor = Cursors.Hand,
         };
         _tooltip.SetToolTip(vis, Loc.T("Показывать рамку зоны на холсте (не влияет на показ в игре)"));
+        _zoneVisChecks[item switch
+        {
+            SelSurvivorsZone => 0,
+            SelKillerZone => 1,
+            SelMyZone => 2,
+            _ => 3,
+        }] = vis;
         vis.CheckedChanged += (_, _) =>
         {
             if (_sync) return;
@@ -1081,6 +1260,37 @@ private void SelectItem(int item)
             _posX.Value = Math.Clamp((int)(a.X * _imgW), 0, (int)_posX.Maximum);
             _posY.Value = Math.Clamp((int)(a.Y * _imgH), 0, (int)_posY.Maximum);
         }
+        else if (item >= ManualBase)
+        {
+            var z = L.ManualZoneAt(item - ManualBase);
+            if (z == null)
+            {
+                _detailsTitle.Text = Loc.T("ничего не выбрано");
+            }
+            else
+            {
+                _detailsTitle.Text = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (item - ManualBase + 1) : z.Name;
+                _animShow.SelectedIndex = Math.Clamp(z.AnimShow, 0, AnimKind.Names.Length - 1);
+                _animHide.SelectedIndex = Math.Clamp(z.AnimHide, 0, AnimKind.Names.Length - 1);
+                _slideCombo.SelectedIndex = z.SlideFrom switch
+                {
+                    "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+                };
+                _hideSlideCombo.SelectedIndex = z.HideSlideFrom switch
+                {
+                    "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
+                };
+                _scaleBox.Value = Math.Clamp((decimal)(z.Scale * 100), 50, 300);
+                _showDur.Value = z.ShowDurationMs;
+                _hideDur.Value = z.HideDurationMs;
+                _showSpd.Value = z.ShowSpeed;
+                _hideSpd.Value = z.HideSpeed;
+                _posX.Value = Math.Clamp((int)(z.X * _imgW), 0, (int)_posX.Maximum);
+                _posY.Value = Math.Clamp((int)(z.Y * _imgH), 0, (int)_posY.Maximum);
+                // Обновляем подсветку кнопки в списке ручных зон.
+                RebuildManualZonesPanel();
+            }
+        }
         else if (item == SelMapZone)
         {
             _detailsTitle.Text = Loc.T("Область карты");
@@ -1102,7 +1312,7 @@ private void SelectItem(int item)
     /// <summary>Копирует ShowExtras/HideExtras выбранного объекта в рабочие списки и перестраивает аккордеон.</summary>
     private void SyncExtras()
     {
-        if (_selection is SelKiller or SelMy or SelMap)
+        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
             CopyExtras(a.ShowExtras, _detailShowExtras);
@@ -1133,13 +1343,13 @@ private void SelectItem(int item)
     /// <summary>Копирует настройки выбранного объекта (позиция, размер, масштаб, анимация, длительности, скорости, slide, extras).</summary>
     private void CopyObjectSettings()
     {
-        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy) and not (>= ManualBase))
         {
             _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
             return;
         }
 
-        if (_selection is SelKiller or SelMy or SelMap)
+        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
             _copied = new PanelConfig
@@ -1180,7 +1390,7 @@ private void SelectItem(int item)
             _copiedInfo.Text = Loc.T("Сначала скопируйте настройки объекта.");
             return;
         }
-        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy or SelMap))
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy or SelMap) and not (>= ManualBase))
         {
             _copiedInfo.Text = Loc.T("Выберите объект для вставки настроек.");
             return;
@@ -1189,7 +1399,7 @@ private void SelectItem(int item)
         var c = _copied;
         // Снимок состояния ДО вставки — чтобы Ctrl+Z вернул прежние значения.
         PushUndo();
-        if (_selection is SelKiller or SelMy or SelMap)
+        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
             a.X = c.X; a.Y = c.Y;
@@ -1235,6 +1445,8 @@ private void SelectItem(int item)
     {
         if (_selection is SelKiller or SelMy or SelMap)
             return AreaItem(_selection);
+        if (_selection >= ManualBase)
+            return AreaItem(_selection);
         return L.Panels[_selection];
     }
 
@@ -1242,6 +1454,8 @@ private void SelectItem(int item)
     private FrameStyle? FrameOf()
     {
         if (_selection is SelKiller or SelMy or SelMap)
+            return AreaItem(_selection).Frame;
+        if (_selection >= ManualBase)
             return AreaItem(_selection).Frame;
         if (_selection == SelSurvivorsZone)
             return L.SurvivorsFrame;
@@ -1328,7 +1542,7 @@ private void SelectItem(int item)
             UpdateStatus(Loc.T("Секция скопирована."));
             return;
         }
-        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy))
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy) and not (>= ManualBase))
         {
             _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
             return;
@@ -1352,7 +1566,7 @@ private void SelectItem(int item)
 
     private void PasteSection(string which)
     {
-        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy or SelMap))
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy or SelMap) and not (>= ManualBase))
         {
             _copiedInfo.Text = Loc.T("Выберите объект для вставки настроек.");
             return;
@@ -1372,7 +1586,7 @@ private void SelectItem(int item)
                         var pp = L.Panels[t];
                         pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.OutW = pos.OutW; pp.OutH = pos.OutH;
                     }
-                    else if (t is SelKiller or SelMy or SelMap)
+                    else if (t is SelKiller or SelMy or SelMap or >= ManualBase)
                     {
                         var aa = AreaItem(t);
                         aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.OutW = pos.OutW; aa.OutH = pos.OutH;
@@ -1533,7 +1747,7 @@ private void SelectItem(int item)
         int hideDur = (int)_hideDur.Value;
         int hideSpd = (int)_hideSpd.Value;
 
-        if (_selection is SelKiller or SelMy or SelMap)
+        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
             a.AnimShow = animShow;
@@ -1583,7 +1797,7 @@ private void SelectItem(int item)
     {
         if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone || _imgW <= 0 || _imgH <= 0)
             return;
-        if (_selection is SelKiller or SelMy or SelMap)
+        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
             if (x) a.X = Math.Clamp((float)_posX.Value / _imgW, 0f, 1f);
@@ -1643,7 +1857,7 @@ private void SelectItem(int item)
             m.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - m.CaptLeft));
             m.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - m.CaptTop));
         }
-        else if (_selection is SelKiller or SelMy or SelMap)
+        else if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
             a.OutW = w;
@@ -2654,9 +2868,18 @@ private void SelectItem(int item)
             m.CaptWidth * _imgW, m.CaptHeight * _imgH);
     }
 
+    private RectangleF ManualZoneImage(int idx)
+    {
+        var z = L.ManualZoneAt(idx);
+        if (z == null)
+            return new RectangleF(0, 0, 1, 1);
+        return new RectangleF(z.CaptLeft * _imgW, z.CaptTop * _imgH,
+            z.CaptWidth * _imgW, z.CaptHeight * _imgH);
+    }
+
     private (float W, float H) BasePanelSize(int item)
     {
-        if (item is SelKiller or SelMy or SelMap)
+        if (item is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(item);
             return (Math.Max(6f, a.CaptWidth * _imgW), Math.Max(6f, a.CaptHeight * _imgH));
@@ -2671,6 +2894,7 @@ private void SelectItem(int item)
         SelKiller => L.KillerOffering,
         SelMy => L.MyOffering,
         SelMap => L.MapZone,
+        _ when item >= ManualBase => L.ManualZoneAt(item - ManualBase) ?? L.KillerOffering,
         _ => L.KillerOffering,
     };
 
@@ -2678,7 +2902,7 @@ private void SelectItem(int item)
     {
         float scale;
         float x, y;
-        if (item is SelKiller or SelMy or SelMap)
+        if (item is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(item);
             scale = a.Scale;
@@ -2694,8 +2918,8 @@ private void SelectItem(int item)
         }
 
         var (bw, bh) = BasePanelSize(item);
-        int outW = item is SelKiller or SelMy or SelMap ? AreaItem(item).OutW : L.Panels[item].OutW;
-        int outH = item is SelKiller or SelMy or SelMap ? AreaItem(item).OutH : L.Panels[item].OutH;
+        int outW = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutW : L.Panels[item].OutW;
+        int outH = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutH : L.Panels[item].OutH;
         float w = outW > 0 ? outW : bw * scale;
         float h = outH > 0 ? outH : bh * scale;
         return new RectangleF(x * _imgW - w / 2f, y * _imgH - h / 2f, w, h);
@@ -2721,6 +2945,8 @@ private void SelectItem(int item)
             return ToCanvas(MyZoneImage()).Contains(canvasPoint);
         if (_selection == SelMapZone)
             return ToCanvas(MapZoneImage()).Contains(canvasPoint);
+        if (_selection >= ManualBase)
+            return ToCanvas(ManualZoneImage(_selection - ManualBase)).Contains(canvasPoint);
         if (_selection >= 0 && _selection < 4)
             return ToCanvas(PanelRectImage(_selection)).Contains(canvasPoint);
         return false;
@@ -2758,6 +2984,18 @@ private void SelectItem(int item)
             DrawZone(g, MyZoneImage(), Theme.Accent, Loc.T("Ваше подношение"), _selection == SelMyZone);
         if (L.ShowMapZone && (L.MapZone.Enabled || L.MapZone.CaptWidth > 0.001f))
             DrawZone(g, MapZoneImage(), Theme.Map, Loc.T("Карта"), _selection == SelMapZone);
+
+        // Ручные зоны (в ручном режиме).
+        if (L.ZoneMode == 1)
+        {
+            for (int i = 0; i < L.ManualZones.Count; i++)
+            {
+                var z = L.ManualZones[i];
+                var rect = ManualZoneImage(i);
+                string zname = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (i + 1) : z.Name;
+                DrawZone(g, rect, Theme.Warn, zname, _selection == ManualBase + i);
+            }
+        }
 
         // Панели игроков.
         for (int i = 0; i < 4; i++)
@@ -2826,6 +3064,7 @@ private void SelectItem(int item)
         string name = item == SelKiller ? "Подношение киллера"
             : item == SelMy ? "Ваше подношение"
             : item == SelMap ? "Карта"
+            : item >= ManualBase ? (L.ManualZoneAt(item - ManualBase)?.Name ?? "Зона")
             : L.Panels[item].Name;
         int animShow = area
             ? AreaItem(item).AnimShow
@@ -2878,11 +3117,12 @@ private void SelectItem(int item)
             return null;
 
         Rectangle src;
-        if (item is SelKiller or SelMy or SelMap)
+        if (item is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var z = item == SelKiller ? KillerZoneImage()
                 : item == SelMy ? MyZoneImage()
-                : MapZoneImage();
+                : item == SelMap ? MapZoneImage()
+                : ManualZoneImage(item - ManualBase);
             src = new Rectangle((int)z.X, (int)z.Y, (int)z.Width, (int)z.Height);
         }
         else
@@ -3047,6 +3287,13 @@ private void SelectItem(int item)
                 a.Y = Math.Clamp(a.Y + fy, 0f, 1f);
                 moved = true;
             }
+            else if (item >= ManualBase)
+            {
+                var a = AreaItem(item);
+                a.X = Math.Clamp(a.X + fx, 0f, 1f);
+                a.Y = Math.Clamp(a.Y + fy, 0f, 1f);
+                moved = true;
+            }
             else
             {
                 var p = L.Panels[item];
@@ -3077,6 +3324,12 @@ private void SelectItem(int item)
         {
             var p = L.Panels[_selection];
             SetPosFields(p.X, p.Y);
+        }
+        else if (_selection >= ManualBase)
+        {
+            var z = L.ManualZoneAt(_selection - ManualBase);
+            if (z != null)
+                SetPosFields(z.X, z.Y);
         }
     }
 
@@ -3109,6 +3362,7 @@ private void SelectItem(int item)
                 : _selection == SelKillerZone ? ToCanvas(KillerZoneImage())
                 : _selection == SelMyZone ? ToCanvas(MyZoneImage())
                 : _selection == SelMapZone ? ToCanvas(MapZoneImage())
+                : _selection >= ManualBase ? ToCanvas(ManualZoneImage(_selection - ManualBase))
                 : ToCanvas(PanelRectImage(_selection));
             if (HandleRect(selRect).Contains(e.Location))
             {
@@ -3120,6 +3374,7 @@ private void SelectItem(int item)
                     SelMy => L.MyOffering.Scale,
                     SelMap => L.MapZone.Scale,
                     SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone => 1f,
+                    >= ManualBase => AreaItem(_selection).Scale,
                     _ => L.Panels[_selection].Scale,
                 };
                 _dragRectStart = _selection switch
@@ -3128,6 +3383,7 @@ private void SelectItem(int item)
                     SelKillerZone => Rectangle.Round(KillerZoneImage()),
                     SelMyZone => Rectangle.Round(MyZoneImage()),
                     SelMapZone => Rectangle.Round(MapZoneImage()),
+                    >= ManualBase => Rectangle.Round(ManualZoneImage(_selection - ManualBase)),
                     _ => Rectangle.Round(PanelRectImage(_selection)),
                 };
                 // Состояние для отмены фиксируем до реального изменения (один раз).
@@ -3182,6 +3438,17 @@ private void SelectItem(int item)
         if (L.ShowMapZone && ToCanvas(MapZoneImage()).Contains(e.Location))
             candidates.Add(SelMapZone);
 
+        // Ручные зоны — выше зонных рамок (их можно выделять кликом).
+        if (L.ZoneMode == 1)
+        {
+            for (int i = L.ManualZones.Count - 1; i >= 0; i--)
+            {
+                var zr = ManualZoneImage(i);
+                if (ToCanvas(zr).Contains(e.Location))
+                    candidates.Add(ManualBase + i);
+            }
+        }
+
         if (candidates.Count > 0)
         {
             int item = candidates[0];
@@ -3228,7 +3495,7 @@ private void SelectItem(int item)
     {
         _dragMode = 1;
         _dragStart = e.Location;
-        _dragPosStart = _selection is SelKiller or SelMy or SelMap
+        _dragPosStart = _selection is SelKiller or SelMy or SelMap or >= ManualBase
             ? new PointF(AreaItem(_selection).X, AreaItem(_selection).Y)
             : new PointF(L.Panels[_selection].X, L.Panels[_selection].Y);
         // Состояние для отмены фиксируем ДО первого реального изменения, в момент
@@ -3253,6 +3520,7 @@ private void SelectItem(int item)
             SelKillerZone => Rectangle.Round(KillerZoneImage()),
             SelMyZone => Rectangle.Round(MyZoneImage()),
             SelMapZone => Rectangle.Round(MapZoneImage()),
+            _ when zone >= ManualBase => Rectangle.Round(ManualZoneImage(zone - ManualBase)),
             _ => Rectangle.Round(SurvivorsZoneImage()),
         };
         // Состояние для отмены фиксируем до реального изменения (см. StartDragMove).
@@ -3307,6 +3575,18 @@ private void SelectItem(int item)
             m.CaptWidth = w;
             m.CaptHeight = h;
         }
+        else if (zone >= ManualBase)
+        {
+            var z = L.ManualZoneAt(zone - ManualBase);
+            if (z != null)
+            {
+                z.CaptLeft = l;
+                z.CaptTop = t;
+                z.CaptWidth = w;
+                z.CaptHeight = h;
+                RebuildManualZonesPanel();
+            }
+        }
         if (touch)
             Touch();
         RefreshPositionLabel();
@@ -3357,7 +3637,7 @@ private void SelectItem(int item)
                 L.KillerOffering.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
                 L.KillerOffering.Y = Math.Clamp(_dragPosStart.Y + fy, 0f, 1f);
             }
-            else if (_selection is SelMy or SelMap)
+            else if (_selection is SelMy or SelMap or >= ManualBase)
             {
                 var a = AreaItem(_selection);
                 a.X = Math.Clamp(_dragPosStart.X + fx, 0f, 1f);
@@ -3375,7 +3655,7 @@ private void SelectItem(int item)
             return;
         }
 
-        if (_dragMode == 3 && _selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
+        if (_dragMode == 3 && _selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone or >= ManualBase)
         {
             var start = ToImage(_dragStart);
             var cur = ToImage(e.Location);
@@ -3393,7 +3673,7 @@ private void SelectItem(int item)
         if (_dragMode == 2 && _selection is not SelNone)
         {
             // Зоны: resize перетаскиванием от правого нижнего угла.
-            if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
+            if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone or >= ManualBase)
             {
                 var baseRect = _dragRectStart;
                 var cur = ToImage(e.Location);
@@ -3459,6 +3739,7 @@ private void SelectItem(int item)
                 : _selection == SelKillerZone ? ToCanvas(KillerZoneImage())
                 : _selection == SelMyZone ? ToCanvas(MyZoneImage())
                 : _selection == SelMapZone ? ToCanvas(MapZoneImage())
+                : _selection >= ManualBase ? ToCanvas(ManualZoneImage(_selection - ManualBase))
                 : ToCanvas(PanelRectImage(_selection));
             if (HandleRect(selRect).Contains(e.Location))
                 want = Cursors.SizeNWSE; // правый нижний угол
@@ -3467,6 +3748,13 @@ private void SelectItem(int item)
         {
             if (L.Panels[i].Hidden) continue;
             if (ToCanvas(PanelRectImage(i)).Contains(e.Location)) { want = Cursors.SizeAll; break; }
+        }
+        if (L.ZoneMode == 1 && want == Cursors.Default)
+        {
+            for (int i = L.ManualZones.Count - 1; i >= 0; i--)
+            {
+                if (ToCanvas(ManualZoneImage(i)).Contains(e.Location)) { want = Cursors.Hand; break; }
+            }
         }
         if (L.KillerOffering.Enabled && want == Cursors.Default
             && ToCanvas(PanelRectImage(SelKiller)).Contains(e.Location))

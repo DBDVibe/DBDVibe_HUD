@@ -120,6 +120,9 @@ public sealed class PanelConfig
 /// <summary>Отдельная прямоугольная область снимка (например, подношение киллера).</summary>
 public sealed class AreaConfig
 {
+    /// <summary>Имя области (для ручных зон; уникальное, редактируется пользователем).</summary>
+    public string Name { get; set; } = "";
+
     /// <summary>Считывать и показывать область.</summary>
     public bool Enabled { get; set; }
 
@@ -172,6 +175,7 @@ public sealed class AreaConfig
 
     public AreaConfig Clone() => new()
     {
+        Name = Name,
         Enabled = Enabled,
         CaptLeft = CaptLeft, CaptTop = CaptTop, CaptWidth = CaptWidth, CaptHeight = CaptHeight,
         X = X, Y = Y, Scale = Scale, OutW = OutW, OutH = OutH,
@@ -245,6 +249,12 @@ public sealed class LayoutSettings
     /// <summary>Показывать ли рамку зоны «Карта» на канвасе редактора.</summary>
     public bool ShowMapZone { get; set; } = true;
 
+    /// <summary>Режим зоны выживших: 0 — Авто (нарезка по строкам), 1 — Ручное (список ManualZones).</summary>
+    public int ZoneMode { get; set; }
+
+    /// <summary>Ручные зоны (при ZoneMode=1): каждая — свой кроп, имя, настройки вида/вывода.</summary>
+    public List<AreaConfig> ManualZones { get; set; } = new();
+
     /// <summary>Нормализует Frame у MapZone и SurvivorsFrame.</summary>
     private void NormalizeFrames()
     {
@@ -252,6 +262,13 @@ public sealed class LayoutSettings
         MapZone.Frame.Normalize();
         SurvivorsFrame ??= new FrameStyle();
         SurvivorsFrame.Normalize();
+    }
+
+    /// <summary>Индекс константы режима: ручная зона с данным индексом (или null).</summary>
+    public AreaConfig? ManualZoneAt(int manualIndex)
+    {
+        int i = manualIndex;
+        return ManualZones != null && i >= 0 && i < ManualZones.Count ? ManualZones[i] : null;
     }
 
     public static List<PanelConfig> DefaultPanels() => new()
@@ -403,6 +420,26 @@ public sealed class LayoutSettings
         if (Panels.Count > 0 && Panels[0].Name.StartsWith("Пользователь", StringComparison.Ordinal))
             Panels[0].Name = "Игрок 1";
 
+        ZoneMode = ZoneMode == 1 ? 1 : 0;
+        ManualZones ??= new List<AreaConfig>();
+        foreach (var z in ManualZones)
+        {
+            z.Enabled = true;
+            z.CaptLeft = Math.Clamp(z.CaptLeft, 0f, 1f);
+            z.CaptTop = Math.Clamp(z.CaptTop, 0f, 1f);
+            z.CaptWidth = Math.Clamp(z.CaptWidth, 0.005f, 1f);
+            z.CaptHeight = Math.Clamp(z.CaptHeight, 0.005f, 1f);
+            z.X = Math.Clamp(z.X, 0f, 1f);
+            z.Y = Math.Clamp(z.Y, 0f, 1f);
+            z.Scale = Math.Clamp(z.Scale <= 0 ? 1f : z.Scale, 0.5f, 3f);
+            z.OutW = Math.Clamp(z.OutW, 0, 4000);
+            z.OutH = Math.Clamp(z.OutH, 0, 4000);
+            if (string.IsNullOrWhiteSpace(z.Name))
+                z.Name = "Зона";
+            z.Frame ??= new FrameStyle();
+            z.Frame.Normalize();
+        }
+
         NormalizeFrames();
     }
 
@@ -415,6 +452,8 @@ public sealed class LayoutSettings
         SurvivorsFrame = SurvivorsFrame?.Clone() ?? new FrameStyle(),
         Opacity = Opacity, ShowDurationMs = ShowDurationMs,
         ShowRepeats = ShowRepeats,
+        ZoneMode = ZoneMode,
+        ManualZones = ManualZones?.Select(z => z.Clone()).ToList() ?? new List<AreaConfig>(),
         KillerOffering = KillerOffering.Clone(),
         MyOffering = MyOffering.Clone(),
         MapZone = MapZone.Clone(),

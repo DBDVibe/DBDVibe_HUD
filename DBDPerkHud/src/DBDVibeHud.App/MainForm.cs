@@ -54,6 +54,9 @@ public partial class MainForm : Form
     /// <summary>Служебный индекс «панели» для области «Карта».</summary>
     private const int MapIndex = 6;
 
+    /// <summary>Базовый индекс ручных зон: ручная зона i → ManualBase + i.</summary>
+    private const int ManualBase = 100;
+
     private readonly NotifyIcon _tray = new();
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
@@ -655,6 +658,34 @@ public partial class MainForm : Form
     /// </summary>
     private List<(byte[] Bgra, int W, int H, int Player)>? BuildPanelsFromFrame(byte[] frame, int w, int h)
     {
+        var panels = new List<(byte[] Bgra, int W, int H, int Player)>();
+
+        // Ручной режим: панели — это пользовательские области (ManualZones), каждая своим кропом.
+        if (_settings.Layout.ZoneMode == 1)
+        {
+            var zones = _settings.Layout.ManualZones;
+            for (int i = 0; i < zones.Count; i++)
+            {
+                var z = zones[i];
+                if (!z.Enabled || z.CaptWidth <= 0.001f || z.CaptHeight <= 0.001f)
+                    continue;
+                int zx = (int)(z.CaptLeft * w);
+                int zy = (int)(z.CaptTop * h);
+                int zw = Math.Max(1, (int)(z.CaptWidth * w));
+                int zh = Math.Max(1, (int)(z.CaptHeight * h));
+                var crop = CropArea(frame, w, h, zx, zy, zw, zh);
+                if (crop == null)
+                    continue;
+                var cut = new TabStripCut.RowCut(crop, zw, zh);
+                var composed = StripRenderer.ComposeAt(cut, z.Scale <= 0 ? 1f : z.Scale, frame: ToFrameSpec(z.Frame));
+                composed = ApplyOutputSize(composed, z.OutW, z.OutH);
+                if (composed != null)
+                    panels.Add((composed.Bgra, composed.Width, composed.Height, ManualBase + i));
+            }
+            return panels;
+        }
+
+        // Авто-режим (текущая реализация): нарезка по строкам Tab.
         var template = BuildTemplate(_settings.Layout);
         var cutter = new TabStripCut(template);
         var rows = cutter.Cut(frame, w, h);
@@ -662,7 +693,6 @@ public partial class MainForm : Form
             return null;
 
         // Собираем панели по всем 4 строкам Tab; скрытые (по умолчанию «Пользователь») пропускаем.
-        var panels = new List<(byte[] Bgra, int W, int H, int Player)>();
         int rowsCount = Math.Min(rows.Count, _settings.Layout.Panels.Count);
         for (int i = 0; i < rowsCount; i++)
         {
@@ -954,6 +984,11 @@ public partial class MainForm : Form
     /// <summary>Центр вывода элемента: панель игрока или область подношения киллера/своего/карты.</summary>
     private (float X, float Y) ItemCenter(int item)
     {
+        if (item >= ManualBase)
+        {
+            var z = _settings.Layout.ManualZoneAt(item - ManualBase);
+            return z == null ? (0.5f, 0.5f) : (z.X, z.Y);
+        }
         if (item == KillerIndex)
         {
             var k = _settings.Layout.KillerOffering;
@@ -973,9 +1008,16 @@ public partial class MainForm : Form
         return (p.X, p.Y);
     }
 
+    /// <summary>Ручная зона по индексу панели (или null).</summary>
+    private AreaConfig? ManualZoneOf(int item) =>
+        item >= ManualBase ? _settings.Layout.ManualZoneAt(item - ManualBase) : null;
+
     /// <summary>Свойства анимации элемента: типы появления/исчезания и направление Slide в обе стороны.</summary>
     private (int Show, int Hide, string SlideFrom, string HideSlideFrom) ItemAnim(int item)
     {
+        var z = ManualZoneOf(item);
+        if (z != null)
+            return (z.AnimShow, z.AnimHide, z.SlideFrom, z.HideSlideFrom);
         if (item is KillerIndex or MyIndex or MapIndex)
         {
             var k = item == KillerIndex ? _settings.Layout.KillerOffering
@@ -990,6 +1032,9 @@ public partial class MainForm : Form
     /// <summary>Дополнительные эффекты элемента для фазы показа/скрытия.</summary>
     private List<PanelEffect> ItemExtras(int item, bool show)
     {
+        var z = ManualZoneOf(item);
+        if (z != null)
+            return show ? z.ShowExtras : z.HideExtras;
         if (item is KillerIndex or MyIndex or MapIndex)
         {
             var k = item == KillerIndex ? _settings.Layout.KillerOffering
@@ -1005,7 +1050,13 @@ public partial class MainForm : Form
     private double PhaseDuration(int item, bool show)
     {
         int durMs, speed;
-        if (item is KillerIndex or MyIndex or MapIndex)
+        var z = ManualZoneOf(item);
+        if (z != null)
+        {
+            durMs = show ? z.ShowDurationMs : z.HideDurationMs;
+            speed = show ? z.ShowSpeed : z.HideSpeed;
+        }
+        else if (item is KillerIndex or MyIndex or MapIndex)
         {
             var k = item == KillerIndex ? _settings.Layout.KillerOffering
                 : item == MyIndex ? _settings.Layout.MyOffering
