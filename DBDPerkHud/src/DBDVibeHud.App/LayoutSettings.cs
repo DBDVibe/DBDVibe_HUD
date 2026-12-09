@@ -126,6 +126,9 @@ public sealed class AreaConfig
     /// <summary>Считывать и показывать область.</summary>
     public bool Enabled { get; set; }
 
+    /// <summary>Показывать панель вывода этой зоны (независимо от захвата).</summary>
+    public bool ShowOutput { get; set; } = true;
+
     // Зона на экране (доли). По умолчанию — компактный квадрат ~57×57 px на 2560×1440.
     public float CaptLeft { get; set; } = 0.62f;
     public float CaptTop { get; set; } = 0.2f;
@@ -177,6 +180,7 @@ public sealed class AreaConfig
     {
         Name = Name,
         Enabled = Enabled,
+        ShowOutput = ShowOutput,
         CaptLeft = CaptLeft, CaptTop = CaptTop, CaptWidth = CaptWidth, CaptHeight = CaptHeight,
         X = X, Y = Y, Scale = Scale, OutW = OutW, OutH = OutH,
         AnimShow = AnimShow, AnimHide = AnimHide,

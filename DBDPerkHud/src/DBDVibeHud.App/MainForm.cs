@@ -1004,8 +1004,12 @@ public partial class MainForm : Form
             var m = _settings.Layout.MapZone;
             return (m.X, m.Y);
         }
-        var p = _settings.Layout.Panels[item];
-        return (p.X, p.Y);
+        if (item >= 0 && item < _settings.Layout.Panels.Count)
+        {
+            var p = _settings.Layout.Panels[item];
+            return (p.X, p.Y);
+        }
+        return (0.5f, 0.5f);
     }
 
     /// <summary>Ручная зона по индексу панели (или null).</summary>
@@ -1025,8 +1029,12 @@ public partial class MainForm : Form
                 : _settings.Layout.MapZone;
             return (k.AnimShow, k.AnimHide, k.SlideFrom, k.HideSlideFrom);
         }
-        var p = _settings.Layout.Panels[item];
-        return (p.AnimShow, p.AnimHide, p.SlideFrom, p.HideSlideFrom);
+        if (item >= 0 && item < _settings.Layout.Panels.Count)
+        {
+            var p = _settings.Layout.Panels[item];
+            return (p.AnimShow, p.AnimHide, p.SlideFrom, p.HideSlideFrom);
+        }
+        return (AnimKind.Slide, AnimKind.Fade, "top", "top");
     }
 
     /// <summary>Дополнительные эффекты элемента для фазы показа/скрытия.</summary>
@@ -1042,8 +1050,12 @@ public partial class MainForm : Form
                 : _settings.Layout.MapZone;
             return show ? k.ShowExtras : k.HideExtras;
         }
-        var p = _settings.Layout.Panels[item];
-        return show ? p.ShowExtras : p.HideExtras;
+        if (item >= 0 && item < _settings.Layout.Panels.Count)
+        {
+            var p = _settings.Layout.Panels[item];
+            return show ? p.ShowExtras : p.HideExtras;
+        }
+        return new List<PanelEffect>();
     }
 
     /// <summary>Длительность фазы элемента (мс): длительность × нелинейный зазор скорости (100 = мгновенно).</summary>
@@ -1064,11 +1076,15 @@ public partial class MainForm : Form
             durMs = show ? k.ShowDurationMs : k.HideDurationMs;
             speed = show ? k.ShowSpeed : k.HideSpeed;
         }
-        else
+        else if (item < _settings.Layout.Panels.Count)
         {
             var p = _settings.Layout.Panels[item];
             durMs = show ? p.ShowDurationMs : p.HideDurationMs;
             speed = show ? p.ShowSpeed : p.HideSpeed;
+        }
+        else
+        {
+            return 0;
         }
         return PhaseDurationFor(durMs, speed);
     }
@@ -1660,6 +1676,40 @@ public partial class MainForm : Form
             BackColor = Theme.Bg,
         };
         box.Controls.Add(pic, 0, 0);
+
+        // Название DBDVibe и сайт под логотипом.
+        var brand = new Label
+        {
+            Text = "DBDVibe",
+            Dock = DockStyle.Bottom,
+            AutoSize = false,
+            Height = 26,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
+            BackColor = Theme.Bg,
+            Margin = new Padding(0, 8, 0, 0),
+        };
+        var site = new Label
+        {
+            Text = "dbdvibe.com",
+            Dock = DockStyle.Bottom,
+            AutoSize = false,
+            Height = 18,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Theme.Accent,
+            Font = Theme.Small,
+            BackColor = Theme.Bg,
+            Margin = new Padding(0),
+            Cursor = Cursors.Hand,
+        };
+        site.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://dbdvibe.com") { UseShellExecute = true }); }
+            catch { }
+        };
+        pic.Controls.Add(brand);
+        pic.Controls.Add(site);
 
         var intro = _introLabel;
         intro.Dock = DockStyle.Fill;
