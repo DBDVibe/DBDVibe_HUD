@@ -2615,10 +2615,10 @@ private void SelectItem(int item)
         RefreshDirty();
 
         // Во время перетаскивания состояние для отмены (до первого изменения) уже
-        // зафиксировано в StartDragMove/StartDragZone — здесь его НЕ кладём, только
-        // помечаем, что реальное изменение произошло. Вне перетаскивания каждое
-        // действие даёт своё состояние для отмены.
-        if (_dragging)
+        // зафиксировано в MouseDown/StartDragMove/StartDragZone — здесь его НЕ кладём,
+        // только помечаем, что реальное изменение произошло. _undoPushed=true ставится
+        // и для зон-областей (там _dragging не форсится, чтобы клик оставался кликом).
+        if (_dragging || _undoPushed)
         {
             _undoPushed = true;
         }
@@ -3642,27 +3642,25 @@ private void SelectItem(int item)
             }
         }
 
-        // Модель «Клик = выбор/слой, зажатие = тащить» — ЧИСТАЯ, без конфликтов.
-        // MouseDown НИКОГДА не меняет выбор и не переключает слои.
-        // Он только:
-        //   - если выбранный объект лежит под курсором → захватывает ЕГО для переноса;
-        //   - иначе → захватывает "ничего" (перенос не начнётся; выбор сделает клик).
-        // Переключение слоя и выбор выполняются в CanvasMouseUp (клик без движения).
+        // Модель «Клик = выбор/слой, зажатие = тащить под курсором».
+        // При зажатии сразу захватываем ВЕРХНИЙ объект под курсором (меньшая/вложенная
+        // область — приоритет). Выбор при этом НЕ меняется: его делает клик без движения
+        // в CanvasMouseUp. Так одним движением (зажал-потянул) можно сразу тащить любой
+        // видимый объект, не выбирая его предварительно.
         _mouseDownPoint = e.Location;
 
-        if (_selection != SelNone && IsInsideSelectionArea(e.Location))
+        var downCandidates = BuildCandidates(e.Location);
+        int grabTarget = downCandidates.Count > 0 ? downCandidates[0] : SelNone;
+
+        if (grabTarget != SelNone)
         {
-            // Захват выбранного объекта для переноса. Точка зажатия фиксируется здесь,
-            // чтобы в MouseMove расстояние считалось от неё, а не от текущей точки.
-            // Для зон-областей сразу включается пиксельная ветка _dragMode==3:
-            // общий перенос (_pendingDragItem) для них не подходит — он ушёл бы
-            // в L.Panels[зонa] (краш) или не двигался бы вовсе.
             _dragStart = e.Location;
-            if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
+            if (grabTarget is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
             {
                 _pendingDragItem = SelNone;
+                _dragMoveItem = grabTarget; // захваченная зона: ветка _dragMode==3 использует её, а не _selection
                 _dragMode = 3;
-                _dragRectStart = _selection switch
+                _dragRectStart = grabTarget switch
                 {
                     SelKillerZone => Rectangle.Round(KillerZoneImage()),
                     SelMyZone => Rectangle.Round(MyZoneImage()),
@@ -3681,7 +3679,8 @@ private void SelectItem(int item)
             }
             else
             {
-                _pendingDragItem = _selection;
+                _pendingDragItem = grabTarget;
+                _dragMoveItem = grabTarget;
             }
         }
         else
@@ -3830,13 +3829,13 @@ private void SelectItem(int item)
             return;
         }
 
-        // Начало перетаскивания: MouseDown «захватил» выбранный объект (_pendingDragItem),
-        // движение мыши (>5px) стартует перенос. Перенос всегда тащит тот объект,
-        // который был захвачен при зажатии, а не тот, что оказался под курсором позже.
+        // Начало перетаскивания: MouseDown «захватил» верхний объект под курсором
+        // (_pendingDragItem). Движение мыши (>5px) стартует перенос. Перенос всегда
+        // тащит тот объект, который был захвачен при зажатии, независимо от того,
+        // выбран ли он (зажатие сразу тащит без предварительного клика).
         // В MouseMove кнопка может приходить как None — зажатие уже зафиксировано
         // в MouseDown (там _pendingDragItem установлен только при левой кнопке).
-        if (!_dragging && _pendingDragItem != SelNone
-            && _selection == _pendingDragItem && !_drawingZone)
+        if (!_dragging && _pendingDragItem != SelNone && !_drawingZone)
         {
             int dist = Math.Abs(e.Location.X - _dragStart.X) + Math.Abs(e.Location.Y - _dragStart.Y);
             if (dist > RepeatClickRadius)
@@ -3856,6 +3855,10 @@ private void SelectItem(int item)
                     _undoPendingOnMouseUp = true;
                     PushUndo();
                 }
+                // Выделяем именно захваченный объект, чтобы рамка/маркер совпадали с тем,
+                // что реально тащим (раньше оставался выбор «Игрок 4» при переносе «Карты»).
+                if (_selection != _dragMoveItem && _dragMoveItem != SelNone)
+                    SelectItem(_dragMoveItem);
                 _dragging = true;
                 _canvas.Cursor = Cursors.SizeAll;
             }
@@ -3920,12 +3923,18 @@ else if (mi is >= 0 and < 4)
             return;
         }
 
-        // Перенос зон-областей (выделенная зона двигается за курсором).
+        // Перенос зон-областей (захваченная зона двигается за курсором).
         // _dragMode==3 устанавливается в CanvasMouseDown для зон-областей и в StartDragZone.
-        // Ручные зоны сюда НЕ входят: их кроп/вывод двигаются через _dragMoveItem (mi>=ManualBase),
-        // а ресайз кропа — через _dragMode==2.
-        if (_dragMode == 3 && _selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
+        // Переносим ИМЕННО захваченную зону (_dragMoveItem), а не _selection: выбор может
+        // остаться на другой области (клик не менял его), иначе сдвиг применялся бы
+        // к неверной зоне, «из позиции другой области».
+        int zoneDragItem = _dragMoveItem;
+        if (_dragMode == 3 && zoneDragItem is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
         {
+            // Выделяем захваченную зону (аналогично старту переноса), чтобы рамка/маркер
+            // совпадали с тащимым объектом, а не оставались на другом.
+            if (_selection != zoneDragItem)
+                SelectItem(zoneDragItem);
             var start = ToImage(_dragStart);
             var cur = ToImage(e.Location);
             int dx = (int)(cur.X - start.X);
@@ -3934,7 +3943,7 @@ else if (mi is >= 0 and < 4)
             var baseRect = _dragRectStart;
             int nx = Math.Clamp(baseRect.X + dx, 0, Math.Max(0, _imgW - baseRect.Width));
             int ny = Math.Clamp(baseRect.Y + dy, 0, Math.Max(0, _imgH - baseRect.Height));
-            SetZone(_selection, new Rectangle(nx, ny, baseRect.Width, baseRect.Height));
+            SetZone(zoneDragItem, new Rectangle(nx, ny, baseRect.Width, baseRect.Height));
             _canvas.Invalidate();
             return;
         }
@@ -4085,15 +4094,9 @@ else if (mi is >= 0 and < 4)
     /// </summary>
     private void ResetDragState()
     {
-        // Простой клик-выделение (без реального движения) не должен оставлять запись
-        // в истории отмены: убираем запись, положенную в StartDragMove/StartDragZone.
-        if (_undoPendingOnMouseUp)
-        {
-            _undoPendingOnMouseUp = false;
-            if (_undoStack.Count > 0)
-                _undoStack.RemoveAt(_undoStack.Count - 1);
-            RefreshUndoButtons();
-        }
+        // НЕ снимаем запись undo здесь: MouseUp сам решает — после реального
+        // перетаскивания запись (начало движения) остаётся в истории, и Undo вернёт
+        // именно к началу этого перемещения, а не ко всему набору изменений.
         _undoPushed = false;
         _dragMode = 0;
         _dragging = false;
@@ -4140,6 +4143,16 @@ else if (mi is >= 0 and < 4)
         int dist = Math.Abs(e.Location.X - _mouseDownPoint.X) + Math.Abs(e.Location.Y - _mouseDownPoint.Y);
         bool wasDrag = _dragging || dist > RepeatClickRadius;
         int grabbed = _pendingDragItem;
+
+        // Простой клик (без движения) не должен оставлять запись в истории отмены:
+        // старт драга положил снимок «до», но реального изменения не было — снимаем его.
+        // При реальном перетаскивании запись остаётся, чтобы Undo вернул к началу движения.
+        if (!wasDrag && _undoPendingOnMouseUp)
+        {
+            _undoPendingOnMouseUp = false;
+            if (_undoStack.Count > 0)
+                _undoStack.RemoveAt(_undoStack.Count - 1);
+        }
 
         ResetDragState();
 
