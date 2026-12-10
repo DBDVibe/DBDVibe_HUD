@@ -73,6 +73,9 @@ public sealed class PanelConfig
 
     public float Scale { get; set; } = 1f;
 
+    /// <summary>Масштаб зоны захвата (кропа) — независим от Scale (масштаба вывода).</summary>
+    public float CaptScale { get; set; } = 1f;
+
     /// <summary>Явная ширина вывода на экране, px (0 — автоматически по Scale).</summary>
     public int OutW { get; set; }
 
@@ -117,9 +120,25 @@ public sealed class PanelConfig
     public int Animation { get; set; }
 }
 
+/// <summary>Формы зоны захвата (AreaConfig.Shape).</summary>
+public static class AreaShape
+{
+    public const int Rectangle = 0;
+    public const int Rhombus = 1;      // ромб (45°)
+    public const int Circle = 2;       // круг
+    public const int Hexagon = 3;      // шестиугольник
+    public const int Square = 4;       // квадрат (1:1)
+}
+
 /// <summary>Отдельная прямоугольная область снимка (например, подношение киллера).</summary>
 public sealed class AreaConfig
 {
+    /// <summary>Форма области: AreaShape (0=прямоугольник, 1=ромб, 2=круг, 3=шестиугольник, 4=квадрат).</summary>
+    public int Shape { get; set; }
+
+    /// <summary>Количество ромбов, создаваемых кнопкой «Создать ряд» (для новых зон-ромбов).</summary>
+    public int RowCount { get; set; } = 4;
+
     /// <summary>Имя области (для ручных зон; уникальное, редактируется пользователем).</summary>
     public string Name { get; set; } = "";
 
@@ -139,6 +158,10 @@ public sealed class AreaConfig
     public float X { get; set; } = 0.92f;
     public float Y { get; set; } = 0.85f;
     public float Scale { get; set; } = 1f;
+
+    /// <summary>Масштаб зоны захвата (кропа): во сколько раз увеличить кроп перед выводом.
+    /// Независим от Scale (масштаба вывода).</summary>
+    public float CaptScale { get; set; } = 1f;
 
     /// <summary>Явная ширина вывода, px (0 — авто).</summary>
     public int OutW { get; set; }
@@ -178,11 +201,13 @@ public sealed class AreaConfig
 
     public AreaConfig Clone() => new()
     {
+        Shape = Shape,
+        RowCount = RowCount,
         Name = Name,
         Enabled = Enabled,
         ShowOutput = ShowOutput,
         CaptLeft = CaptLeft, CaptTop = CaptTop, CaptWidth = CaptWidth, CaptHeight = CaptHeight,
-        X = X, Y = Y, Scale = Scale, OutW = OutW, OutH = OutH,
+        X = X, Y = Y, Scale = Scale, CaptScale = CaptScale, OutW = OutW, OutH = OutH,
         AnimShow = AnimShow, AnimHide = AnimHide,
         ShowDurationMs = ShowDurationMs, ShowSpeed = ShowSpeed,
         HideDurationMs = HideDurationMs, HideSpeed = HideSpeed,
@@ -367,6 +392,7 @@ public sealed class LayoutSettings
         k.X = Math.Clamp(k.X, 0f, 1f);
         k.Y = Math.Clamp(k.Y, 0f, 1f);
         k.Scale = Math.Clamp(k.Scale <= 0 ? 1f : k.Scale, 0.5f, 3f);
+        k.CaptScale = Math.Clamp(k.CaptScale <= 0 ? 1f : k.CaptScale, 0.25f, 4f);
         k.OutW = Math.Clamp(k.OutW, 0, 4000);
         k.OutH = Math.Clamp(k.OutH, 0, 4000);
         k.AnimShow = Math.Clamp(k.AnimShow, 0, AnimKind.Names.Length - 1);
@@ -390,6 +416,7 @@ public sealed class LayoutSettings
             m.X = k.X;
             m.Y = k.Y - 0.12f;
             m.Scale = k.Scale;
+            m.CaptScale = k.CaptScale;
             m.OutW = k.OutW;
             m.OutH = k.OutH;
             m.AnimShow = k.AnimShow;
@@ -406,6 +433,7 @@ public sealed class LayoutSettings
         m.X = Math.Clamp(m.X, 0f, 1f);
         m.Y = Math.Clamp(m.Y, 0f, 1f);
         m.Scale = Math.Clamp(m.Scale <= 0 ? 1f : m.Scale, 0.5f, 3f);
+        m.CaptScale = Math.Clamp(m.CaptScale <= 0 ? 1f : m.CaptScale, 0.25f, 4f);
         m.OutW = Math.Clamp(m.OutW, 0, 4000);
         m.OutH = Math.Clamp(m.OutH, 0, 4000);
         m.AnimShow = Math.Clamp(m.AnimShow, 0, AnimKind.Names.Length - 1);
@@ -436,8 +464,10 @@ public sealed class LayoutSettings
             z.X = Math.Clamp(z.X, 0f, 1f);
             z.Y = Math.Clamp(z.Y, 0f, 1f);
             z.Scale = Math.Clamp(z.Scale <= 0 ? 1f : z.Scale, 0.5f, 3f);
+            z.CaptScale = Math.Clamp(z.CaptScale <= 0 ? 1f : z.CaptScale, 0.25f, 4f);
             z.OutW = Math.Clamp(z.OutW, 0, 4000);
             z.OutH = Math.Clamp(z.OutH, 0, 4000);
+            z.RowCount = Math.Clamp(z.RowCount < 1 ? 4 : z.RowCount, 1, 16);
             if (string.IsNullOrWhiteSpace(z.Name))
                 z.Name = "Зона";
             z.Frame ??= new FrameStyle();
@@ -467,7 +497,7 @@ public sealed class LayoutSettings
         ShowMapZone = ShowMapZone,
         Panels = Panels.Select(p => new PanelConfig
         {
-            Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale,
+            Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale, CaptScale = p.CaptScale,
             OutW = p.OutW, OutH = p.OutH,
             AnimShow = p.AnimShow, AnimHide = p.AnimHide,
             ShowDurationMs = p.ShowDurationMs, ShowSpeed = p.ShowSpeed,

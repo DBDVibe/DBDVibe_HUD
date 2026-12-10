@@ -45,6 +45,21 @@ public partial class MainForm : Form
             Blend = s.Blend,
         };
 
+    /// <summary>FrameSpec для панели с формой (ромб/круг/шестиугольник/квадрат): прямоугольная
+    /// подложка/обводка/тень отключаются, чтобы силуэт остался чистым (фигура, а не квадрат).</summary>
+    private static FrameSpec ShapeFrameSpec(int shape, FrameStyle? s)
+    {
+        if (shape == AreaShape.Rectangle)
+            return ToFrameSpec(s);
+        var spec = ToFrameSpec(s);
+        spec.BackdropEnabled = false;
+        spec.BorderEnabled = false;
+        spec.ShadowEnabled = false;
+        // Отступы оставим нулевыми для компактного силуэта (фигура уже имеет нужную форму).
+        spec.Padding = 0;
+        return spec;
+    }
+
     /// <summary>Служебный индекс «панели» для области подношения киллера.</summary>
     private const int KillerIndex = 4;
 
@@ -673,10 +688,35 @@ public partial class MainForm : Form
                 int zy = (int)(z.CaptTop * h);
                 int zw = Math.Max(1, (int)(z.CaptWidth * w));
                 int zh = Math.Max(1, (int)(z.CaptHeight * h));
-                var crop = CropArea(frame, w, h, zx, zy, zw, zh);
-                if (crop == null)
+
+                // Зона с формой (ромб/круг/шестиугольник/квадрат): кроп режется формой —
+                // пиксели вне фигуры прозрачные, вывод повторяет фигуру зоны.
+                if (z.Shape != AreaShape.Rectangle)
+                {
+                    var crop = CropArea(frame, w, h, zx, zy, zw, zh);
+                    if (crop == null)
+                        continue;
+                    crop = ScaleCrop(crop, zw, zh, z.CaptScale);
+                    int cw = crop.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
+                    int ch = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
+                    var shaped = CropShapeMask(crop, cw, ch, z.Shape);
+                    if (shaped == null)
+                        continue;
+                    var cutRow = new TabStripCut.RowCut(shaped, cw, ch);
+                    var compRow = StripRenderer.ComposeAt(cutRow, z.Scale <= 0 ? 1f : z.Scale, frame: ShapeFrameSpec(z.Shape, z.Frame));
+                    compRow = ApplyOutputSize(compRow, z.OutW, z.OutH);
+                    if (compRow != null)
+                        panels.Add((compRow.Bgra, compRow.Width, compRow.Height, ManualBase + i));
                     continue;
-                var cut = new TabStripCut.RowCut(crop, zw, zh);
+                }
+
+                var crop2 = CropArea(frame, w, h, zx, zy, zw, zh);
+                if (crop2 == null)
+                    continue;
+                crop2 = ScaleCrop(crop2, zw, zh, z.CaptScale);
+                int cw2 = crop2.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
+                int ch2 = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
+                var cut = new TabStripCut.RowCut(crop2, cw2, ch2);
                 var composed = StripRenderer.ComposeAt(cut, z.Scale <= 0 ? 1f : z.Scale, frame: ToFrameSpec(z.Frame));
                 composed = ApplyOutputSize(composed, z.OutW, z.OutH);
                 if (composed != null)
@@ -799,6 +839,63 @@ public partial class MainForm : Form
         for (int yy = 0; yy < ch; yy++)
             Array.Copy(bgra, (y + yy) * w * 4 + x * 4, crop, yy * cw * 4, cw * 4);
         return crop;
+    }
+
+    /// <summary>Масштабирует BGRA-кроп (захват) — отдельный масштаб зоны захвата CaptScale.
+    /// Nearest-neighbor, увеличивает кроп в scale раз (scale ≤ 1 не меняет).</summary>
+    private static byte[]? ScaleCrop(byte[]? bgra, int cw, int ch, float scale)
+    {
+        if (bgra == null || cw <= 0 || ch <= 0 || scale <= 0f || Math.Abs(scale - 1f) < 0.001f)
+            return bgra;
+        int nw = Math.Max(1, (int)Math.Round(cw * scale));
+        int nh = Math.Max(1, (int)Math.Round(ch * scale));
+        if (nw == cw && nh == ch)
+            return bgra;
+        byte[] dst = new byte[nw * nh * 4];
+        for (int yy = 0; yy < nh; yy++)
+        {
+            int sy = Math.Min(ch - 1, yy * ch / nh);
+            for (int xx = 0; xx < nw; xx++)
+            {
+                int sx = Math.Min(cw - 1, xx * cw / nw);
+                int s = (sy * cw + sx) * 4;
+                int d = (yy * nw + xx) * 4;
+                dst[d] = bgra[s];
+                dst[d + 1] = bgra[s + 1];
+                dst[d + 2] = bgra[s + 2];
+                dst[d + 3] = bgra[s + 3];
+            }
+        }
+        return dst;
+    }
+
+    /// <summary>Вырезка из кропа по форме зоны: пиксели вне фигуры прозрачные.
+    /// На входе — BGRA-кроп шириной cw, высотой ch; возвращает такой же по размеру массив,
+    /// где у краёв пиксели прозрачные (фигура вписана в прямоугольник).</summary>
+    private static byte[]? CropShapeMask(byte[] bgra, int cw, int ch, int shape)
+    {
+        if (bgra == null || cw <= 0 || ch <= 0)
+            return null;
+        if (shape == AreaShape.Rectangle)
+            return bgra;
+
+        byte[] mask = new byte[bgra.Length];
+        var rect = new RectangleF(0, 0, cw, ch);
+        for (int yy = 0; yy < ch; yy++)
+        {
+            for (int xx = 0; xx < cw; xx++)
+            {
+                if (!LayoutEditorForm.ShapeContains(shape, rect, new PointF(xx + 0.5f, yy + 0.5f)))
+                    continue; // вне фигуры — оставляем прозрачным
+                int dst = (yy * cw + xx) * 4;
+                int src = dst;
+                mask[dst] = bgra[src];
+                mask[dst + 1] = bgra[src + 1];
+                mask[dst + 2] = bgra[src + 2];
+                mask[dst + 3] = bgra[src + 3];
+            }
+        }
+        return mask;
     }
 
     /// <summary>F2: показывает запомненные панели в позициях из раскладки, с анимацией.</summary>

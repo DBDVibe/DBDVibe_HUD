@@ -22,6 +22,7 @@ public sealed class FrameUi
         WrapContents = false,
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        Width = 548,
         Margin = new Padding(0, 2, 0, 2),
     };
 
@@ -191,7 +192,7 @@ public sealed class FrameUi
         {
             AutoSize = false,
             Height = 34,
-            Width = 350,
+            Width = 548,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 2, 0, 2),
