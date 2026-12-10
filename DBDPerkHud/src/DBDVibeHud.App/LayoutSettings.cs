@@ -472,6 +472,10 @@ public sealed class LayoutSettings
                 z.Name = "Зона";
             z.Frame ??= new FrameStyle();
             z.Frame.Normalize();
+            // Миграция: ручные зоны, созданные до появления стиля рамки, не имели
+            // BorderEnabled — включаем его, чтобы в редакторе и рантайме вывод
+            // показывал обводку так же, как зоны, созданные сейчас.
+            z.Frame.BorderEnabled = true;
         }
 
         NormalizeFrames();

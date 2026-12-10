@@ -45,17 +45,22 @@ public partial class MainForm : Form
             Blend = s.Blend,
         };
 
-    /// <summary>FrameSpec для панели с формой (ромб/круг/шестиугольник/квадрат): прямоугольная
-    /// подложка/обводка/тень отключаются, чтобы силуэт остался чистым (фигура, а не квадрат).</summary>
+    /// <summary>FrameSpec для панели с формой (ромб/круг/шестиугольник/квадрат): рамка рисуется
+    /// контуром фигуры (подложка/обводка/тень по форме), а не прямоугольником. Для Rectangle —
+    /// обычный прямоугольный FrameSpec.</summary>
     private static FrameSpec ShapeFrameSpec(int shape, FrameStyle? s)
     {
         if (shape == AreaShape.Rectangle)
             return ToFrameSpec(s);
         var spec = ToFrameSpec(s);
-        spec.BackdropEnabled = false;
-        spec.BorderEnabled = false;
-        spec.ShadowEnabled = false;
-        // Отступы оставим нулевыми для компактного силуэта (фигура уже имеет нужную форму).
+        spec.Shape = shape switch
+        {
+            AreaShape.Rhombus => 1,
+            AreaShape.Circle => 2,
+            AreaShape.Hexagon => 3,
+            _ => 4, // Square
+        };
+        // Отступы нулевые: фигура уже имеет нужную форму, padding не нужен.
         spec.Padding = 0;
         return spec;
     }

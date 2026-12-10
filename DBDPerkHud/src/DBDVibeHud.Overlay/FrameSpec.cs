@@ -27,6 +27,10 @@ public sealed record FrameSpec
 
     public int Blend;                  // BlendKind.SourceOver / Multiply
 
+    /// <summary>Форма рамки: 0 — прямоугольник (по умолчанию), 1..4 — ромб/круг/шестиугольник/квадрат.
+    /// Для фигурных зон (ручные зоны с формой) рамка рисуется контуром фигуры, а не прямоугольником.</summary>
+    public int Shape;
+
     public static FrameSpec Default => new();
 
     /// <summary>Дефолт reproduce текущий вид панели: подложка есть, обводки/тени нет.</summary>

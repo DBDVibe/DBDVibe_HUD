@@ -96,7 +96,9 @@ public static class StripRenderer
             g.CompositingQuality = CompositingQuality.HighQuality;
             g.Clear(Color.Transparent);
 
-            DrawFrame(g, w, h, spec, scale);
+            // Для прямоугольной рамки (обычные панели) — рисуем подложку/тень ПОД кропом.
+            if (spec.Shape == 0)
+                DrawFrame(g, w, h, spec, scale);
 
             using var bmp = ByteArrayToBitmap(row.Bgra, row.W, row.H);
             if (bmp != null)
@@ -110,6 +112,11 @@ public static class StripRenderer
                         0, 0, row.W, row.H, GraphicsUnit.Pixel, imgAttr);
                 }
             }
+
+            // Для фигурной рамки (ромб/круг/гекс/квадрат) — рисуем ПОВЕРХ кропа, иначе
+            // непрозрачный кроп перекрывает обводку по контуру фигуры.
+            if (spec.Shape != 0)
+                DrawFrame(g, w, h, spec, scale);
         }
 
         return ToPArgbFrame(canvas, w, h, 0, 0);
@@ -161,22 +168,44 @@ public static class StripRenderer
         int radius = Math.Max(0, (int)(spec.CornerRadius * scale));
         var rect = new Rectangle(0, 0, w, h);
 
-        // Тень рисуем до подложки (под ней).
-        if (spec.ShadowEnabled)
+        // Рамка по форме фигуры (ромб/круг/шестиугольник/квадрат) — подложка, обводка и тень
+        // рисуются контуром фигуры, а не прямоугольником (иначе у фигурного вывода был бы квадрат).
+        bool shaped = spec.Shape != 0;
+        System.Drawing.Drawing2D.GraphicsPath? path = null;
+        if (shaped)
         {
-            var shRect = new Rectangle(
-                rect.X + (int)(spec.ShadowOffsetX * scale),
-                rect.Y + (int)(spec.ShadowOffsetY * scale),
-                rect.Width, rect.Height);
-            using var shPath = RoundedRect(shRect, radius);
-            using var shBrush = new SolidBrush(spec.ShadowColor);
-            g.FillPath(shBrush, shPath);
+            path = ShapePath(spec.Shape, rect);
+            // Тень для фигур рисуем со смещением и размытием — упрощённо: со смещением, без blur.
+            if (spec.ShadowEnabled)
+            {
+                var shRect = new Rectangle(
+                    rect.X + (int)(spec.ShadowOffsetX * scale),
+                    rect.Y + (int)(spec.ShadowOffsetY * scale),
+                    rect.Width, rect.Height);
+                using var shPath = ShapePath(spec.Shape, shRect);
+                using var shBrush = new SolidBrush(spec.ShadowColor);
+                g.FillPath(shBrush, shPath);
+            }
+        }
+        else
+        {
+            // Тень рисуем до подложки (под ней).
+            if (spec.ShadowEnabled)
+            {
+                var shRect = new Rectangle(
+                    rect.X + (int)(spec.ShadowOffsetX * scale),
+                    rect.Y + (int)(spec.ShadowOffsetY * scale),
+                    rect.Width, rect.Height);
+                using var shPath = RoundedRect(shRect, radius);
+                using var shBrush = new SolidBrush(spec.ShadowColor);
+                g.FillPath(shBrush, shPath);
+            }
         }
 
         // Подложка.
         if (spec.BackdropEnabled)
         {
-            using var bgPath = RoundedRect(rect, radius);
+            using var bgPath = path ?? RoundedRect(rect, radius);
             using var bgBrush = new SolidBrush(spec.BackdropColor);
             g.FillPath(bgBrush, bgPath);
         }
@@ -198,20 +227,63 @@ public static class StripRenderer
                 case 4:
                 {
                     // Двойная линия — внешняя обводка + внутренняя тонкая.
-                    g.DrawPath(pen, RoundedRect(bRect, radius + (int)(bw * 2)));
+                    g.DrawPath(pen, shaped ? ShapePath(spec.Shape, bRect) : RoundedRect(bRect, radius + (int)(bw * 2)));
                     using var innerPen = new Pen(spec.BorderColor, Math.Max(1f, bw * 0.5f));
                     innerPen.Alignment = PenAlignment.Inset;
                     var inner = new Rectangle(
                         bRect.X + (int)bw + 2, bRect.Y + (int)bw + 2,
                         bRect.Width - (int)(bw * 2) - 4, bRect.Height - (int)(bw * 2) - 4);
-                    g.DrawPath(innerPen, RoundedRect(inner, Math.Max(0, radius - (int)bw - 2)));
+                    g.DrawPath(innerPen, shaped ? ShapePath(spec.Shape, inner) : RoundedRect(inner, Math.Max(0, radius - (int)bw - 2)));
                     return;
                 }
                 default:
                     break;
             }
-            g.DrawPath(pen, RoundedRect(bRect, radius));
+            g.DrawPath(pen, shaped ? ShapePath(spec.Shape, bRect) : RoundedRect(bRect, radius));
         }
+
+        path?.Dispose();
+    }
+
+    /// <summary>GraphicsPath формы (ромб/круг/шестиугольник/квадрат), вписанной в прямоугольник.</summary>
+    private static System.Drawing.Drawing2D.GraphicsPath ShapePath(int shape, Rectangle r)
+    {
+        var p = new System.Drawing.Drawing2D.GraphicsPath();
+        float cx = r.X + r.Width / 2f;
+        float cy = r.Y + r.Height / 2f;
+        float hw = r.Width / 2f;
+        float hh = r.Height / 2f;
+        switch (shape)
+        {
+            case 1: // Rhombus
+                p.AddPolygon(new[]
+                {
+                    new PointF(r.X, cy), new PointF(cx, r.Y),
+                    new PointF(r.Right, cy), new PointF(cx, r.Bottom),
+                });
+                break;
+            case 2: // Circle
+                p.AddEllipse(r);
+                break;
+            case 3: // Hexagon (vertical)
+                {
+                    float nrx = hw * 0.866f;
+                    p.AddPolygon(new[]
+                    {
+                        new PointF(cx, r.Y),
+                        new PointF(cx + nrx, r.Y + hh * 0.5f),
+                        new PointF(cx + nrx, r.Bottom - hh * 0.5f),
+                        new PointF(cx, r.Bottom),
+                        new PointF(cx - nrx, r.Bottom - hh * 0.5f),
+                        new PointF(cx - nrx, r.Y + hh * 0.5f),
+                    });
+                }
+                break;
+            default: // Square
+                p.AddRectangle(r);
+                break;
+        }
+        return p;
     }
 
     private static StripFrame? ToPArgbFrame(Bitmap canvas, int w, int h, int screenX, int screenY)

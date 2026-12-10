@@ -1,9 +1,11 @@
 # Сборка релиза: две версии DBDVibeHud для передачи пользователю.
-#   1) dist-fd  — маленькая (framework-dependent, ~1 МБ): работает на машине с установленным
-#                 .NET Desktop Runtime (win-x64). Если runtime нет — Windows сама предложит
-#                 скачать его одним кликом.
-#   2) dist-publish — большая (self-contained, ~75 МБ): runtime уже внутри, работает на любой
-#                 машине без установки .NET.
+#   1) dist        — рабочая папка, из которой пользователь запускает DBDVibeHud.exe
+#                    (framework-dependent): всегда пересобирается первой.
+#   2) dist-fd     — маленькая (framework-dependent, ~1 МБ): работает на машине с установленным
+#                    .NET Desktop Runtime (win-x64). Если runtime нет — Windows сама предложит
+#                    скачать его одним кликом.
+#   3) dist-publish — большая (self-contained, ~75 МБ): runtime уже внутри, работает на любой
+#                    машине без установки .NET.
 # Итог: DBDVibeHud-small-win-x64.zip и DBDVibeHud-portable-win-x64.zip
 #
 # Запуск: powershell -ExecutionPolicy Bypass -File build-release.ps1
@@ -16,10 +18,17 @@ $csproj = Join-Path $root "DBDPerkHud\src\DBDVibeHud.App\DBDVibeHud.App.csproj"
 $dotnet = Join-Path $root "..\DBD_OVERLAY\.dotnet\dotnet.exe"
 if (-not (Test-Path $dotnet)) { $dotnet = "dotnet" }
 
+$work  = Join-Path $root "dist"
 $small = Join-Path $root "dist-fd"
 $big   = Join-Path $root "dist-publish"
 $zipS  = Join-Path $root "DBDVibeHud-small-win-x64.zip"
 $zipB  = Join-Path $root "DBDVibeHud-portable-win-x64.zip"
+
+# 0. Рабочая папка (то, что пользователь запускает): framework-dependent, всегда свежая.
+if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+& $dotnet publish $csproj -c Release -o $work --nologo
+if ($LASTEXITCODE -ne 0) { throw "publish (work) failed" }
+Get-ChildItem -LiteralPath $work -Filter "*.pdb" | Remove-Item -Force
 
 # 1. Маленькая (framework-dependent)
 if (Test-Path $small) { Remove-Item -LiteralPath $small -Recurse -Force }
@@ -42,5 +51,6 @@ Compress-Archive -Path (Join-Path $small "*") -DestinationPath $zipS -Compressio
 Compress-Archive -Path (Join-Path $big "*")   -DestinationPath $zipB -CompressionLevel Optimal
 
 "OK:"
+"  work  {0:N1} МБ -> {1}" -f ((Get-Item (Join-Path $work 'DBDVibeHud.exe')).Length / 1MB), $work
 "  small  {0:N1} МБ -> {1}" -f ((Get-Item $zipS).Length / 1MB), $zipS
 "  big    {0:N1} МБ -> {1}" -f ((Get-Item $zipB).Length / 1MB), $zipB
