@@ -1356,7 +1356,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
                     };
                     _tooltip.SetToolTip(cap, Loc.T("Считывать область (кроп)"));
                     Color capOn = Theme.Warn, capOff = Theme.Dim;
-                    cap.Paint += (s, pe) => PaintZoneToggle(s, pe, z.Enabled, Loc.T("Захват"), capOn, capOff);
+                    cap.PaintCallback = (s, pe) => PaintZoneToggle(s, pe, z.Enabled, Loc.T("Захват"), capOn, capOff);
                     cap.CheckedChanged += (_, _) =>
                     {
                         if (_sync) return;
@@ -1383,7 +1383,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
                     };
                     _tooltip.SetToolTip(outp, Loc.T("Показывать панель вывода"));
                     Color outOn = Theme.Accent, outOff = Theme.Dim;
-                    outp.Paint += (s, pe) => PaintZoneToggle(s, pe, z.ShowOutput, Loc.T("Вывод"), outOn, outOff);
+                    outp.PaintCallback = (s, pe) => PaintZoneToggle(s, pe, z.ShowOutput, Loc.T("Вывод"), outOn, outOff);
                     outp.CheckedChanged += (_, _) =>
                     {
                         if (_sync) return;
@@ -1458,6 +1458,11 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     /// убирает системный чекбокс (иначе под кастомным квадратом виден системный — «двойной чекбокс»).</summary>
     private sealed class UserPaintCheckBox : CheckBox
     {
+        // Рисование «квадрат + подпись» делает PaintZoneToggle. Вызываем его напрямую:
+        // при UserPaint базовый OnPaint не поднимает событие Paint, и обработчики
+        // Paint += … не срабатывали — переключатели были невидимы.
+        public Action<object?, PaintEventArgs>? PaintCallback;
+
         public UserPaintCheckBox()
         {
             SetStyle(ControlStyles.UserPaint
@@ -1468,8 +1473,8 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            // Ничего не рисуем — только фон (рисует родитель PaintZoneToggle).
             base.OnPaintBackground(e);
+            PaintCallback?.Invoke(this, e);
         }
     }
 
@@ -6117,15 +6122,26 @@ public sealed class FocusWheel : NumericUpDown
     // модель обновляется на каждый ввод, но сам текст при наборе НЕ переформатируется.
     // Нормализация (формат/округление) — только по Enter или уходу фокуса.
     private bool _fromText;
+    private bool _typing;
 
     /// <summary>Подтверждает незавершённый ввод и нормализует текст (Enter/уход фокуса).</summary>
     public void CommitEdit()
     {
+        _typing = false;
         ValidateEditText();
         // NumericUpDown не переформатирует текст, пока взведён UserEdit
         // (а он взводится при любом изменении текста). Сбрасываем и нормализуем.
         UserEdit = false;
         UpdateEditText();
+    }
+
+    protected override void ValidateEditText()
+    {
+        // Пока идёт набор, ничего не валидируем и не клампим: иначе NumericUpDown
+        // переписывает текст под рукой (например, «0» → «1» при минимуме 1).
+        if (_typing)
+            return;
+        base.ValidateEditText();
     }
 
     protected override void OnLeave(EventArgs e)
@@ -6138,10 +6154,7 @@ public sealed class FocusWheel : NumericUpDown
     {
         base.OnKeyDown(e);
         if (e.KeyCode == Keys.Enter)
-        {
-            UserEdit = false;
-            UpdateEditText();
-        }
+            CommitEdit();
     }
 
     protected override void UpdateEditText()
@@ -6149,24 +6162,35 @@ public sealed class FocusWheel : NumericUpDown
         // Значение пришло из текста пользователя — не переписываем текст под рукой.
         if (_fromText)
             return;
+        // Программное изменение (загрузка/масштаб) — обновляем текст, сбрасывая
+        // режим набора и UserEdit: иначе текст остаётся старым, внутренняя
+        // валидация возвращает значение назад (масштаб «прыгал» 200→100→200).
+        _typing = false;
+        UserEdit = false;
         base.UpdateEditText();
     }
 
     protected override void OnTextChanged(EventArgs e)
     {
-        base.OnTextChanged(e);
+        // НЕ вызываем base: базовый NumericUpDown.OnTextChanged сам парсит текст
+        // и клампит значение (переписывая его под рукой). Разбираем ввод сами.
+        _typing = true;
+        UserEdit = true;
         if (_fromText)
             return;
         if (!decimal.TryParse(Text, System.Globalization.NumberStyles.Number,
                 System.Globalization.CultureInfo.CurrentCulture, out var v))
             return;
-        var clamped = Math.Clamp(v, Minimum, Maximum);
-        if (clamped == Value)
+        // Вне диапазона — не трогаем текст и не клампим на лету: значение применится
+        // (и нормализуется) только по Enter/уходу фокуса, поэтому набор не ломается.
+        if (v < Minimum || v > Maximum)
+            return;
+        if (v == Value)
             return;
         _fromText = true;
         try
         {
-            Value = clamped; // ValueChanged → обработчик сразу пишет в модель
+            Value = v; // ValueChanged → обработчик сразу пишет в модель
         }
         finally
         {
