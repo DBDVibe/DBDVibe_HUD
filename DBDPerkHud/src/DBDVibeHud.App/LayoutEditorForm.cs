@@ -1698,11 +1698,16 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         PushUndo();
         int startIdx = L.ManualZones.Count;
 
-        // Шаблон ряда: если в текущей раскладке уже есть ряд фигур (например, профиль 777,
-        // где позиции/размеры выставлены вручную) — новый ряд создаётся с ТОЙ ЖЕ геометрией,
-        // а не по жёстко заданным константам. Если в текущей раскладке ряда нет — пробуем
-        // профиль 777, затем откатываемся на дефолтные координаты.
-        var template = L.ManualZones.Where(z => z.Shape != AreaShape.Rectangle).Take(9).ToList();
+        // Берём ПОСЛЕДНИЙ выставленный ряд (до 9 фигур): именно его позиции «ввода» и «вывода»
+        // пользователь настроил вручную, и новый ряд должен повторять их с одним шагом смещения.
+        var shaped = L.ManualZones.Where(z => z.Shape != AreaShape.Rectangle).ToList();
+        int rowsDone = shaped.Count / 9;
+        int tail = shaped.Count % 9;
+        var template = tail >= 3
+            ? shaped.Skip(rowsDone * 9).Take(tail).ToList()                 // текущий неполный ряд
+            : rowsDone > 0
+                ? shaped.Skip((rowsDone - 1) * 9).Take(9).ToList()          // последний полный ряд
+                : shaped.Take(9).ToList();
         if (template.Count < 3)
         {
             var from777 = LayoutProfiles.Load("777");
@@ -1711,11 +1716,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         }
         if (template.Count >= 3)
         {
-            // Каждый следующий ряд смещается от исходной позиции, чтобы не накладывался
-            // ровно на предыдущий (2% экрана за ряд, с ограничением по краям).
-            int rowsAlready = L.ManualZones.Count(z => z.Shape != AreaShape.Rectangle) / Math.Max(1, template.Count);
-            float dx = 0.02f * rowsAlready;
-            float dy = 0.02f * rowsAlready;
+            // Один шаг смещения от позиции ряда-шаблона (2% экрана), чтобы новый ряд
+            // не накладывался ровно на предыдущий.
+            const float step = 0.02f;
+            float dx = step;
+            float dy = step;
             foreach (var t in template)
             {
                 L.ManualZones.Add(new AreaConfig
