@@ -709,7 +709,7 @@ public partial class MainForm : Form
                         continue;
                     var cutRow = new TabStripCut.RowCut(shaped, cw, ch);
                     var compRow = StripRenderer.ComposeAt(cutRow, z.Scale <= 0 ? 1f : z.Scale, frame: ShapeFrameSpec(z.Shape, z.Frame));
-                    compRow = ApplyOutputSize(compRow, z.OutW, z.OutH);
+                    compRow = ApplyOutputSize(compRow, z.OutW, z.OutH, forceSquare: z.Shape == AreaShape.Circle);
                     if (compRow != null)
                         panels.Add((compRow.Bgra, compRow.Width, compRow.Height, ManualBase + i));
                     continue;
@@ -810,11 +810,19 @@ public partial class MainForm : Form
         return panels;
     }
 
-    /// <summary>Применяет явный размер вывода (px), заданный в редакторе (0 — авто).</summary>
-    private static StripFrame? ApplyOutputSize(StripFrame? frame, int outW, int outH)
+    /// <summary>Применяет явный размер вывода (px), заданный в редакторе (0 — авто).
+    /// Для круга (forceSquare=true) размер приводится к квадрату по большей стороне,
+    /// чтобы вывод оставался кругом и не растягивался в эллипс.</summary>
+    private static StripFrame? ApplyOutputSize(StripFrame? frame, int outW, int outH, bool forceSquare = false)
     {
         if (frame == null || outW <= 0 || outH <= 0)
             return frame;
+        if (forceSquare && outW != outH)
+        {
+            int side = Math.Max(outW, outH);
+            outW = side;
+            outH = side;
+        }
         return StripRenderer.Resize(frame, outW, outH) ?? frame;
     }
 
@@ -886,6 +894,31 @@ public partial class MainForm : Form
 
         byte[] mask = new byte[bgra.Length];
         var rect = new RectangleF(0, 0, cw, ch);
+        // Круг всегда вписываем в КВАДРАТ (сторона = max(cw,ch)), иначе при некратных
+        // OutW/OutH маска была эллипсом и вокруг круга оставался «квадрат».
+        if (shape == AreaShape.Circle)
+        {
+            int side = Math.Max(cw, ch);
+            float ccx = cw / 2f;
+            float ccy = ch / 2f;
+            float rad = side / 2f;
+            for (int yy = 0; yy < ch; yy++)
+            {
+                for (int xx = 0; xx < cw; xx++)
+                {
+                    float dx = (xx + 0.5f - ccx);
+                    float dy = (yy + 0.5f - ccy);
+                    if (dx * dx + dy * dy > rad * rad)
+                        continue;
+                    int dst = (yy * cw + xx) * 4;
+                    mask[dst] = bgra[dst];
+                    mask[dst + 1] = bgra[dst + 1];
+                    mask[dst + 2] = bgra[dst + 2];
+                    mask[dst + 3] = bgra[dst + 3];
+                }
+            }
+            return mask;
+        }
         for (int yy = 0; yy < ch; yy++)
         {
             for (int xx = 0; xx < cw; xx++)

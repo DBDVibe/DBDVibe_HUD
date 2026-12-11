@@ -1420,6 +1420,11 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
 
     /// <summary>Кнопки выбора ручных зон (индекс зоны → кнопка) для быстрой подсветки без пересоздания.</summary>
     private readonly Dictionary<int, Button> _manualZoneButtons = new();
+    // Кэш вырезанных кропов ручных зон: пересчёт на каждый Paint тормозит канвас
+    // при многих зонах. Ключ — item, значение — параметры кропа + bitmap; при запросе
+    // сверяем актуальность (позиция/размер/форма могли поменяться) и пересчитываем только
+    // при несовпадении — это быстрее, чем сбрасывать весь кэш в Touch() на каждом шаге.
+    private readonly Dictionary<int, (float L, float T, float W, float H, int Shape, int ImgW, int ImgH, Bitmap Bmp)> _zoneCropCache = new();
 
     /// <summary>Рисует переключатель «Захват/Вывод»: цветной квадрат-индикатор + подпись.
     /// Включено — заливка цветом (onColor), выключено — тёмный контур (offColor).
@@ -2192,10 +2197,9 @@ private void SelectItem(int item)
             return null; // зоны захвата в авто — рамки нет
         if (_selection is >= 0 and < 4)
             return L.Panels[_selection].Frame;
-        if (_selection >= ManualOutBase)
-            return AreaItem(_selection).Frame;   // вывод ручной зоны — рамка применяется сюда
         if (_selection >= ManualBase)
-            return null;                          // кроп ручной зоны — рамки нет
+            return AreaItem(_selection).Frame;   // ручная зона: ЕДИНЫЙ Frame для кропа и вывода —
+                                                 // секция «Рамка» работает при выделении любого из них.
         return null;
     }
 
@@ -3386,6 +3390,14 @@ private void SelectItem(int item)
     {
         _dirty = true;
         RefreshDirty();
+        // Любое изменение раскладки делает ранее вырезанные кропы ручных зон неактуальными
+        // (позиция/размер/форма могли поменяться) — сбрасываем кэш.
+        if (_zoneCropCache.Count > 0)
+        {
+            foreach (var e in _zoneCropCache.Values)
+                e.Bmp.Dispose();
+            _zoneCropCache.Clear();
+        }
 
         // Во время перетаскивания состояние для отмены (до первого изменения) уже
         // зафиксировано в MouseDown/StartDragMove/StartDragZone — здесь его НЕ кладём,
@@ -3847,6 +3859,14 @@ private void SelectItem(int item)
         int outH = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutH : L.Panels[item].OutH;
         float w = outW > 0 ? outW : bw * scale;
         float h = outH > 0 ? outH : bh * scale;
+        // Круг вывода всегда квадратный: при неквадратном OutW/OutH (старые профили)
+        // рисуем кругом по большей стороне, а не эллипсом.
+        if (item >= ManualOutBase && AreaItem(item)?.Shape == AreaShape.Circle)
+        {
+            float side = Math.Max(w, h);
+            w = side;
+            h = side;
+        }
         return new RectangleF(x * _imgW - w / 2f, y * _imgH - h / 2f, w, h);
     }
 
@@ -4334,20 +4354,35 @@ private void SelectItem(int item)
                     }
                 }
             }
-            if (sel)
-                {
-                    var h = HandleRectFor(sr, zz.Shape == AreaShape.Rhombus);
-                    using var hb = new SolidBrush(Theme.Ok);
-                    g.FillRectangle(hb, h);
-                }
-                // Рамка (Frame) прямоугольного вывода ручной зоны: раньше рисовалась ПОСЛЕ return
-                // и не достигалась. Рисуем здесь, до выхода.
-                if (item >= ManualOutBase && zz.Shape == AreaShape.Rectangle
-                    && zz.Frame is { BorderEnabled: true } fr2)
-                {
-                    using var fpen2 = new Pen(fr2.BorderColor, Math.Max(1.2f, fr2.BorderWidth));
+            // Маркер выделения рисуем ПОСЛЕ рамки, чтобы он не перекрывался обводкой
+            // (белая рамка прямоугольного вывода раньше закрывала зелёный квадрат в углу).
+if (sel && zz != null)
+            {
+                var h = HandleRectFor(sr, zz.Shape == AreaShape.Rhombus);
+                using var hb = new SolidBrush(Theme.Ok);
+                g.FillRectangle(hb, h);
+            }
+            // Контур вывода ручной зоны: как у панелей — цветной при выделении,
+            // акцентный в обычном состоянии (раньше для прямоугольного вывода
+            // рисовалась только белая рамка Frame, цветного выделения не было).
+            if (zz != null)
+            using (var penOut = new Pen(sel ? Theme.Ok : Theme.Accent, sel ? 2f : 1.4f))
+            {
+                if (zz.Shape == AreaShape.Rectangle)
+                    g.DrawRectangle(penOut, sr.X, sr.Y, sr.Width, sr.Height);
+                else
+                    g.DrawPolygon(penOut, ShapePoints(zz.Shape, sr));
+            }
+            // Рамка (Frame) — как в оверлее. При выделении НЕ рисуем, чтобы она не
+            // перекрывала цветной контур выделения (белая обводка была «вместо» выделения).
+            if (zz != null && item >= ManualOutBase && !sel && zz.Frame is { BorderEnabled: true } fr2)
+            {
+                using var fpen2 = new Pen(fr2.BorderColor, Math.Max(1.2f, fr2.BorderWidth));
+                if (zz.Shape == AreaShape.Rectangle)
                     g.DrawRectangle(fpen2, sr.X, sr.Y, sr.Width, sr.Height);
-                }
+                else
+                    g.DrawPolygon(fpen2, ShapePoints(zz.Shape, sr));
+            }
                 using var font2 = new Font("Segoe UI", 8.5f);
                 g.DrawString($"{Loc.T(name)} · {Loc.T(AnimKind.Name(animShow))}",
                     font2, Brushes.White, sr.X + 4, sr.Y + 2);
@@ -4356,6 +4391,13 @@ return;
 
         using var pen = new Pen(sel ? Theme.Ok : Theme.Accent, sel ? 2f : 1.4f);
         g.DrawRectangle(pen, sr.X, sr.Y, sr.Width, sr.Height);
+        // Маркер выбранного объекта (правый нижний угол) — как было до рефакторинга ручных зон.
+        if (sel)
+        {
+            var h = HandleRect(sr);
+            using var hb = new SolidBrush(Theme.Ok);
+            g.FillRectangle(hb, h);
+        }
 
         using var font = new Font("Segoe UI", 8.5f);
         g.DrawString($"{Loc.T(name)} · {Loc.T(AnimKind.Name(animShow))}",
@@ -4421,6 +4463,14 @@ return;
         if (z == null || z.Shape == AreaShape.Rectangle)
             return TryCrop(item);
 
+        // Кэш: повторный вырез при каждом Paint дорогой (LockBits-маска на каждый пиксель).
+        // Сверяем параметры кропа: если зона/снимок менялись — пересчитываем.
+        if (_zoneCropCache.TryGetValue(item, out var cached)
+            && cached.L == z.CaptLeft && cached.T == z.CaptTop
+            && cached.W == z.CaptWidth && cached.H == z.CaptHeight
+            && cached.Shape == z.Shape && cached.ImgW == _imgW && cached.ImgH == _imgH)
+            return cached.Bmp;
+
         int zx = (int)(z.CaptLeft * _imgW);
         int zy = (int)(z.CaptTop * _imgH);
         int zw = Math.Max(1, (int)(z.CaptWidth * _imgW));
@@ -4430,26 +4480,74 @@ return;
         var baseCrop = TryCropZoneImage(new RectangleF(zx, zy, zw, zh));
         if (baseCrop == null)
             return null;
-        var bmp = new Bitmap(zw, zh, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(bmp))
+        try
         {
-            g.Clear(Color.Transparent);
-            // Для круга — сохраняем пиксели внутри эллипса, остальное прозрачное.
-            for (int yy = 0; yy < zh; yy++)
+            using var bmp = new Bitmap(zw, zh, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var srcData = baseCrop.LockBits(new Rectangle(0, 0, zw, zh),
+                System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var dstData = bmp.LockBits(new Rectangle(0, 0, zw, zh),
+                System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            try
             {
-                for (int xx = 0; xx < zw; xx++)
+                int stride = dstData.Stride;
+                // Прозрачный фон.
+                IntPtr pDst0 = dstData.Scan0;
+                for (int yy = 0; yy < zh; yy++)
+                    System.Runtime.InteropServices.Marshal.Copy(new byte[zw * 4], 0,
+                        IntPtr.Add(pDst0, yy * stride), zw * 4);
+
+                // Для круга — КРУГ (вписан в квадрат стороны max(zw,zh)), а не эллипс:
+                // вывод круга имеет OutW==OutH и должен оставаться кругом при любом кропе.
+                bool circle = z.Shape == AreaShape.Circle;
+                int side = circle ? Math.Max(zw, zh) : 0;
+                float ccx = circle ? zw / 2f : 0f;
+                float ccy = circle ? zh / 2f : 0f;
+                float rad = circle ? side / 2f : 0f;
+                var shapeRect = new RectangleF(0, 0, zw, zh);
+
+                for (int yy = 0; yy < zh; yy++)
                 {
-                    var pf = new PointF(xx + 0.5f, yy + 0.5f);
-                    bool inside = ShapeContains(z.Shape, new RectangleF(0, 0, zw, zh), pf);
-                    if (!inside)
-                        continue;
-                    var src = new Rectangle(xx, yy, 1, 1);
-                    g.DrawImage(baseCrop, new Rectangle(xx, yy, 1, 1), src, GraphicsUnit.Pixel);
+                    for (int xx = 0; xx < zw; xx++)
+                    {
+                        bool inside;
+                        if (circle)
+                        {
+                            float dx = xx + 0.5f - ccx;
+                            float dy = yy + 0.5f - ccy;
+                            inside = dx * dx + dy * dy <= rad * rad;
+                        }
+                        else
+                        {
+                            inside = ShapeContains(z.Shape, shapeRect, new PointF(xx + 0.5f, yy + 0.5f));
+                        }
+                        if (!inside)
+                            continue;
+                        int si = yy * srcData.Stride + xx * 4;
+                        int di = yy * stride + xx * 4;
+                        byte b = System.Runtime.InteropServices.Marshal.ReadByte(srcData.Scan0, si);
+                        byte g2 = System.Runtime.InteropServices.Marshal.ReadByte(srcData.Scan0, si + 1);
+                        byte r = System.Runtime.InteropServices.Marshal.ReadByte(srcData.Scan0, si + 2);
+                        byte a = System.Runtime.InteropServices.Marshal.ReadByte(srcData.Scan0, si + 3);
+                        System.Runtime.InteropServices.Marshal.WriteByte(pDst0, di, b);
+                        System.Runtime.InteropServices.Marshal.WriteByte(pDst0, di + 1, g2);
+                        System.Runtime.InteropServices.Marshal.WriteByte(pDst0, di + 2, r);
+                        System.Runtime.InteropServices.Marshal.WriteByte(pDst0, di + 3, a);
+                    }
                 }
             }
+            finally
+            {
+                baseCrop.UnlockBits(srcData);
+                bmp.UnlockBits(dstData);
+            }
+            var result = (Bitmap)bmp.Clone();
+            _zoneCropCache[item] = (z.CaptLeft, z.CaptTop, z.CaptWidth, z.CaptHeight, z.Shape, _imgW, _imgH, result);
+            return result;
         }
-        baseCrop.Dispose();
-        return bmp;
+        finally
+        {
+            baseCrop.Dispose();
+        }
     }
 
     // ------------------------------------------------------------------ мышь и клавиши
@@ -5282,6 +5380,13 @@ else if (mi is >= 0 and < 4)
                     ow = sq.W;
                     oh = sq.H;
                 }
+                else if (a.Shape == AreaShape.Circle)
+                {
+                    // Круг всегда квадратный: вывод не должен превращаться в эллипс.
+                    int side = Math.Max(ow, oh);
+                    ow = side;
+                    oh = side;
+                }
                 a.OutW = ow;
                 a.OutH = oh;
             }
@@ -5658,8 +5763,20 @@ else if (mi is >= 0 and < 4)
         RefreshDisplayControls();
         // В ручном режиме после отката показываем только ручные зоны (авто-зоны скрыты),
         // режим не меняем — отменяем только значения до сохранённого профиля.
-        // НЕ вызываем SetZoneMode: он при пустом списке ручных зон создаёт заготовку
-        // и делает Touch() → _dirty=true → кнопка «Сохранить» снова загоралась.
+        // НО обязательно синхронизируем UI с L.ZoneMode из загруженного профиля:
+        // иначе при откате с ZoneMode=0 кнопки и логика остаются «ручными»,
+        // а экран (видимость блоков) — авто. SetZoneMode не вызываем напрямую:
+        // он при пустом списке ручных зон создаёт заготовку и делает Touch() → _dirty=true.
+        bool manual = _settings.Layout.ZoneMode == 1;
+        if (_btnZoneAuto != null && _btnZoneManual != null)
+        {
+            _btnZoneAuto.BackColor = manual ? Theme.InputBg : Theme.Accent;
+            _btnZoneAuto.ForeColor = manual ? Theme.Text : Color.White;
+            _btnZoneManual.BackColor = manual ? Theme.Accent : Theme.InputBg;
+            _btnZoneManual.ForeColor = manual ? Color.White : Theme.Text;
+        }
+        if (_autoZoneBlock != null)
+            _autoZoneBlock.Visible = !manual;
         RebuildManualZonesPanel();
         _canvas.Invalidate();
         UpdateStatus(Loc.F("Профиль «{0}» возвращён к сохранённому.", name));

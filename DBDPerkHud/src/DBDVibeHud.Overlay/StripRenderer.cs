@@ -265,9 +265,10 @@ public static class StripRenderer
             case 2: // Circle
                 p.AddEllipse(r);
                 break;
-            case 3: // Hexagon (vertical)
+            case 3: // Hexagon (vertical): полуширина от полувысоты — правильный гекс 0.866×H,
+                   // согласовано с HexagonPoints в редакторе (иначе при W≠H гекс искажается).
                 {
-                    float nrx = hw * 0.866f;
+                    float nrx = hh * 0.866f;
                     p.AddPolygon(new[]
                     {
                         new PointF(cx, r.Y),
