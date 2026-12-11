@@ -67,6 +67,9 @@ public sealed class LayoutEditorForm : Form
     private float _zoom = 1f;
     private PointF _offset;
     private int _imgW, _imgH;
+    // Поколение снимка: растёт при каждой замене _image; входит в ключ кэша кропов,
+    // чтобы даже при совпадении размеров не отдавать вырезки со старого кадра.
+    private int _imageGen;
     // Четыре слота снимков: индекс 0 — вшитый базовый (из ресурсов exe, нельзя перезаписать/удалить);
 // 1–3 — пользовательские, каждый хранится файлом slots\slotN.png. Активный слот — в него
 // пишут «Снять экран»/«Открыть PNG»; клик по кнопке показывает его снимок.
@@ -1003,6 +1006,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             _image = null;
             _imgW = 0;
             _imgH = 0;
+            _imageGen++;
+            ClearZoneCropCache();
             FitZoom();
             _canvas.Invalidate();
             RefreshPositionLabel();
@@ -1094,6 +1099,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _image = new Bitmap(src);
         _imgW = src.Width;
         _imgH = src.Height;
+        _imageGen++;
+        ClearZoneCropCache();
         FitZoom();
         RefreshPositionLabel();
         _canvas.Invalidate();
@@ -1504,7 +1511,15 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     // при многих зонах. Ключ — item, значение — параметры кропа + bitmap; при запросе
     // сверяем актуальность (позиция/размер/форма могли поменяться) и пересчитываем только
     // при несовпадении — это быстрее, чем сбрасывать весь кэш в Touch() на каждом шаге.
-    private readonly Dictionary<int, (float L, float T, float W, float H, int Shape, int ImgW, int ImgH, Bitmap Bmp)> _zoneCropCache = new();
+    private readonly Dictionary<int, (float L, float T, float W, float H, int Shape, int ImgW, int ImgH, int Gen, Bitmap Bmp)> _zoneCropCache = new();
+
+    /// <summary>Сбрасывает кэш кропов ручных зон (снимок или раскладка изменились).</summary>
+    private void ClearZoneCropCache()
+    {
+        foreach (var e in _zoneCropCache.Values)
+            e.Bmp.Dispose();
+        _zoneCropCache.Clear();
+    }
 
     /// <summary>Рисует переключатель «Захват/Вывод»: цветной квадрат-индикатор + подпись.
     /// Включено — заливка цветом (onColor), выключено — тёмный контур (offColor).
@@ -3740,12 +3755,7 @@ private void SelectItem(int item)
         RefreshDirty();
         // Любое изменение раскладки делает ранее вырезанные кропы ручных зон неактуальными
         // (позиция/размер/форма могли поменяться) — сбрасываем кэш.
-        if (_zoneCropCache.Count > 0)
-        {
-            foreach (var e in _zoneCropCache.Values)
-                e.Bmp.Dispose();
-            _zoneCropCache.Clear();
-        }
+        ClearZoneCropCache();
 
         // Во время перетаскивания состояние для отмены (до первого изменения) уже
         // зафиксировано в MouseDown/StartDragMove/StartDragZone — здесь его НЕ кладём,
@@ -4053,6 +4063,8 @@ private void SelectItem(int item)
         }
         _imgW = w;
         _imgH = h;
+        _imageGen++;
+        ClearZoneCropCache();
 
         // Снимок кладём в активный слот (копия).
         StoreCurrentToSlot();
@@ -4824,7 +4836,8 @@ return;
         if (_zoneCropCache.TryGetValue(item, out var cached)
             && cached.L == z.CaptLeft && cached.T == z.CaptTop
             && cached.W == z.CaptWidth && cached.H == z.CaptHeight
-            && cached.Shape == z.Shape && cached.ImgW == _imgW && cached.ImgH == _imgH)
+            && cached.Shape == z.Shape && cached.ImgW == _imgW && cached.ImgH == _imgH
+            && cached.Gen == _imageGen)
             return (Bitmap)cached.Bmp.Clone();
 
         int zx = (int)(z.CaptLeft * _imgW);
@@ -4897,7 +4910,7 @@ return;
                 bmp.UnlockBits(dstData);
             }
             var result = (Bitmap)bmp.Clone();
-            _zoneCropCache[item] = (z.CaptLeft, z.CaptTop, z.CaptWidth, z.CaptHeight, z.Shape, _imgW, _imgH, result);
+            _zoneCropCache[item] = (z.CaptLeft, z.CaptTop, z.CaptWidth, z.CaptHeight, z.Shape, _imgW, _imgH, _imageGen, result);
             // ВАЖНО: возвращаем КЛОН мастера, а не сам мастер — DrawPanel рисует кроп в using(crop)
             // и диспозит его; иначе на следующем Paint кэш вернёт освобождённый битмап (ArgumentException).
             return (Bitmap)result.Clone();
