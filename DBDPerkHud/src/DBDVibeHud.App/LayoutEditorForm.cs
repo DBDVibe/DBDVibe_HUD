@@ -4544,7 +4544,9 @@ return;
             }
             var result = (Bitmap)bmp.Clone();
             _zoneCropCache[item] = (z.CaptLeft, z.CaptTop, z.CaptWidth, z.CaptHeight, z.Shape, _imgW, _imgH, result);
-            return result;
+            // ВАЖНО: возвращаем КЛОН мастера, а не сам мастер — DrawPanel рисует кроп в using(crop)
+            // и диспозит его; иначе на следующем Paint кэш вернёт освобождённый битмап (ArgumentException).
+            return (Bitmap)result.Clone();
         }
         finally
         {
