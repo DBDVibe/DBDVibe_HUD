@@ -56,6 +56,44 @@ public sealed class FrameUi
     {
         BorderStyle.Items.AddRange(DBDVibeHud.App.BorderStyleKind.Names.Select(n => (object)Loc.T(n)).ToArray());
         Blend.Items.AddRange(DBDVibeHud.App.BlendKind.Names.Select(n => (object)Loc.T(n)).ToArray());
+        Wire();
+    }
+
+    // Флаг на время Load: иначе установка значений контролов из модели
+    // стреляла бы OnChanged и записывала промежуточные значения обратно в объект.
+    private bool _loading;
+
+    /// <summary>Подписывает ВСЕ поля секции на OnChanged. Без этого правки в модели
+    /// не сохранялись: значения оставались только в контролах и «сбрасывались» при переключении.</summary>
+    private void Wire()
+    {
+        foreach (var c in new Control[]
+                 {
+                     BackdropEnabled, BackdropAlpha, Padding, CornerRadius,
+                     BorderEnabled, BorderStyle, BorderWidth, BorderAlpha, BorderOutset,
+                     ShadowEnabled, ShadowAlpha, ShadowOffsetX, ShadowOffsetY, ShadowBlur,
+                     Blend,
+                 })
+        {
+            switch (c)
+            {
+                case CheckBox ch:
+                    ch.CheckedChanged += (_, _) => RaiseChanged();
+                    break;
+                case NumericUpDown num:
+                    num.ValueChanged += (_, _) => RaiseChanged();
+                    break;
+                case ComboBox cb:
+                    cb.SelectedIndexChanged += (_, _) => RaiseChanged();
+                    break;
+            }
+        }
+    }
+
+    private void RaiseChanged()
+    {
+        if (!_loading)
+            OnChanged?.Invoke();
     }
 
     /// <summary>Строит секцию (панель) в переданный родительский контейнер. Вызывается один раз.
@@ -105,27 +143,35 @@ public sealed class FrameUi
     /// <summary>Заполняет контролы из стиля.</summary>
     public void Load(FrameStyle s)
     {
-        BackdropEnabled.Checked = s.BackdropEnabled;
-        BackdropColorBtn.BackColor = s.BackdropColor;
-        BackdropAlpha.Value = s.BackdropAlpha;
-        Padding.Value = s.Padding;
-        CornerRadius.Value = s.CornerRadius;
+        _loading = true;
+        try
+        {
+            BackdropEnabled.Checked = s.BackdropEnabled;
+            BackdropColorBtn.BackColor = s.BackdropColor;
+            BackdropAlpha.Value = s.BackdropAlpha;
+            Padding.Value = s.Padding;
+            CornerRadius.Value = s.CornerRadius;
 
-        BorderEnabled.Checked = s.BorderEnabled;
-        BorderColorBtn.BackColor = s.BorderColor;
-        BorderStyle.SelectedIndex = Math.Clamp(s.BorderStyle, 0, DBDVibeHud.App.BorderStyleKind.Names.Length - 1);
-        BorderWidth.Value = Math.Clamp(s.BorderWidth, 1, 60);
-        BorderAlpha.Value = s.BorderAlpha;
-        BorderOutset.Value = s.BorderOutset;
+            BorderEnabled.Checked = s.BorderEnabled;
+            BorderColorBtn.BackColor = s.BorderColor;
+            BorderStyle.SelectedIndex = Math.Clamp(s.BorderStyle, 0, DBDVibeHud.App.BorderStyleKind.Names.Length - 1);
+            BorderWidth.Value = Math.Clamp(s.BorderWidth, 1, 60);
+            BorderAlpha.Value = s.BorderAlpha;
+            BorderOutset.Value = s.BorderOutset;
 
-        ShadowEnabled.Checked = s.ShadowEnabled;
-        ShadowColorBtn.BackColor = s.ShadowColor;
-        ShadowAlpha.Value = s.ShadowAlpha;
-        ShadowOffsetX.Value = s.ShadowOffsetX;
-        ShadowOffsetY.Value = s.ShadowOffsetY;
-        ShadowBlur.Value = s.ShadowBlur;
+            ShadowEnabled.Checked = s.ShadowEnabled;
+            ShadowColorBtn.BackColor = s.ShadowColor;
+            ShadowAlpha.Value = s.ShadowAlpha;
+            ShadowOffsetX.Value = s.ShadowOffsetX;
+            ShadowOffsetY.Value = s.ShadowOffsetY;
+            ShadowBlur.Value = s.ShadowBlur;
 
-        Blend.SelectedIndex = s.Blend == DBDVibeHud.App.BlendKind.Multiply ? 1 : 0;
+            Blend.SelectedIndex = s.Blend == DBDVibeHud.App.BlendKind.Multiply ? 1 : 0;
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 
     /// <summary>Применяет значения контролов к стилю.</summary>
