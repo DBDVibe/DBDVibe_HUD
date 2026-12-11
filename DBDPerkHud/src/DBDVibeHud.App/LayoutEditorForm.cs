@@ -4342,21 +4342,22 @@ private void SelectItem(int item)
                             g.FillPolygon(brush2, pts);
                         g.DrawPolygon(pen2, pts);
                     }
-                    // Рамка (Frame) вывода: рисуем обводку по контуру фигуры из стиля зоны,
-                    // чтобы на канвасе редактора было видно, как выглядит вывод (раньше не рисовалось).
-                    if (zz.Frame is { BorderEnabled: true } fr)
-                    {
-                        using var fpen = new Pen(fr.BorderColor, Math.Max(1.2f, fr.BorderWidth));
-                        if (zz.Shape == AreaShape.Circle)
-                            g.DrawEllipse(fpen, sr);
-                        else
-                            g.DrawPolygon(fpen, ShapePoints(zz.Shape, sr));
-                    }
                 }
+            }
+            // Рамка (Frame) — как в оверлее. Рисуем ВСЕГДА (в т.ч. у выделенного объекта),
+            // чтобы изменения настроек «Рамки» сразу были видны на канвасе; маркер и цветной
+            // контур выделения рисуются ПОВЕРХ рамки.
+            if (zz != null && item >= ManualOutBase && zz.Frame is { BorderEnabled: true } fr2)
+            {
+                using var fpen2 = new Pen(fr2.BorderColor, Math.Max(1.2f, fr2.BorderWidth));
+                if (zz.Shape == AreaShape.Rectangle)
+                    g.DrawRectangle(fpen2, sr.X, sr.Y, sr.Width, sr.Height);
+                else
+                    g.DrawPolygon(fpen2, ShapePoints(zz.Shape, sr));
             }
             // Маркер выделения рисуем ПОСЛЕ рамки, чтобы он не перекрывался обводкой
             // (белая рамка прямоугольного вывода раньше закрывала зелёный квадрат в углу).
-if (sel && zz != null)
+            if (sel && zz != null)
             {
                 var h = HandleRectFor(sr, zz.Shape == AreaShape.Rhombus);
                 using var hb = new SolidBrush(Theme.Ok);
@@ -4372,16 +4373,6 @@ if (sel && zz != null)
                     g.DrawRectangle(penOut, sr.X, sr.Y, sr.Width, sr.Height);
                 else
                     g.DrawPolygon(penOut, ShapePoints(zz.Shape, sr));
-            }
-            // Рамка (Frame) — как в оверлее. При выделении НЕ рисуем, чтобы она не
-            // перекрывала цветной контур выделения (белая обводка была «вместо» выделения).
-            if (zz != null && item >= ManualOutBase && !sel && zz.Frame is { BorderEnabled: true } fr2)
-            {
-                using var fpen2 = new Pen(fr2.BorderColor, Math.Max(1.2f, fr2.BorderWidth));
-                if (zz.Shape == AreaShape.Rectangle)
-                    g.DrawRectangle(fpen2, sr.X, sr.Y, sr.Width, sr.Height);
-                else
-                    g.DrawPolygon(fpen2, ShapePoints(zz.Shape, sr));
             }
                 using var font2 = new Font("Segoe UI", 8.5f);
                 g.DrawString($"{Loc.T(name)} · {Loc.T(AnimKind.Name(animShow))}",

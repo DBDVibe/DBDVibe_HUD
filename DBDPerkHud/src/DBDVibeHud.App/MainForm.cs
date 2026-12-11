@@ -704,12 +704,39 @@ public partial class MainForm : Form
                     crop = ScaleCrop(crop, zw, zh, z.CaptScale);
                     int cw = crop.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
                     int ch = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
-                    var shaped = CropShapeMask(crop, cw, ch, z.Shape);
+
+                    // Фигуру маскируем СРАЗУ в финальном размере вывода: раньше маска
+                    // накладывалась на кроп (90×90), а потом весь кадр неравномерно
+                    // растягивался до OutW×OutH (гекс 78×90) — контур сжимался по X,
+                    // и шестиугольник выглядел «другой фигурой».
+                    int fw, fh;
+                    if (z.OutW > 0 && z.OutH > 0)
+                    {
+                        fw = z.OutW;
+                        fh = z.OutH;
+                    }
+                    else
+                    {
+                        float sc = z.Scale <= 0 ? 1f : z.Scale;
+                        fw = Math.Max(1, (int)Math.Round(cw * sc));
+                        fh = Math.Max(1, (int)Math.Round(ch * sc));
+                    }
+                    if (z.Shape == AreaShape.Circle)
+                    {
+                        int side = Math.Max(fw, fh);
+                        fw = side;
+                        fh = side;
+                    }
+
+                    crop = ScaleCropTo(crop, cw, ch, fw, fh);
+                    if (crop == null)
+                        continue;
+                    var shaped = CropShapeMask(crop, fw, fh, z.Shape);
                     if (shaped == null)
                         continue;
-                    var cutRow = new TabStripCut.RowCut(shaped, cw, ch);
-                    var compRow = StripRenderer.ComposeAt(cutRow, z.Scale <= 0 ? 1f : z.Scale, frame: ShapeFrameSpec(z.Shape, z.Frame));
-                    compRow = ApplyOutputSize(compRow, z.OutW, z.OutH, forceSquare: z.Shape == AreaShape.Circle);
+                    var cutRow = new TabStripCut.RowCut(shaped, fw, fh);
+                    // scale=1: размер уже финальный, ComposeAt только добавит рамку/подложку.
+                    var compRow = StripRenderer.ComposeAt(cutRow, 1f, frame: ShapeFrameSpec(z.Shape, z.Frame));
                     if (compRow != null)
                         panels.Add((compRow.Bgra, compRow.Width, compRow.Height, ManualBase + i));
                     continue;
@@ -882,9 +909,58 @@ public partial class MainForm : Form
         return dst;
     }
 
-    /// <summary>Вырезка из кропа по форме зоны: пиксели вне фигуры прозрачные.
-    /// На входе — BGRA-кроп шириной cw, высотой ch; возвращает такой же по размеру массив,
-    /// где у краёв пиксели прозрачные (фигура вписана в прямоугольник).</summary>
+    /// <summary>Масштабирует BGRA-кроп до ТОЧНОГО размера (бикубик) — для фигурного вывода.
+    /// Нужно, чтобы маску фигуры накладывать уже в финальной геометрии: иначе после маски
+    /// неравномерный resize до OutW×OutH сжимает контур (гекс превращается в «другую фигуру»).</summary>
+    private static byte[]? ScaleCropTo(byte[]? bgra, int cw, int ch, int nw, int nh)
+    {
+        if (bgra == null || cw <= 0 || ch <= 0 || nw <= 0 || nh <= 0)
+            return null;
+        if (cw == nw && ch == nh)
+            return bgra;
+
+        using var src = new Bitmap(cw, ch, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        var sd = src.LockBits(new Rectangle(0, 0, cw, ch),
+            System.Drawing.Imaging.ImageLockMode.WriteOnly,
+            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            System.Runtime.InteropServices.Marshal.Copy(bgra, 0, sd.Scan0, cw * ch * 4);
+        }
+        finally
+        {
+            src.UnlockBits(sd);
+        }
+
+        using var dst = new Bitmap(nw, nh, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(dst))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            g.DrawImage(src, new Rectangle(0, 0, nw, nh), 0, 0, cw, ch, GraphicsUnit.Pixel);
+        }
+
+        var bytes = new byte[nw * nh * 4];
+        var dd = dst.LockBits(new Rectangle(0, 0, nw, nh),
+            System.Drawing.Imaging.ImageLockMode.ReadOnly,
+            System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = Math.Abs(dd.Stride);
+            var row = new byte[stride];
+            for (int y = 0; y < nh; y++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(dd.Scan0, y * dd.Stride), row, 0, stride);
+                Array.Copy(row, 0, bytes, y * nw * 4, nw * 4);
+            }
+        }
+        finally
+        {
+            dst.UnlockBits(dd);
+        }
+        return bytes;
+    }
     private static byte[]? CropShapeMask(byte[] bgra, int cw, int ch, int shape)
     {
         if (bgra == null || cw <= 0 || ch <= 0)

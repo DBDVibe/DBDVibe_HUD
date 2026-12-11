@@ -84,7 +84,9 @@ public static class StripRenderer
         var spec = frame ?? FrameSpec.Default;
         int w = (int)Math.Max(1, row.W * scale);
         int h = (int)Math.Max(1, row.H * scale);
-        int pad = Math.Max(1, (int)(spec.Padding * scale));
+        // Padding=0 (фигурный вывод) должен давать канвас ровно по размеру фигуры:
+        // при Math.Max(1,…) рамка рисовалась на кадре +1px и чуть «плавала» относительно маски.
+        int pad = Math.Max(0, (int)(spec.Padding * scale));
         w += pad * 2;
         h += pad * 2;
 
