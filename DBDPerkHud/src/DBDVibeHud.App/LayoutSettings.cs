@@ -244,6 +244,26 @@ public sealed class LayoutSettings
     /// <summary>Сколько миллисекунд панель видна после показа (0 — не скрывать), привязано к профилю.</summary>
     public int ShowDurationMs { get; set; } = 5000;
 
+    /// <summary>Непрозрачность в режиме «Авто» (null — как Opacity).</summary>
+    public float? AutoOpacity { get; set; }
+
+    /// <summary>Непрозрачность в режиме «Ручное» (null — как Opacity).</summary>
+    public float? ManualOpacity { get; set; }
+
+    /// <summary>Показ на экране в режиме «Авто», мс (null — как ShowDurationMs).</summary>
+    public int? AutoShowDurationMs { get; set; }
+
+    /// <summary>Показ на экране в режиме «Ручное», мс (null — как ShowDurationMs).</summary>
+    public int? ManualShowDurationMs { get; set; }
+
+    /// <summary>Действующая непрозрачность с учётом режима зоны (Авто/Ручное).</summary>
+    public float EffectiveOpacity =>
+        Math.Clamp((ZoneMode == 1 ? ManualOpacity : AutoOpacity) ?? Opacity, 0.05f, 1f);
+
+    /// <summary>Действующее время показа с учётом режима зоны (0 — не скрывать).</summary>
+    public int EffectiveShowDurationMs =>
+        (ZoneMode == 1 ? ManualShowDurationMs : AutoShowDurationMs) ?? ShowDurationMs;
+
     /// <summary>Сколько раз подряд проигрывать HUD после одного запуска показа (1 = один раз).</summary>
     public int ShowRepeats { get; set; } = 1;
 
@@ -318,6 +338,10 @@ public sealed class LayoutSettings
         var defaults = DefaultPanels();
         Opacity = Math.Clamp(Opacity <= 0 ? 1f : Opacity, 0.05f, 1f);
         ShowDurationMs = Math.Clamp(ShowDurationMs, 0, 600000);
+        if (AutoOpacity is float ao) AutoOpacity = Math.Clamp(ao, 0.05f, 1f);
+        if (ManualOpacity is float mo) ManualOpacity = Math.Clamp(mo, 0.05f, 1f);
+        if (AutoShowDurationMs is int av) AutoShowDurationMs = Math.Clamp(av, 0, 600000);
+        if (ManualShowDurationMs is int mv) ManualShowDurationMs = Math.Clamp(mv, 0, 600000);
 
         if (Panels.Count == 3 && Panels.All(p => !p.Name.StartsWith("Пользователь", StringComparison.Ordinal)))
             Panels.Insert(0, defaults[0]);
@@ -515,6 +539,8 @@ public sealed class LayoutSettings
         Rows = Rows,
         SurvivorsFrame = SurvivorsFrame?.Clone() ?? new FrameStyle(),
         Opacity = Opacity, ShowDurationMs = ShowDurationMs,
+        AutoOpacity = AutoOpacity, ManualOpacity = ManualOpacity,
+        AutoShowDurationMs = AutoShowDurationMs, ManualShowDurationMs = ManualShowDurationMs,
         ShowRepeats = ShowRepeats,
         ZoneMode = ZoneMode,
         FrameForcedBorderCleared = FrameForcedBorderCleared,

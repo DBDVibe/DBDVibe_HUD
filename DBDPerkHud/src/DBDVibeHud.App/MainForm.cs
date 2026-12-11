@@ -2632,9 +2632,9 @@ public partial class MainForm : Form
             _settings.Layout.Normalize();
         }
 
-        // Непрозрачность и время показа — часть профиля: применяем из восстановленного «Базового».
-        _settings.Opacity = _settings.Layout.Opacity;
-        _settings.ShowDurationMs = _settings.Layout.ShowDurationMs;
+        // Непрозрачность и время показа — часть профиля: у режимов Авто/Ручное свои значения.
+        _settings.Opacity = _settings.Layout.EffectiveOpacity;
+        _settings.ShowDurationMs = _settings.Layout.EffectiveShowDurationMs;
 
         // Задержка автозахвата: таймер перечитает значение при следующем захвате.
         _autoCaptureTimer.Interval = Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500);

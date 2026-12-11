@@ -1306,6 +1306,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             _btnZoneManual.BackColor = mode == 1 ? Theme.Accent : Theme.InputBg;
             _btnZoneManual.ForeColor = mode == 1 ? Color.White : Theme.Text;
         }
+        // У режимов своя непрозрачность и своё время показа — поля сразу показывают значения режима.
+        RefreshDisplayControls();
         // Смена режима — строгое разделение: сбрасываем выделение и перетаскивание,
         // чтобы объекты одного режима не «залипали» при переключении в другой.
         CancelZoneMode(silent: true);
@@ -3154,13 +3156,18 @@ private void SelectItem(int item)
         _opacity.Height = 28;
         _opacity.Width = 200;
         _opacity.BackColor = Theme.Card;
-        _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
+        _opacity.Value = Math.Clamp((int)(L.EffectiveOpacity * 100f), 0, 100);
         _opacity.ValueChanged += (_, _) =>
         {
             if (_sync)
                 return; // программная установка (переключение профиля/отмена) не делает профиль изменённым
             float v = _opacity.Value / 100f;
-            L.Opacity = v;
+            // Значение принадлежит активному режиму (Авто/Ручное) — у каждого своя непрозрачность.
+            if (L.ZoneMode == 1)
+                L.ManualOpacity = v;
+            else
+                L.AutoOpacity = v;
+            L.Opacity = v; // совместимость со старыми профилями
             _settings.Opacity = v;
             _opacityValue.Text = $"{_opacity.Value}%";
             // Непрозрачность — часть профиля: помечаем профиль изменённым, чтобы
@@ -3182,13 +3189,18 @@ private void SelectItem(int item)
         _duration.Height = 28;
         _duration.BackColor = Theme.InputBg;
         _duration.ForeColor = Theme.Text;
-        _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
+        _duration.Value = Math.Clamp((L.EffectiveShowDurationMs + 999) / 1000, 0, 600);
         _duration.ValueChanged += (_, _) =>
         {
             if (_sync)
                 return; // программная установка (переключение профиля/отмена) не делает профиль изменённым
             int ms = (int)_duration.Value * 1000;
-            L.ShowDurationMs = ms;
+            // Время показа тоже своё у каждого режима.
+            if (L.ZoneMode == 1)
+                L.ManualShowDurationMs = ms;
+            else
+                L.AutoShowDurationMs = ms;
+            L.ShowDurationMs = ms; // совместимость со старыми профилями
             _settings.ShowDurationMs = ms;
             MarkProfileDirty();
         };
@@ -3272,9 +3284,12 @@ private void SelectItem(int item)
     private void RefreshDisplayControls()
     {
         _sync = true;
-        _opacity.Value = Math.Clamp((int)(L.Opacity * 100f), 0, 100);
+        _opacity.Value = Math.Clamp((int)(L.EffectiveOpacity * 100f), _opacity.Minimum, _opacity.Maximum);
         _opacityValue.Text = $"{_opacity.Value}%";
-        _duration.Value = Math.Clamp((L.ShowDurationMs + 999) / 1000, 0, 600);
+        _duration.Value = Math.Clamp((L.EffectiveShowDurationMs + 999) / 1000,
+            (int)_duration.Minimum, (int)_duration.Maximum);
+        _settings.Opacity = L.EffectiveOpacity;
+        _settings.ShowDurationMs = L.EffectiveShowDurationMs;
         _sync = false;
     }
 

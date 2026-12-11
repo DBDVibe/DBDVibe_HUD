@@ -140,7 +140,15 @@ public static class LayoutProfiles
     {
         string path = Path.Combine(Dir, BaseName + ".json");
         if (File.Exists(path))
+        {
+            // Эталон мог обновиться (например, добавлена ручная разметка и режимы показа):
+            // если во вшитом профиле ручных зон больше — перезаписываем базовый.
+            var embedded = LoadEmbeddedBase();
+            var existing = Load(BaseName);
+            if (embedded != null && (existing == null || embedded.ManualZones.Count > existing.ManualZones.Count))
+                Save(BaseName, embedded);
             return;
+        }
 
         // Новая машина: создаём базовый из эталона, вшитого в ресурсы приложения.
         Save(BaseName, LoadEmbeddedBase() ?? current);
