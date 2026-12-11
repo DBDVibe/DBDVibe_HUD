@@ -3331,6 +3331,23 @@ private void SelectItem(int item)
         _sync = false;
     }
 
+    /// <summary>Синхронизирует UI переключателя режима зон с моделью раскладки.
+    /// Нужно после загрузки профиля: иначе кнопки и авто-блок оставались в прежнем режиме.</summary>
+    private void SyncZoneModeUi()
+    {
+        bool manual = L.ZoneMode == 1;
+        if (_btnZoneAuto != null && _btnZoneManual != null)
+        {
+            _btnZoneAuto.BackColor = manual ? Theme.InputBg : Theme.Accent;
+            _btnZoneAuto.ForeColor = manual ? Theme.Text : Color.White;
+            _btnZoneManual.BackColor = manual ? Theme.Accent : Theme.InputBg;
+            _btnZoneManual.ForeColor = manual ? Color.White : Theme.Text;
+        }
+        if (_autoZoneBlock != null)
+            _autoZoneBlock.Visible = !manual;
+        RebuildManualZonesPanel();
+    }
+
     private void OnProfileChanged()
     {
         if (_sync || _profileCombo.SelectedItem is not string name)
@@ -3361,6 +3378,9 @@ private void SelectItem(int item)
         _mapShowCheck.Checked = L.MapZone.Enabled;
         _sync = false;
 
+        // Режим зон — часть профиля: переключаем UI (кнопки/авто-блок), иначе
+        // в ручном профиле продолжали показываться поля авто-режима.
+        SyncZoneModeUi();
         RefreshDisplayControls();
         RefreshKillerInfo();
         RestoreZoneFromLayout();
