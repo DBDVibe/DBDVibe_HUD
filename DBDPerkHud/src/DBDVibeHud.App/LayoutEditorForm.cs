@@ -507,6 +507,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         _scaleBox.BackColor = Theme.InputBg;
         _scaleBox.ForeColor = Theme.Text;
         _scaleBox.ValueChanged += (_, _) => ApplyDetails();
+        _scaleBox.ValueChanged += (_, _) => OnScaleChanged();
 
         _scaleBoxManual.Minimum = 50;
         _scaleBoxManual.Maximum = 300;
@@ -515,6 +516,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         _scaleBoxManual.BackColor = Theme.InputBg;
         _scaleBoxManual.ForeColor = Theme.Text;
         _scaleBoxManual.ValueChanged += (_, _) => ApplyDetails();
+        _scaleBoxManual.ValueChanged += (_, _) => OnScaleChanged();
 
         _capScaleBox.Minimum = 50;
         _capScaleBox.Maximum = 300;
@@ -1611,6 +1613,11 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         }
         if (template.Count >= 3)
         {
+            // Каждый следующий ряд смещается от исходной позиции, чтобы не накладывался
+            // ровно на предыдущий (2% экрана за ряд, с ограничением по краям).
+            int rowsAlready = L.ManualZones.Count(z => z.Shape != AreaShape.Rectangle) / Math.Max(1, template.Count);
+            float dx = 0.02f * rowsAlready;
+            float dy = 0.02f * rowsAlready;
             foreach (var t in template)
             {
                 L.ManualZones.Add(new AreaConfig
@@ -1619,12 +1626,12 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
                     Shape = t.Shape,
                     Enabled = true,
                     ShowOutput = true,
-                    CaptLeft = t.CaptLeft,
-                    CaptTop = t.CaptTop,
+                    CaptLeft = Math.Clamp(t.CaptLeft + dx, 0f, Math.Max(0f, 1f - t.CaptWidth)),
+                    CaptTop = Math.Clamp(t.CaptTop + dy, 0f, Math.Max(0f, 1f - t.CaptHeight)),
                     CaptWidth = t.CaptWidth,
                     CaptHeight = t.CaptHeight,
-                    X = t.X,
-                    Y = t.Y,
+                    X = Math.Clamp(t.X + dx, 0f, 1f),
+                    Y = Math.Clamp(t.Y + dy, 0f, 1f),
                     Scale = t.Scale,
                     CaptScale = t.CaptScale,
                     OutW = t.OutW,
@@ -2593,6 +2600,54 @@ private void SelectItem(int item)
         _posX.Value = Math.Clamp((int)(x * _imgW), (int)_posX.Minimum, (int)_posX.Maximum);
         _posY.Value = Math.Clamp((int)(y * _imgH), (int)_posY.Minimum, (int)_posY.Maximum);
         _sync = false;
+    }
+
+    /// <summary>Поле «Масштаб»: у зон с заданными OutW/OutH масштаб игнорировался
+    /// (размер вывода шёл от пикселей). Сбрасываем пиксельный размер, чтобы масштаб работал,
+    /// и сразу перерисовываем канвас.</summary>
+    private void OnScaleChanged()
+    {
+        if (_sync || _selection == SelNone || _imgW <= 0 || _imgH <= 0)
+            return;
+        float scale = Math.Clamp((float)(_selection >= ManualBase ? _scaleBoxManual.Value : _scaleBox.Value) / 100f, 0.5f, 3f);
+
+        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
+        {
+            var a = AreaItem(_selection);
+            a.Scale = scale;
+            a.OutW = 0;
+            a.OutH = 0;
+        }
+        else if (_selection is >= 0 and < 4)
+        {
+            var p = L.Panels[_selection];
+            p.Scale = scale;
+            p.OutW = 0;
+            p.OutH = 0;
+        }
+        else
+        {
+            return;
+        }
+
+        if (_selection >= ManualBase)
+        {
+            var a = AreaItem(_selection);
+            _sync = true;
+            try
+            {
+                _outW.Value = Math.Clamp(a.OutW > 0 ? a.OutW : (int)(a.CaptWidth * _imgW), 1, 4000);
+                _outH.Value = Math.Clamp(a.OutH > 0 ? a.OutH : (int)(a.CaptHeight * _imgH), 1, 4000);
+            }
+            finally
+            {
+                _sync = false;
+            }
+        }
+
+        UpdateSizeFields();
+        Touch();
+        _canvas.Invalidate();
     }
 
     private void OnPosChanged(bool x, bool useOut = false)
@@ -6010,6 +6065,17 @@ public sealed class FocusWheel : NumericUpDown
 {
     /// <summary>Подтверждает незавершённый ввод с клавиатуры, чтобы значение не терялось при переключении выбора.</summary>
     public void CommitEdit() => ValidateEditText();
+
+    /// <summary>Живое применение: подтверждаем ввод на каждый символ, а не только по Enter/уходу
+    /// фокуса — иначе поля позиций/размеров/масштаба «не реагировали» до потери фокуса.</summary>
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (e.KeyCode is Keys.Enter or Keys.Escape or Keys.Tab)
+            return;
+        if (!string.IsNullOrWhiteSpace(Text))
+            ValidateEditText();
+    }
 
     protected override void WndProc(ref Message m)
     {
