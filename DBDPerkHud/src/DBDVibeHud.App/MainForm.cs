@@ -1096,9 +1096,12 @@ public partial class MainForm : Form
     }
 
     /// <summary>Плей в редакторе: демонстрация анимации по сохранённому снимку и областям.</summary>
-    public void PlayPreview()
+    public void PlayPreview(string? pathOverride = null)
     {
-        string path = SnapshotPath;
+        // Редактор передаёт снимок «Захват» (жёлтая группа) — Play берёт содержимое из него.
+        string path = !string.IsNullOrWhiteSpace(pathOverride) && File.Exists(pathOverride)
+            ? pathOverride!
+            : SnapshotPath;
         if (!File.Exists(path))
             path = _settings.LastLayoutPng;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))

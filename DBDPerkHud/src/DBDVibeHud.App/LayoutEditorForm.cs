@@ -53,7 +53,7 @@ public sealed class LayoutEditorForm : Form
 
     private readonly AppSettings _settings;
     private readonly Action _apply;
-    private readonly Action? _playPreview;
+    private readonly Action<string?>? _playPreview;
 
     // Снимки состояния профиля на момент загрузки/сохранения — для dirty-трекинга.
     private LayoutSettings _savedLayout;
@@ -71,9 +71,11 @@ public sealed class LayoutEditorForm : Form
 // 1–3 — пользовательские, каждый хранится файлом slots\slotN.png. Активный слот — в него
 // пишут «Снять экран»/«Открыть PNG»; клик по кнопке показывает его снимок.
 private readonly Bitmap?[] _slotImages = new Bitmap?[4];
-private int _slotIndex;
+private int _slotIndex;          // «Воспроизведение»: снимок, открытый в редакторе
+private int _captureSlotIndex = -1; // «Захват»: источник содержимого областей при Play (-1 — как у воспроизведения)
 private const int SlotCount = 4;
 private readonly Button[] _slotButtons = new Button[SlotCount];
+private readonly Button[] _captureButtons = new Button[SlotCount];
 
     private int _selection = SelNone;
     // Мультивыделение (Shift+клик): набор выбранных панелей игроков и подношений.
@@ -232,7 +234,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     private readonly FocusWheel _duration = new();
     private Panel? _side; // правая панель с Autoscroll — для сохранения прокрутки при переключении выбора
 
-    public LayoutEditorForm(AppSettings settings, Action apply, Action? playPreview = null)
+    public LayoutEditorForm(AppSettings settings, Action apply, Action<string?>? playPreview = null)
     {
         _settings = settings;
         _apply = apply;
@@ -780,8 +782,17 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     {
         var srcRow = new FlowLayoutPanel { AutoSize = true, Width = 548, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
 
-        // Слоты снимков: четыре квадратные кнопки 0–1–2–3 (0 — вшитый базовый, 1–3 — пользовательские).
-        var slotsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        // Снимки: слева группа «Захват» (жёлтая) — источник содержимого областей захвата,
+        // справа «Воспроизведение» (синяя) — снимок, открытый в редакторе и используемый Play.
+        var groupsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+
+        groupsRow.Controls.Add(new Label
+        {
+            Text = Loc.T("Захват"),
+            ForeColor = Theme.Warn,
+            AutoSize = true,
+            Margin = new Padding(0, 8, 6, 0),
+        });
         for (int i = 0; i < SlotCount; i++)
         {
             int idx = i;
@@ -791,14 +802,37 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
             b.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
             _tooltip.SetToolTip(b,
                 idx == 0
-                    ? Loc.T("Слот 0 — вшитый базовый снимок (записывать/удалять нельзя)")
-                    : Loc.F("Слот {0} — свой снимок или файл", idx));
+                    ? Loc.T("Захват: слот 0 — вшитый базовый снимок (источник содержимого)")
+                    : Loc.F("Захват: слот {0} — источник содержимого областей", idx));
+            b.Click += (_, _) => SelectCaptureSlot(idx);
+            _captureButtons[i] = b;
+            groupsRow.Controls.Add(b);
+        }
+
+        groupsRow.Controls.Add(new Label
+        {
+            Text = Loc.T("Воспроизведение"),
+            ForeColor = Theme.Accent,
+            AutoSize = true,
+            Margin = new Padding(12, 8, 6, 0),
+        });
+        for (int i = 0; i < SlotCount; i++)
+        {
+            int idx = i;
+            var b = SmallSquareBtn(i.ToString());
+            b.Width = 34;
+            b.Height = 34;
+            b.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+            _tooltip.SetToolTip(b,
+                idx == 0
+                    ? Loc.T("Воспроизведение: слот 0 — вшитый базовый снимок")
+                    : Loc.F("Воспроизведение: слот {0} — снимок в редакторе и Play", idx));
             b.Click += (_, _) => SelectSlot(idx);
             _slotButtons[i] = b;
-            slotsRow.Controls.Add(b);
+            groupsRow.Controls.Add(b);
         }
-        srcRow.Controls.Add(slotsRow);
-        srcRow.SetFlowBreak(slotsRow, true);
+        srcRow.Controls.Add(groupsRow);
+        srcRow.SetFlowBreak(groupsRow, true);
 
         var btnCapture = SmallButton(Loc.T("Снять экран"));
         btnCapture.Click += (_, _) => CaptureScreen();
@@ -925,6 +959,30 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         }
     }
 
+    /// <summary>Подсветка группы «Захват» (жёлтая): её снимок — источник содержимого областей при Play.</summary>
+    private void RefreshCaptureChecks()
+    {
+        int active = _captureSlotIndex >= 0 ? _captureSlotIndex : _slotIndex;
+        for (int i = 0; i < SlotCount; i++)
+        {
+            if (_captureButtons[i] == null)
+                continue;
+            bool on = i == active;
+            _captureButtons[i].BackColor = on ? Theme.Warn : Color.FromArgb(52, 52, 70);
+            _captureButtons[i].ForeColor = on ? Color.White : Theme.Text;
+        }
+    }
+
+    /// <summary>Выбор снимка «Захват»: из него Play берёт содержимое областей захвата.</summary>
+    private void SelectCaptureSlot(int idx)
+    {
+        if (idx < 0 || idx >= SlotCount)
+            return;
+        _captureSlotIndex = idx;
+        RefreshCaptureChecks();
+        UpdateStatus(Loc.F("Захват: источник содержимого — снимок {0}.", idx));
+    }
+
     /// <summary>Выбор слота: показывает его снимок (если есть) и подсвечивает активный.</summary>
     private void SelectSlot(int idx)
     {
@@ -932,10 +990,11 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
             return;
         _slotIndex = idx;
         RefreshSlotChecks();
+        RefreshCaptureChecks();
         if (_slotImages[idx] != null)
         {
             SetImageFromBitmap(_slotImages[idx]!);
-            UpdateStatus(Loc.F("Снимок {0}.", idx));
+            UpdateStatus(Loc.F("Воспроизведение: снимок {0}.", idx));
         }
         else
         {
@@ -3043,8 +3102,26 @@ private void SelectItem(int item)
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        _playPreview?.Invoke();
-        UpdateStatus(Loc.T("Демонстрация: анимация по снимку и областям."));
+
+        // «Захват» (жёлтая группа) — снимок, из которого Play берёт содержимое областей.
+        int srcIdx = _captureSlotIndex >= 0 ? _captureSlotIndex : _slotIndex;
+        string? path = null;
+        var bmp = (srcIdx >= 0 && srcIdx < SlotCount ? _slotImages[srcIdx] : null) ?? _image;
+        if (bmp != null)
+        {
+            try
+            {
+                path = Path.Combine(Path.GetTempPath(), "dbdvibe_play_source.png");
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            catch (Exception)
+            {
+                path = null;
+            }
+        }
+
+        _playPreview?.Invoke(path);
+        UpdateStatus(Loc.F("Демонстрация: снимок {0}, анимация по областям.", srcIdx));
     }
 
     /// <summary>Раздел «Отображение»: только прозрачность и длительность показа на экране (без скорости анимации).</summary>
@@ -4398,6 +4475,9 @@ private void SelectItem(int item)
             for (int i = 0; i < L.ManualZones.Count; i++)
             {
                 var z = L.ManualZones[i];
+                // Выключенный захват не рисуем на канвасе — область скрывается.
+                if (!z.Enabled)
+                    continue;
                 var rect = ManualZoneImage(i);
                 string zname = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (i + 1) : z.Name;
                 DrawZone(g, rect, Theme.Warn, zname, IsSelected(ManualBase + i), z.Shape);
@@ -4537,12 +4617,16 @@ private void SelectItem(int item)
             || float.IsInfinity(sr.X) || float.IsInfinity(sr.Y) || float.IsInfinity(sr.Width) || float.IsInfinity(sr.Height))
             return;
 
-        if (hidden)
+if (hidden)
         {
+            // Ручные зоны (захват и вывод) при выключении на канвасе не рисуются вовсе —
+            // рамка-заглушка не должна оставаться (см. также CanvasPaint: захват \+ "Вывод").
+            if (item >= ManualBase)
+                return;
             using var penH = new Pen(Color.FromArgb(110, 110, 130), 1f) { DashStyle = DashStyle.Dot };
             g.DrawRectangle(penH, sr.X, sr.Y, sr.Width, sr.Height);
             using var fontH = new Font("Segoe UI", 8.5f);
-            g.DrawString($"{name} · скрыт", fontH,
+            g.DrawString($"{name} В· СЃРєСЂС‹С‚", fontH,
                 new SolidBrush(Color.FromArgb(150, 150, 170)), sr.X + 4, sr.Y + 2);
             return;
         }
@@ -4625,7 +4709,9 @@ private void SelectItem(int item)
             if (zz != null && item >= ManualOutBase && zz.Frame is { BorderEnabled: true } fr2)
             {
                 using var fpen2 = new Pen(fr2.BorderColor, Math.Max(1.2f, fr2.BorderWidth));
-                if (zz.Shape == AreaShape.Rectangle)
+                if (zz.Shape == AreaShape.Circle)
+                    g.DrawEllipse(fpen2, sr);
+                else if (zz.Shape == AreaShape.Rectangle)
                     g.DrawRectangle(fpen2, sr.X, sr.Y, sr.Width, sr.Height);
                 else
                     g.DrawPolygon(fpen2, ShapePoints(zz.Shape, sr));
@@ -4644,7 +4730,9 @@ private void SelectItem(int item)
             if (zz != null)
             using (var penOut = new Pen(sel ? Theme.Ok : Theme.Accent, sel ? 2f : 1.4f))
             {
-                if (zz.Shape == AreaShape.Rectangle)
+                if (zz.Shape == AreaShape.Circle)
+                    g.DrawEllipse(penOut, sr);
+                else if (zz.Shape == AreaShape.Rectangle)
                     g.DrawRectangle(penOut, sr.X, sr.Y, sr.Width, sr.Height);
                 else
                     g.DrawPolygon(penOut, ShapePoints(zz.Shape, sr));
