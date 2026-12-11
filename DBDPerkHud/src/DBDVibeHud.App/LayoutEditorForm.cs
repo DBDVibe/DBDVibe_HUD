@@ -4465,11 +4465,13 @@ return;
 
         // Кэш: повторный вырез при каждом Paint дорогой (LockBits-маска на каждый пиксель).
         // Сверяем параметры кропа: если зона/снимок менялись — пересчитываем.
+        // ВАЖНО: наружу отдаём КЛОН, а не мастер-копию — DrawPanel рисует кроп в using(crop)
+        // и диспозит его после отрисовки; отдавая мастер, мы бы dispose'или кэш (ArgumentException).
         if (_zoneCropCache.TryGetValue(item, out var cached)
             && cached.L == z.CaptLeft && cached.T == z.CaptTop
             && cached.W == z.CaptWidth && cached.H == z.CaptHeight
             && cached.Shape == z.Shape && cached.ImgW == _imgW && cached.ImgH == _imgH)
-            return cached.Bmp;
+            return (Bitmap)cached.Bmp.Clone();
 
         int zx = (int)(z.CaptLeft * _imgW);
         int zy = (int)(z.CaptTop * _imgH);
