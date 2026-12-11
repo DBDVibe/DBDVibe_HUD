@@ -217,11 +217,14 @@ public static class StripRenderer
         {
             float bw = Math.Max(1f, spec.BorderWidth * scale);
             int outset = (int)(spec.BorderOutset * scale);
-            var bRect = new Rectangle(
-                rect.X - outset, rect.Y - outset,
-                rect.Width + outset * 2, rect.Height + outset * 2);
+            // GDI+ PenAlignment.Inset на GraphicsPath даёт перекос: обводка уезжала
+            // вправо/вниз и обрезалась слева/сверху (замер: L=0 R=5 T=0 B=5).
+            // Рисуем обычным пером по пути, сжатому внутрь на полтолщины —
+            // обводка равномерная и целиком остаётся в кадре.
+            float inset = Math.Max(0f, bw / 2f - outset);
+            var bRect = InsetRect(rect, inset);
+            int rInner = Math.Max(0, radius - (int)Math.Ceiling(inset));
             using var pen = new Pen(spec.BorderColor, bw);
-            pen.Alignment = PenAlignment.Inset;
             switch (spec.BorderStyle)
             {
                 case 2: pen.DashStyle = DashStyle.Dash; break;
@@ -229,19 +232,16 @@ public static class StripRenderer
                 case 4:
                 {
                     // Двойная линия — внешняя обводка + внутренняя тонкая.
-                    g.DrawPath(pen, shaped ? ShapePath(spec.Shape, bRect) : RoundedRect(bRect, radius + (int)(bw * 2)));
+                    g.DrawPath(pen, shaped ? ShapePath(spec.Shape, bRect) : RoundedRect(bRect, rInner));
                     using var innerPen = new Pen(spec.BorderColor, Math.Max(1f, bw * 0.5f));
-                    innerPen.Alignment = PenAlignment.Inset;
-                    var inner = new Rectangle(
-                        bRect.X + (int)bw + 2, bRect.Y + (int)bw + 2,
-                        bRect.Width - (int)(bw * 2) - 4, bRect.Height - (int)(bw * 2) - 4);
-                    g.DrawPath(innerPen, shaped ? ShapePath(spec.Shape, inner) : RoundedRect(inner, Math.Max(0, radius - (int)bw - 2)));
+                    var inner = InsetRect(bRect, bw);
+                    g.DrawPath(innerPen, shaped ? ShapePath(spec.Shape, inner) : RoundedRect(inner, Math.Max(0, rInner - (int)bw - 2)));
                     return;
                 }
                 default:
                     break;
             }
-            g.DrawPath(pen, shaped ? ShapePath(spec.Shape, bRect) : RoundedRect(bRect, radius));
+            g.DrawPath(pen, shaped ? ShapePath(spec.Shape, bRect) : RoundedRect(bRect, rInner));
         }
 
         path?.Dispose();
@@ -345,5 +345,16 @@ public static class StripRenderer
         path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
         path.CloseFigure();
         return path;
+    }
+
+    /// <summary>Сжимает прямоугольник внутрь на d px (минимум 1×1) — для равномерной обводки,
+    /// которая целиком остаётся внутри канваса (без перекоса и обрезки по краям).</summary>
+    private static Rectangle InsetRect(Rectangle r, float d)
+    {
+        int di = (int)Math.Ceiling(d);
+        return new Rectangle(
+            r.X + di, r.Y + di,
+            Math.Max(1, r.Width - di * 2),
+            Math.Max(1, r.Height - di * 2));
     }
 }

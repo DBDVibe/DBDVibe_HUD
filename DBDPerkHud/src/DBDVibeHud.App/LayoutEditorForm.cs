@@ -179,7 +179,7 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     private FrameStyle? _copiedFrame;
     // Внутренний «лист»-буфер параметров захвата ручной зоны (X/Y/Ш/В/масштаб).
     // Копирование дополняет список; вставка применяет последний снимок и очищает лист.
-    private readonly List<(float Left, float Top, float Width, float Height, float Scale)> _captClipboard = new();
+    private readonly List<(float Left, float Top, float Width, float Height, float Scale, int OutW, int OutH)> _captClipboard = new();
     private readonly FocusWheel _scaleBox = new();
     private readonly FocusWheel _scaleBoxManual = new();
     private readonly FocusWheel _rowCount = new(); // устаревшее поле «Количество в ряду» (скрыто, оставлено для совместимости)
@@ -1597,6 +1597,56 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     {
         PushUndo();
         int startIdx = L.ManualZones.Count;
+
+        // Шаблон ряда: если в текущей раскладке уже есть ряд фигур (например, профиль 777,
+        // где позиции/размеры выставлены вручную) — новый ряд создаётся с ТОЙ ЖЕ геометрией,
+        // а не по жёстко заданным константам. Если в текущей раскладке ряда нет — пробуем
+        // профиль 777, затем откатываемся на дефолтные координаты.
+        var template = L.ManualZones.Where(z => z.Shape != AreaShape.Rectangle).Take(9).ToList();
+        if (template.Count < 3)
+        {
+            var from777 = LayoutProfiles.Load("777");
+            if (from777 != null)
+                template = from777.ManualZones.Where(z => z.Shape != AreaShape.Rectangle).Take(9).ToList();
+        }
+        if (template.Count >= 3)
+        {
+            foreach (var t in template)
+            {
+                L.ManualZones.Add(new AreaConfig
+                {
+                    Name = string.IsNullOrWhiteSpace(t.Name) ? "Зона" : t.Name,
+                    Shape = t.Shape,
+                    Enabled = true,
+                    ShowOutput = true,
+                    CaptLeft = t.CaptLeft,
+                    CaptTop = t.CaptTop,
+                    CaptWidth = t.CaptWidth,
+                    CaptHeight = t.CaptHeight,
+                    X = t.X,
+                    Y = t.Y,
+                    Scale = t.Scale,
+                    CaptScale = t.CaptScale,
+                    OutW = t.OutW,
+                    OutH = t.OutH,
+                    AnimShow = t.AnimShow,
+                    AnimHide = t.AnimHide,
+                    ShowDurationMs = t.ShowDurationMs,
+                    ShowSpeed = t.ShowSpeed,
+                    HideDurationMs = t.HideDurationMs,
+                    HideSpeed = t.HideSpeed,
+                    SlideFrom = t.SlideFrom,
+                    HideSlideFrom = t.HideSlideFrom,
+                    Frame = t.Frame?.Clone() ?? new FrameStyle(),
+                });
+            }
+            RebuildManualZonesPanel();
+            SelectItem(ManualBase + (L.ManualZones.Count - template.Count));
+            Touch();
+            _canvas.Invalidate();
+            return;
+        }
+
         // Порядок: Круг, Ромб×4, Шестиугольник, Квадрат×3.
         // OutW/OutH — пиксельный размер вывода. КРОП В ПИКСЕЛЯХ КВАДРАТНЫЙ: CaptWidth*imgW == CaptHeight*imgH,
         // иначе фигуры (круг/ромб/гекс/квадрат) искажаются на канвасе и в рантайме.
@@ -2578,7 +2628,9 @@ private void SelectItem(int item)
     /// <summary>Поля колонки «Вывод»: размер панели вывода (OutW/OutH).</summary>
     private void OnOutSizeChanged(bool x)
     {
-        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone or (< ManualBase) or (>= ManualOutBase) || _imgW <= 0 || _imgH <= 0)
+        // Размер вывода меняется и у кропа (ManualBase+i), и у самого вывода (ManualOutBase+i):
+        // раньше вывод исключался (>= ManualOutBase) и поля «Ш/В, px» не применялись.
+        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone or (< ManualBase) || _imgW <= 0 || _imgH <= 0)
             return;
         var a = AreaItem(_selection);
         if (a == null) return;
@@ -2622,7 +2674,7 @@ private void SelectItem(int item)
     /// во внутренний «лист»-буфер. Каждое копирование дополняет список.</summary>
     private void CopyCaptureParams()
     {
-        if (_selection is < ManualBase or >= ManualOutBase)
+        if (_selection < ManualBase)
         {
             _copiedInfo.Text = Loc.T("Выберите кроп ручной зоны (Захват).");
             return;
@@ -2630,7 +2682,7 @@ private void SelectItem(int item)
         var a = AreaItem(_selection);
         if (a == null) return;
         _captClipboard.Add((a.CaptLeft, a.CaptTop, a.CaptWidth, a.CaptHeight,
-            a.CaptScale <= 0 ? 1f : a.CaptScale));
+            a.CaptScale <= 0 ? 1f : a.CaptScale, a.OutW, a.OutH));
         UpdateStatus(Loc.F("Захват скопирован в буфер ({0}).", _captClipboard.Count));
     }
 
@@ -2638,7 +2690,7 @@ private void SelectItem(int item)
     /// Применяет последний снимок и очищает «лист».</summary>
     private void PasteCaptureParams()
     {
-        if (_selection is < ManualBase or >= ManualOutBase)
+        if (_selection < ManualBase)
         {
             _copiedInfo.Text = Loc.T("Выберите кроп ручной зоны (Захват).");
             return;
@@ -2657,12 +2709,16 @@ private void SelectItem(int item)
         a.CaptWidth = Math.Clamp(s.Width, 0.002f, Math.Max(0.002f, 1f - s.Left));
         a.CaptHeight = Math.Clamp(s.Height, 0.002f, Math.Max(0.002f, 1f - s.Top));
         a.CaptScale = s.Scale;
+        a.OutW = s.OutW;
+        a.OutH = s.OutH;
         _captClipboard.Clear(); // после вставки буфер очищается
         _capX.Value = Math.Clamp((int)(a.CaptLeft * _imgW), 0, (int)_capX.Maximum);
         _capY.Value = Math.Clamp((int)(a.CaptTop * _imgH), 0, (int)_capY.Maximum);
         _capW.Value = Math.Clamp((int)(a.CaptWidth * _imgW), 0, (int)_capW.Maximum);
         _capH.Value = Math.Clamp((int)(a.CaptHeight * _imgH), 0, (int)_capH.Maximum);
         _capScaleBox.Value = Math.Clamp((decimal)(a.CaptScale * 100), 50, 300);
+        if (s.OutW > 0) _outW.Value = Math.Clamp(s.OutW, (int)_outW.Minimum, (int)_outW.Maximum);
+        if (s.OutH > 0) _outH.Value = Math.Clamp(s.OutH, (int)_outH.Minimum, (int)_outH.Maximum);
         Touch();
         _canvas.Invalidate();
         UpdateStatus(Loc.T("Параметры захвата вставлены, буфер очищен."));
@@ -4791,7 +4847,11 @@ return;
             bool isRhombus = false;
             if (_selection >= ManualBase)
             {
-                var rz = L.ManualZoneAt(_selection - ManualBase);
+                // Индекс зоны: для вывода (ManualOutBase+i) нельзя брать _selection - ManualBase —
+                // получался неверный/null зона, маркер ромба искался в правом нижнем углу
+                // вместо правой вершины, и ресайз мышкой не срабатывал.
+                int zi = _selection >= ManualOutBase ? _selection - ManualOutBase : _selection - ManualBase;
+                var rz = L.ManualZoneAt(zi);
                 isRhombus = rz != null && rz.Shape == AreaShape.Rhombus;
             }
             var selRect = _selection == SelSurvivorsZone ? ToCanvas(SurvivorsZoneImage())
@@ -5417,7 +5477,9 @@ else if (mi is >= 0 and < 4)
                 : _selection >= ManualOutBase ? ToCanvas(PanelRectImage(_selection))
                 : _selection >= ManualBase ? ToCanvas(ManualZoneImage(_selection - ManualBase))
                 : ToCanvas(PanelRectImage(_selection));
-            if (HandleRect(selRect).Contains(e.Location))
+            bool isRhombusCur = _selection >= ManualBase
+                && L.ManualZoneAt(_selection >= ManualOutBase ? _selection - ManualOutBase : _selection - ManualBase)?.Shape == AreaShape.Rhombus;
+            if (HandleRectFor(selRect, isRhombusCur).Contains(e.Location))
                 want = Cursors.SizeNWSE; // правый нижний угол
             else if (IsInsideSelectionArea(e.Location))
                 want = Cursors.SizeAll; // внутри выбранного объекта — можно двигать

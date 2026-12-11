@@ -29,7 +29,7 @@ public sealed class FrameUi
     // Подложка.
     public readonly CheckBox BackdropEnabled = new() { Text = "", AutoSize = true };
     public readonly Button BackdropColorBtn = SmallButton("", primary: false);
-    public readonly FocusWheel BackdropAlpha = NewWheel(0, 255, 5);
+    public readonly FocusWheel BackdropAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel Padding = NewWheel(0, 200, 1);
     public readonly FocusWheel CornerRadius = NewWheel(0, 300, 1);
 
@@ -38,13 +38,13 @@ public sealed class FrameUi
     public readonly WheelBox BorderStyle = new();
     public readonly FocusWheel BorderWidth = NewWheel(1, 60, 1);
     public readonly Button BorderColorBtn = SmallButton("", primary: false);
-    public readonly FocusWheel BorderAlpha = NewWheel(0, 255, 5);
+    public readonly FocusWheel BorderAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel BorderOutset = NewWheel(0, 200, 1);
 
     // Тень.
     public readonly CheckBox ShadowEnabled = new() { Text = "", AutoSize = true };
     public readonly Button ShadowColorBtn = SmallButton("", primary: false);
-    public readonly FocusWheel ShadowAlpha = NewWheel(0, 255, 5);
+    public readonly FocusWheel ShadowAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel ShadowOffsetX = NewWheel(-300, 300, 1);
     public readonly FocusWheel ShadowOffsetY = NewWheel(-300, 300, 1);
     public readonly FocusWheel ShadowBlur = NewWheel(0, 200, 1);
@@ -96,6 +96,12 @@ public sealed class FrameUi
             OnChanged?.Invoke();
     }
 
+    /// <summary>Альфа 0..255 → проценты 0..100 (255 — полностью непрозрачно).</summary>
+    private static int AlphaToPercent(int a) => Math.Clamp((int)Math.Round(a * 100f / 255f), 0, 100);
+
+    /// <summary>Проценты 0..100 → альфа 0..255.</summary>
+    private static int PercentToAlpha(int p) => Math.Clamp((int)Math.Round(p * 255f / 100f), 0, 255);
+
     /// <summary>Строит секцию (панель) в переданный родительский контейнер. Вызывается один раз.
     /// Параметры раскладываются в 2 столбца (по два поля в ряду), а не единым списком.</summary>
     public void Build()
@@ -108,7 +114,7 @@ public sealed class FrameUi
 
         AddCell(0, FieldRow(Loc.T("Подложка:"), Toggle(BackdropEnabled)));
         AddCell(1, ColorRow(Loc.T("Цвет подложки:"), BackdropColorBtn, BackdropEnabled));
-        AddCell(2, FieldRow(Loc.T("Прозрачность:"), BackdropAlpha));
+        AddCell(2, FieldRow(Loc.T("Непрозрачность, %:"), BackdropAlpha));
         AddCell(3, FieldRow(Loc.T("Отступ:"), Padding));
         AddCell(4, FieldRow(Loc.T("Скругление:"), CornerRadius));
 
@@ -116,12 +122,12 @@ public sealed class FrameUi
         AddCell(6, ColorRow(Loc.T("Цвет обводки:"), BorderColorBtn, BorderEnabled));
         AddCell(7, FieldRow(Loc.T("Стиль:"), BorderStyle));
         AddCell(8, FieldRow(Loc.T("Толщина:"), BorderWidth));
-        AddCell(9, FieldRow(Loc.T("Прозрачность:"), BorderAlpha));
+        AddCell(9, FieldRow(Loc.T("Непрозрачность, %:"), BorderAlpha));
         AddCell(10, FieldRow(Loc.T("Отступ рамки:"), BorderOutset));
 
         AddCell(11, FieldRow(Loc.T("Тень:"), Toggle(ShadowEnabled)));
         AddCell(12, ColorRow(Loc.T("Цвет тени:"), ShadowColorBtn, ShadowEnabled));
-        AddCell(13, FieldRow(Loc.T("Прозрачность:"), ShadowAlpha));
+        AddCell(13, FieldRow(Loc.T("Непрозрачность, %:"), ShadowAlpha));
         AddCell(14, FieldRow(Loc.T("Смещение X:"), ShadowOffsetX));
         AddCell(15, FieldRow(Loc.T("Смещение Y:"), ShadowOffsetY));
         AddCell(16, FieldRow(Loc.T("Размытие:"), ShadowBlur));
@@ -148,7 +154,7 @@ public sealed class FrameUi
         {
             BackdropEnabled.Checked = s.BackdropEnabled;
             BackdropColorBtn.BackColor = s.BackdropColor;
-            BackdropAlpha.Value = s.BackdropAlpha;
+            BackdropAlpha.Value = AlphaToPercent(s.BackdropAlpha);
             Padding.Value = s.Padding;
             CornerRadius.Value = s.CornerRadius;
 
@@ -156,12 +162,12 @@ public sealed class FrameUi
             BorderColorBtn.BackColor = s.BorderColor;
             BorderStyle.SelectedIndex = Math.Clamp(s.BorderStyle, 0, DBDVibeHud.App.BorderStyleKind.Names.Length - 1);
             BorderWidth.Value = Math.Clamp(s.BorderWidth, 1, 60);
-            BorderAlpha.Value = s.BorderAlpha;
+            BorderAlpha.Value = AlphaToPercent(s.BorderAlpha);
             BorderOutset.Value = s.BorderOutset;
 
             ShadowEnabled.Checked = s.ShadowEnabled;
             ShadowColorBtn.BackColor = s.ShadowColor;
-            ShadowAlpha.Value = s.ShadowAlpha;
+            ShadowAlpha.Value = AlphaToPercent(s.ShadowAlpha);
             ShadowOffsetX.Value = s.ShadowOffsetX;
             ShadowOffsetY.Value = s.ShadowOffsetY;
             ShadowBlur.Value = s.ShadowBlur;
@@ -179,7 +185,7 @@ public sealed class FrameUi
     {
         s.BackdropEnabled = BackdropEnabled.Checked;
         s.BackdropColorArgb = BackdropColorBtn.BackColor.ToArgb();
-        s.BackdropAlpha = (int)BackdropAlpha.Value;
+        s.BackdropAlpha = PercentToAlpha((int)BackdropAlpha.Value);
         s.Padding = (int)Padding.Value;
         s.CornerRadius = (int)CornerRadius.Value;
 
@@ -187,12 +193,12 @@ public sealed class FrameUi
         s.BorderColorArgb = BorderColorBtn.BackColor.ToArgb();
         s.BorderStyle = Math.Max(0, BorderStyle.SelectedIndex);
         s.BorderWidth = (int)BorderWidth.Value;
-        s.BorderAlpha = (int)BorderAlpha.Value;
+        s.BorderAlpha = PercentToAlpha((int)BorderAlpha.Value);
         s.BorderOutset = (int)BorderOutset.Value;
 
         s.ShadowEnabled = ShadowEnabled.Checked;
         s.ShadowColorArgb = ShadowColorBtn.BackColor.ToArgb();
-        s.ShadowAlpha = (int)ShadowAlpha.Value;
+        s.ShadowAlpha = PercentToAlpha((int)ShadowAlpha.Value);
         s.ShadowOffsetX = (int)ShadowOffsetX.Value;
         s.ShadowOffsetY = (int)ShadowOffsetY.Value;
         s.ShadowBlur = (int)ShadowBlur.Value;
