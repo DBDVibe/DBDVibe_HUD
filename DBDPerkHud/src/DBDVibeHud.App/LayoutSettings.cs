@@ -284,6 +284,9 @@ public sealed class LayoutSettings
     /// <summary>Ручные зоны (при ZoneMode=1): каждая — свой кроп, имя, настройки вида/вывода.</summary>
     public List<AreaConfig> ManualZones { get; set; } = new();
 
+    /// <summary>Одноразовая миграция выполнена: навязанная белая обводка снята с ручных зон.</summary>
+    public bool FrameForcedBorderCleared { get; set; }
+
     /// <summary>Нормализует Frame у MapZone и SurvivorsFrame.</summary>
     private void NormalizeFrames()
     {
@@ -481,6 +484,26 @@ public sealed class LayoutSettings
 
         }
 
+        // Одноразово снимаем белую обводку, которую раньше принудительно включали всем
+        // ручным зонам (ровно дефолтный стиль: белая, сплошная, 2px, alpha 180).
+        // Явно настроенные пользователем рамки (другой цвет/толщина/стиль) не трогаем.
+        if (!FrameForcedBorderCleared)
+        {
+            foreach (var z in ManualZones)
+            {
+                var f = z.Frame ??= new FrameStyle();
+                if (f.BorderEnabled
+                    && f.BorderStyle == BorderStyleKind.Solid
+                    && f.BorderWidth == 2
+                    && f.BorderColorArgb == unchecked((int)0xFFFFFFFF)
+                    && f.BorderAlpha == 180
+                    && f.BorderOutset == 0
+                    && !f.ShadowEnabled)
+                    f.BorderEnabled = false;
+            }
+            FrameForcedBorderCleared = true;
+        }
+
         NormalizeFrames();
     }
 
@@ -494,6 +517,7 @@ public sealed class LayoutSettings
         Opacity = Opacity, ShowDurationMs = ShowDurationMs,
         ShowRepeats = ShowRepeats,
         ZoneMode = ZoneMode,
+        FrameForcedBorderCleared = FrameForcedBorderCleared,
         ManualZones = ManualZones?.Select(z => z.Clone()).ToList() ?? new List<AreaConfig>(),
         KillerOffering = KillerOffering.Clone(),
         MyOffering = MyOffering.Clone(),

@@ -1579,8 +1579,9 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
             Scale = 1f,
             AnimShow = AnimKind.Slide,
             AnimHide = AnimKind.Fade,
-            // Обводка включена по умолчанию, чтобы рамка была видна сразу (у вывода).
-            Frame = new FrameStyle { BackdropEnabled = true, BorderEnabled = true, BorderWidth = 2, BorderAlpha = 180 },
+            // Рамка по умолчанию ВЫКЛЮЧЕНА: у зоны уже есть обычный контур,
+            // лишняя белая обводка не нужна; включается в блоке «Рамка».
+            Frame = new FrameStyle { BackdropEnabled = true },
         };
         L.ManualZones.Add(z);
         RebuildManualZonesPanel();
@@ -1640,8 +1641,9 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
                 OutH = outH,
                 AnimShow = AnimKind.Slide,
                 AnimHide = AnimKind.Fade,
-                // Обводка включена по умолчанию, чтобы у фигурного вывода была рамка по контуру.
-                Frame = new FrameStyle { BackdropEnabled = true, BorderEnabled = true, BorderWidth = 2, BorderAlpha = 180 },
+                // Рамка по умолчанию ВЫКЛЮЧЕНА (как и у обычной новой зоны):
+                // включается пользователем в блоке «Рамка».
+                Frame = new FrameStyle { BackdropEnabled = true },
             };
             L.ManualZones.Add(z);
         }
