@@ -179,7 +179,8 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
     private FrameStyle? _copiedFrame;
     // Внутренний «лист»-буфер параметров захвата ручной зоны (X/Y/Ш/В/масштаб).
     // Копирование дополняет список; вставка применяет последний снимок и очищает лист.
-    private readonly List<(float Left, float Top, float Width, float Height, float Scale, int OutW, int OutH)> _captClipboard = new();
+    private readonly List<(float Left, float Top, float Width, float Height, float Scale)> _capClipboard = new();
+    private readonly List<(float X, float Y, float Scale, int OutW, int OutH)> _outClipboard = new();
     private readonly FocusWheel _scaleBox = new();
     private readonly FocusWheel _scaleBoxManual = new();
     private readonly FocusWheel _rowCount = new(); // устаревшее поле «Количество в ряду» (скрыто, оставлено для совместимости)
@@ -651,13 +652,31 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         capPaste.Width = 22;
         capPaste.Height = 22;
         capPaste.Margin = new Padding(0, 2, 0, 0);
-        _tooltip.SetToolTip(capPaste, Loc.T("Вставить параметры захвата из буфера (буфер очистится)"));
+        _tooltip.SetToolTip(capPaste, Loc.T("Вставить параметры захвата из буфера"));
         capPaste.Click += (_, _) => PasteCaptureParams();
         capTitleRow.Controls.Add(_capTitleLabel);
         capTitleRow.Controls.Add(capCopy);
         capTitleRow.Controls.Add(capPaste);
         _detailsGrid.Controls.Add(capTitleRow, 0, 0);
-        _detailsGrid.Controls.Add(_outTitleLabel, 1, 0);
+        // Колонка «Вывод»: свои копировать/вставить (позиция, масштаб, размер)
+        // отдельно от параметров захвата.
+        var outTitleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        var outCopy = SmallSquareBtn("⧉", theme: true);
+        outCopy.Width = 22;
+        outCopy.Height = 22;
+        outCopy.Margin = new Padding(4, 2, 2, 0);
+        _tooltip.SetToolTip(outCopy, Loc.T("Копировать параметры вывода (позиция, масштаб, ширина, высота)"));
+        outCopy.Click += (_, _) => CopyOutputParams();
+        var outPaste = SmallSquareBtn("📋", theme: true);
+        outPaste.Width = 22;
+        outPaste.Height = 22;
+        outPaste.Margin = new Padding(0, 2, 0, 0);
+        _tooltip.SetToolTip(outPaste, Loc.T("Вставить параметры вывода из буфера"));
+        outPaste.Click += (_, _) => PasteOutputParams();
+        outTitleRow.Controls.Add(_outTitleLabel);
+        outTitleRow.Controls.Add(outCopy);
+        outTitleRow.Controls.Add(outPaste);
+        _detailsGrid.Controls.Add(outTitleRow, 1, 0);
         _detailsGrid.Controls.Add(FieldRow(Loc.T("X:"), _capX, 268), 0, 1);
         _detailsGrid.Controls.Add(FieldRow(Loc.T("X:"), _outX, 268), 1, 1);
         _detailsGrid.Controls.Add(FieldRow(Loc.T("Y:"), _capY, 268), 0, 2);
@@ -2198,7 +2217,7 @@ private void SelectItem(int item)
         if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
-            a.X = c.X; a.Y = c.Y;
+            // Позицию цели не трогаем: «Вставить» переносит настройки, а не место.
             a.Scale = c.Scale; a.OutW = c.OutW; a.OutH = c.OutH;
             if (_selection >= ManualBase)
                 a.CaptScale = c.CaptScale;
@@ -2212,7 +2231,7 @@ private void SelectItem(int item)
         else
         {
             var p = L.Panels[_selection];
-            p.X = c.X; p.Y = c.Y;
+            // Позицию цели не трогаем: «Вставить» переносит настройки, а не место.
             p.Scale = c.Scale; p.OutW = c.OutW; p.OutH = c.OutH;
             p.AnimShow = c.AnimShow; p.AnimHide = c.AnimHide;
             p.ShowDurationMs = c.ShowDurationMs; p.ShowSpeed = c.ShowSpeed;
@@ -2743,57 +2762,141 @@ private void SelectItem(int item)
     }
 
     /// <summary>Копирует параметры захвата (X, Y, ширина, высота, масштаб) выбранной ручной зоны
-    /// во внутренний «лист»-буфер. Каждое копирование дополняет список.</summary>
+    /// во внутренний буфер. Копировать можно и с кропа, и с вывода — зона одна.</summary>
     private void CopyCaptureParams()
     {
         if (_selection < ManualBase)
         {
-            _copiedInfo.Text = Loc.T("Выберите кроп ручной зоны (Захват).");
+            _copiedInfo.Text = Loc.T("Выберите кроп или вывод ручной зоны.");
             return;
         }
         var a = AreaItem(_selection);
         if (a == null) return;
-        _captClipboard.Add((a.CaptLeft, a.CaptTop, a.CaptWidth, a.CaptHeight,
-            a.CaptScale <= 0 ? 1f : a.CaptScale, a.OutW, a.OutH));
-        UpdateStatus(Loc.F("Захват скопирован в буфер ({0}).", _captClipboard.Count));
+        _capClipboard.Add((a.CaptLeft, a.CaptTop, a.CaptWidth, a.CaptHeight,
+            a.CaptScale <= 0 ? 1f : a.CaptScale));
+        UpdateStatus(Loc.F("Захват скопирован в буфер ({0}).", _capClipboard.Count));
     }
 
     /// <summary>Вставляет параметры захвата из буфера в выбранную ручную зону (кроп).
-    /// Применяет последний снимок и очищает «лист».</summary>
+    /// Буфер не очищается — можно вставить в несколько зон подряд.</summary>
     private void PasteCaptureParams()
     {
         if (_selection < ManualBase)
         {
-            _copiedInfo.Text = Loc.T("Выберите кроп ручной зоны (Захват).");
+            _copiedInfo.Text = Loc.T("Выберите кроп или вывод ручной зоны.");
             return;
         }
-        if (_captClipboard.Count == 0)
+        if (_capClipboard.Count == 0)
         {
             _copiedInfo.Text = Loc.T("Буфер захвата пуст.");
             return;
         }
         var a = AreaItem(_selection);
         if (a == null) return;
-        var s = _captClipboard[^1]; // последний скопированный снимок
+        var s = _capClipboard[^1];
         PushUndo();
         a.CaptLeft = Math.Clamp(s.Left, 0f, Math.Max(0f, 1f - s.Width));
         a.CaptTop = Math.Clamp(s.Top, 0f, Math.Max(0f, 1f - s.Height));
         a.CaptWidth = Math.Clamp(s.Width, 0.002f, Math.Max(0.002f, 1f - s.Left));
         a.CaptHeight = Math.Clamp(s.Height, 0.002f, Math.Max(0.002f, 1f - s.Top));
         a.CaptScale = s.Scale;
-        a.OutW = s.OutW;
-        a.OutH = s.OutH;
-        _captClipboard.Clear(); // после вставки буфер очищается
-        _capX.Value = Math.Clamp((int)(a.CaptLeft * _imgW), 0, (int)_capX.Maximum);
-        _capY.Value = Math.Clamp((int)(a.CaptTop * _imgH), 0, (int)_capY.Maximum);
-        _capW.Value = Math.Clamp((int)(a.CaptWidth * _imgW), 0, (int)_capW.Maximum);
-        _capH.Value = Math.Clamp((int)(a.CaptHeight * _imgH), 0, (int)_capH.Maximum);
-        _capScaleBox.Value = Math.Clamp((decimal)(a.CaptScale * 100), 50, 300);
-        if (s.OutW > 0) _outW.Value = Math.Clamp(s.OutW, (int)_outW.Minimum, (int)_outW.Maximum);
-        if (s.OutH > 0) _outH.Value = Math.Clamp(s.OutH, (int)_outH.Minimum, (int)_outH.Maximum);
+        SyncDetailFields();
         Touch();
         _canvas.Invalidate();
-        UpdateStatus(Loc.T("Параметры захвата вставлены, буфер очищен."));
+        UpdateStatus(Loc.T("Параметры захвата вставлены."));
+    }
+
+    /// <summary>Копирует параметры вывода (позиция, масштаб, размер) выбранной ручной зоны.</summary>
+    private void CopyOutputParams()
+    {
+        if (_selection < ManualBase)
+        {
+            _copiedInfo.Text = Loc.T("Выберите кроп или вывод ручной зоны.");
+            return;
+        }
+        var a = AreaItem(_selection);
+        if (a == null) return;
+        _outClipboard.Add((a.X, a.Y, a.Scale <= 0 ? 1f : a.Scale, a.OutW, a.OutH));
+        UpdateStatus(Loc.F("Вывод скопирован в буфер ({0}).", _outClipboard.Count));
+    }
+
+    /// <summary>Вставляет параметры вывода из буфера в выбранную ручную зону.
+    /// Буфер не очищается — можно вставить в несколько зон подряд.</summary>
+    private void PasteOutputParams()
+    {
+        if (_selection < ManualBase)
+        {
+            _copiedInfo.Text = Loc.T("Выберите кроп или вывод ручной зоны.");
+            return;
+        }
+        if (_outClipboard.Count == 0)
+        {
+            _copiedInfo.Text = Loc.T("Буфер вывода пуст.");
+            return;
+        }
+        var a = AreaItem(_selection);
+        if (a == null) return;
+        var s = _outClipboard[^1];
+        PushUndo();
+        a.X = Math.Clamp(s.X, 0f, 1f);
+        a.Y = Math.Clamp(s.Y, 0f, 1f);
+        a.Scale = Math.Clamp(s.Scale <= 0 ? 1f : s.Scale, 0.5f, 3f);
+        a.OutW = Math.Clamp(s.OutW, 0, 4000);
+        a.OutH = Math.Clamp(s.OutH, 0, 4000);
+        SyncDetailFields();
+        Touch();
+        _canvas.Invalidate();
+        UpdateStatus(Loc.T("Параметры вывода вставлены."));
+    }
+
+    /// <summary>Подтягивает поля «Захват/Вывод/Позиция» к текущей модели: после перетаскивания,
+    /// ресайза, вставки значения видны сразу. Поле в фокусе не трогаем, чтобы не мешать вводу.</summary>
+    private void SyncDetailFields()
+    {
+        if (_imgW <= 0 || _imgH <= 0 || _selection == SelNone)
+            return;
+        if (_selection >= ManualBase)
+        {
+            var a = AreaItem(_selection);
+            if (a == null) return;
+            _sync = true;
+            try
+            {
+                if (!_capX.Focused) _capX.Value = Math.Clamp((int)(a.CaptLeft * _imgW), 0, (int)_capX.Maximum);
+                if (!_capY.Focused) _capY.Value = Math.Clamp((int)(a.CaptTop * _imgH), 0, (int)_capY.Maximum);
+                if (!_capW.Focused) _capW.Value = Math.Clamp((int)(a.CaptWidth * _imgW), 0, (int)_capW.Maximum);
+                if (!_capH.Focused) _capH.Value = Math.Clamp((int)(a.CaptHeight * _imgH), 0, (int)_capH.Maximum);
+                if (!_capScaleBox.Focused)
+                    _capScaleBox.Value = Math.Clamp((decimal)((a.CaptScale <= 0 ? 1f : a.CaptScale) * 100), 50, 300);
+                if (!_outX.Focused) _outX.Value = Math.Clamp((int)(a.X * _imgW), 0, (int)_outX.Maximum);
+                if (!_outY.Focused) _outY.Value = Math.Clamp((int)(a.Y * _imgH), 0, (int)_outY.Maximum);
+                if (!_outW.Focused) _outW.Value = Math.Clamp(a.OutW > 0 ? a.OutW : (int)(a.CaptWidth * _imgW), 1, 4000);
+                if (!_outH.Focused) _outH.Value = Math.Clamp(a.OutH > 0 ? a.OutH : (int)(a.CaptHeight * _imgH), 1, 4000);
+                if (!_scaleBoxManual.Focused)
+                    _scaleBoxManual.Value = Math.Clamp((decimal)((a.Scale <= 0 ? 1f : a.Scale) * 100), 50, 300);
+            }
+            finally
+            {
+                _sync = false;
+            }
+        }
+        else if (_selection is >= 0 and < 4)
+        {
+            var p = L.Panels[_selection];
+            _sync = true;
+            try
+            {
+                if (!_posX.Focused) _posX.Value = Math.Clamp((int)(p.X * _imgW), 0, (int)_posX.Maximum);
+                if (!_posY.Focused) _posY.Value = Math.Clamp((int)(p.Y * _imgH), 0, (int)_posY.Maximum);
+                if (!_scaleBox.Focused)
+                    _scaleBox.Value = Math.Clamp((decimal)((p.Scale <= 0 ? 1f : p.Scale) * 100), 50, 300);
+            }
+            finally
+            {
+                _sync = false;
+            }
+            UpdateSizeFields();
+        }
     }
 
     /// <summary>Меняет форму выбранной зоны (ромб/круг/шестиугольник/квадрат/прямоугольник).</summary>
@@ -3579,6 +3682,8 @@ private void SelectItem(int item)
         {
             PushUndo();
         }
+        // Поля должны показывать актуальные значения сразу после перетаскивания/ресайза.
+        SyncDetailFields();
     }
 
     /// <summary>Сохраняет текущее состояние раскладки в стек Undo (с ограничением истории).</summary>
@@ -4402,15 +4507,17 @@ private void SelectItem(int item)
     private void DrawPanel(Graphics g, int item)
     {
         bool area = item is SelKiller or SelMy or SelMap or >= ManualBase;
-        bool hidden = area
-            ? !AreaItem(item).Enabled
-            : L.Panels[item].Hidden;
-        // Для ручных зон вывод можно скрыть отдельно от захвата (ShowOutput).
+        bool hidden;
         if (item >= ManualBase)
         {
-            var zz = L.ManualZoneAt(item >= ManualOutBase ? item - ManualOutBase : item - ManualBase);
-            if (zz != null && !zz.ShowOutput)
-                hidden = true;
+            var zz0 = L.ManualZoneAt(item >= ManualOutBase ? item - ManualOutBase : item - ManualBase);
+            // Кроп зависит только от «Захвата», вывод — только от «Вывода»:
+            // выключение захвата больше не прячет область вывода на канвасе.
+            hidden = item >= ManualOutBase ? !(zz0?.ShowOutput ?? false) : !(zz0?.Enabled ?? false);
+        }
+        else
+        {
+            hidden = area ? !AreaItem(item).Enabled : L.Panels[item].Hidden;
         }
         string name = item == SelKiller ? "Подношение киллера"
             : item == SelMy ? "Ваше подношение"

@@ -687,7 +687,8 @@ public partial class MainForm : Form
             for (int i = 0; i < zones.Count; i++)
             {
                 var z = zones[i];
-                if (!z.Enabled || z.CaptWidth <= 0.001f || z.CaptHeight <= 0.001f)
+                // «Захват» — читать кроп; «Вывод» — показывать панель в оверлее.
+                if (!z.Enabled || !z.ShowOutput || z.CaptWidth <= 0.001f || z.CaptHeight <= 0.001f)
                     continue;
                 int zx = (int)(z.CaptLeft * w);
                 int zy = (int)(z.CaptTop * h);
