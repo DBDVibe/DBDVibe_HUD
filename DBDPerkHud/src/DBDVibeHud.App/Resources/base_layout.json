@@ -221,7 +221,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -641,7 +641,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -725,7 +725,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -809,7 +809,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -893,7 +893,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -977,7 +977,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -1397,7 +1397,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -1481,7 +1481,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -1565,7 +1565,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -1649,7 +1649,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -1733,7 +1733,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -2153,7 +2153,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -2237,7 +2237,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -2321,7 +2321,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
@@ -2405,7 +2405,7 @@
                             "SlideFrom":  "top",
                             "HideSlideFrom":  "top",
                             "Frame":  {
-                                          "BackdropEnabled":  true,
+                                          "BackdropEnabled":  false,
                                           "BackdropColorArgb":  -16251382,
                                           "BackdropAlpha":  150,
                                           "Padding":  6,
