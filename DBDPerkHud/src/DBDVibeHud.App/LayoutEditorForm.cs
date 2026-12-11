@@ -514,6 +514,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _scaleBox.ForeColor = Theme.Text;
         _scaleBox.ValueChanged += (_, _) => OnScaleChanged();
         _scaleBox.ValueChanged += (_, _) => ApplyDetails();
+        _scaleBox.DeltaCommit += d => OnScaleDelta(d);
+        _scaleBox.Leave += (_, _) => ResetUndoOnce();
 
         _scaleBoxManual.Minimum = 50;
         _scaleBoxManual.Maximum = 300;
@@ -523,6 +525,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _scaleBoxManual.ForeColor = Theme.Text;
         _scaleBoxManual.ValueChanged += (_, _) => OnScaleChanged();
         _scaleBoxManual.ValueChanged += (_, _) => ApplyDetails();
+        _scaleBoxManual.DeltaCommit += d => OnScaleDelta(d);
+        _scaleBoxManual.Leave += (_, _) => ResetUndoOnce();
 
         _capScaleBox.Minimum = 50;
         _capScaleBox.Maximum = 300;
@@ -546,6 +550,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _sizeW.BackColor = Theme.InputBg;
         _sizeW.ForeColor = Theme.Text;
         _sizeW.ValueChanged += (_, _) => OnSizeChanged();
+        _sizeW.DeltaCommit += d => OnSizeDelta(true, d);
+        _sizeW.Leave += (_, _) => ResetUndoOnce();
 
         _sizeH.Minimum = 1;
         _sizeH.Maximum = 4000;
@@ -553,6 +559,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _sizeH.BackColor = Theme.InputBg;
         _sizeH.ForeColor = Theme.Text;
         _sizeH.ValueChanged += (_, _) => OnSizeChanged();
+        _sizeH.DeltaCommit += d => OnSizeDelta(false, d);
+        _sizeH.Leave += (_, _) => ResetUndoOnce();
 
         foreach (var num in new[] { _posX, _posY })
         {
@@ -564,6 +572,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         }
         _posX.ValueChanged += (_, _) => OnPosChanged(x: true);
         _posY.ValueChanged += (_, _) => OnPosChanged(x: false);
+        _posX.DeltaCommit += d => OnPosDelta(true, false, d);
+        _posY.DeltaCommit += d => OnPosDelta(false, false, d);
+        _posX.Leave += (_, _) => ResetUndoOnce();
+        _posY.Leave += (_, _) => ResetUndoOnce();
 
         foreach (var num in new[] { _capX, _capY, _capW, _capH, _outX, _outY, _outW, _outH })
         {
@@ -581,6 +593,16 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _outY.ValueChanged += (_, _) => OnPosChanged(x: false, useOut: true);
         _outW.ValueChanged += (_, _) => OnOutSizeChanged(x: true);
         _outH.ValueChanged += (_, _) => OnOutSizeChanged(x: false);
+        _capX.DeltaCommit += d => OnCaptPosDelta(true, d);
+        _capY.DeltaCommit += d => OnCaptPosDelta(false, d);
+        _capW.DeltaCommit += d => OnCaptSizeDelta(true, d);
+        _capH.DeltaCommit += d => OnCaptSizeDelta(false, d);
+        _outX.DeltaCommit += d => OnPosDelta(true, true, d);
+        _outY.DeltaCommit += d => OnPosDelta(false, true, d);
+        _outW.DeltaCommit += d => OnOutSizeDelta(true, d);
+        _outH.DeltaCommit += d => OnOutSizeDelta(false, d);
+        foreach (var num in new[] { _capX, _capY, _capW, _capH, _outX, _outY, _outW, _outH })
+            num.Leave += (_, _) => ResetUndoOnce();
 
         foreach (var num in new[] { _showDur, _hideDur })
         {
@@ -1682,8 +1704,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             AnimShow = AnimKind.Slide,
             AnimHide = AnimKind.Fade,
             // Рамка по умолчанию ВЫКЛЮЧЕНА: у зоны уже есть обычный контур,
-            // лишняя белая обводка не нужна; включается в блоке «Рамка».
-            Frame = new FrameStyle { BackdropEnabled = true },
+            // лишняя белая обводка не нужна; подложка у новых зон тоже выключена.
+            Frame = new FrameStyle { BackdropEnabled = false },
         };
         L.ManualZones.Add(z);
         RebuildManualZonesPanel();
@@ -1803,9 +1825,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 OutH = outH,
                 AnimShow = AnimKind.Slide,
                 AnimHide = AnimKind.Fade,
-                // Рамка по умолчанию ВЫКЛЮЧЕНА (как и у обычной новой зоны):
-                // включается пользователем в блоке «Рамка».
-                Frame = new FrameStyle { BackdropEnabled = true },
+               // Рамка по умолчанию ВЫКЛЮЧЕНА (как и у обычной новой зоны);
+               // подложка у новых зон тоже выключена.
+               Frame = new FrameStyle { BackdropEnabled = false },
             };
             L.ManualZones.Add(z);
         }
@@ -1956,8 +1978,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
     // ------------------------------------------------------------------ выбор и детали
 
-private void SelectItem(int item)
+    private void SelectItem(int item)
     {
+        ResetUndoOnce();
         // Подтверждаем незавершённый ввод в числовых полях: иначе при переключении
         // выбора введённое значение теряется/заменяется данными из модели.
         foreach (var num in new[] { _scaleBox, _posX, _posY, _showDur, _showSpd,
@@ -2370,10 +2393,30 @@ private void SelectItem(int item)
     /// <summary>Применяет значения секции «Рамка» к текущему объекту.</summary>
     private void ApplyFrameDetails()
     {
-        var f = FrameOf();
-        if (f == null)
+        var selected = SelectedObjects();
+        if (selected.Count == 0)
             return;
-        _frameUi.Apply(f);
+        PushUndoOnce(_frameUi.Root);
+        _sync = true;
+        try
+        {
+            foreach (var o in selected)
+            {
+                FrameStyle? fr = o switch
+                {
+                    PanelConfig p => p.Frame,
+                    AreaConfig a => a.Frame,
+                    _ => null,
+                };
+                if (fr != null)
+                    _frameUi.Apply(fr);
+            }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
         Touch();
         _canvas.Invalidate();
     }
@@ -2639,6 +2682,7 @@ private void SelectItem(int item)
     {
         if (_sync || _selection == SelNone || _selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
             return;
+        PushUndoOnce(_animShow);
 
         int animShow = Math.Max(0, _animShow.SelectedIndex);
         int animHide = Math.Max(0, _animHide.SelectedIndex);
@@ -2657,39 +2701,49 @@ private void SelectItem(int item)
         int hideDur = (int)_hideDur.Value;
         int hideSpd = (int)_hideSpd.Value;
 
-        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
+        _sync = true;
+        try
         {
-            var a = AreaItem(_selection);
-            a.AnimShow = animShow;
-            a.AnimHide = animHide;
-            a.SlideFrom = slide;
-            a.HideSlideFrom = hideSlide;
-            a.Scale = scale;
-            if (_selection >= ManualBase)
-                a.CaptScale = captScale;
-            a.ShowDurationMs = showDur;
-            a.ShowSpeed = showSpd;
-            a.HideDurationMs = hideDur;
-            a.HideSpeed = hideSpd;
-            a.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
-            a.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
-            if (a.Shape != AreaShape.Rectangle)
-                a.RowCount = Math.Clamp((int)_rowCount.Value, 1, 16);
+            foreach (var o in SelectedObjects())
+            {
+                if (o is AreaConfig a)
+                {
+                    a.AnimShow = animShow;
+                    a.AnimHide = animHide;
+                    a.SlideFrom = slide;
+                    a.HideSlideFrom = hideSlide;
+                    a.Scale = scale;
+                    if (_selection >= ManualBase)
+                        a.CaptScale = captScale;
+                    a.ShowDurationMs = showDur;
+                    a.ShowSpeed = showSpd;
+                    a.HideDurationMs = hideDur;
+                    a.HideSpeed = hideSpd;
+                    a.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
+                    a.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
+                    if (a.Shape != AreaShape.Rectangle)
+                        a.RowCount = Math.Clamp((int)_rowCount.Value, 1, 16);
+                }
+                else if (o is PanelConfig p)
+                {
+                    p.AnimShow = animShow;
+                    p.AnimHide = animHide;
+                    p.SlideFrom = slide;
+                    p.HideSlideFrom = hideSlide;
+                    p.Scale = scale;
+                    p.ShowDurationMs = showDur;
+                    p.ShowSpeed = showSpd;
+                    p.HideDurationMs = hideDur;
+                    p.HideSpeed = hideSpd;
+                    p.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
+                    p.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
+                }
+            }
+            SyncDetailFields();
         }
-        else
+        finally
         {
-            var p = L.Panels[_selection];
-            p.AnimShow = animShow;
-            p.AnimHide = animHide;
-            p.SlideFrom = slide;
-            p.HideSlideFrom = hideSlide;
-            p.Scale = scale;
-            p.ShowDurationMs = showDur;
-            p.ShowSpeed = showSpd;
-            p.HideDurationMs = hideDur;
-            p.HideSpeed = hideSpd;
-            p.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
-            p.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
+            _sync = false;
         }
         UpdateSizeFields();
         Touch();
@@ -2710,56 +2764,103 @@ private void SelectItem(int item)
     /// <summary>Поле «Масштаб»: у зон с заданными OutW/OutH масштаб игнорировался
     /// (размер вывода шёл от пикселей). Сбрасываем пиксельный размер, чтобы масштаб работал,
     /// и сразу перерисовываем канвас.</summary>
+    /// <summary>Дельта масштаба (+10/-10 %): пропорционально меняет размер вывода у всех выделенных.</summary>
+    private void OnScaleDelta(decimal delta)
+    {
+        if (_sync) return;
+        var field = _selection >= ManualBase ? _scaleBoxManual : _scaleBox;
+        PushUndoOnce(field);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+            {
+                if (o is AreaConfig a)
+                {
+                    float prev = a.Scale <= 0 ? 1f : a.Scale;
+                    float next = Math.Clamp(prev + (float)delta / 100f, 0.5f, 3f);
+                    if (a.OutW > 0 && a.OutH > 0 && Math.Abs(next - prev) > 1e-4f)
+                    {
+                        float k = next / prev;
+                        a.OutW = Math.Clamp((int)Math.Round(a.OutW * k), 1, 4000);
+                        a.OutH = Math.Clamp((int)Math.Round(a.OutH * k), 1, 4000);
+                    }
+                    a.Scale = next;
+                }
+                else if (o is PanelConfig p)
+                {
+                    float prev = p.Scale <= 0 ? 1f : p.Scale;
+                    float next = Math.Clamp(prev + (float)delta / 100f, 0.5f, 3f);
+                    if (p.OutW > 0 && p.OutH > 0 && Math.Abs(next - prev) > 1e-4f)
+                    {
+                        float k = next / prev;
+                        p.OutW = Math.Clamp((int)Math.Round(p.OutW * k), 1, 4000);
+                        p.OutH = Math.Clamp((int)Math.Round(p.OutH * k), 1, 4000);
+                    }
+                    p.Scale = next;
+                }
+            }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
+        UpdateSizeFields();
+        Touch();
+        _canvas.Invalidate();
+    }
+
     private void OnScaleChanged()
     {
         if (_sync || _selection == SelNone || _imgW <= 0 || _imgH <= 0)
             return;
-        float scale = Math.Clamp((float)(_selection >= ManualBase ? _scaleBoxManual.Value : _scaleBox.Value) / 100f, 0.5f, 3f);
+        var field = _selection >= ManualBase ? _scaleBoxManual : _scaleBox;
+        PushUndoOnce(field);
+        float scale = Math.Clamp((float)field.Value / 100f, 0.5f, 3f);
 
-        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
+        _sync = true;
+        try
         {
-            var a = AreaItem(_selection);
-            float prev = a.Scale <= 0 ? 1f : a.Scale;
-            // Масштабируем ТЕКУЩИЙ размер вывода пропорционально, а не сбрасываем его:
-            // иначе при смене масштаба размер прыгал к размеру захвата (странные числа).
-            if (a.OutW > 0 && a.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+            foreach (var o in SelectedObjects())
             {
-                float k = scale / prev;
-                a.OutW = Math.Clamp((int)Math.Round(a.OutW * k), 1, 4000);
-                a.OutH = Math.Clamp((int)Math.Round(a.OutH * k), 1, 4000);
+                if (o is AreaConfig a)
+                {
+                    float prev = a.Scale <= 0 ? 1f : a.Scale;
+                    // Масштабируем ТЕКУЩИЙ размер вывода пропорционально, а не сбрасываем его:
+                    // иначе при смене масштаба размер прыгал к размеру захвата (странные числа).
+                    if (a.OutW > 0 && a.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+                    {
+                        float k = scale / prev;
+                        a.OutW = Math.Clamp((int)Math.Round(a.OutW * k), 1, 4000);
+                        a.OutH = Math.Clamp((int)Math.Round(a.OutH * k), 1, 4000);
+                    }
+                    a.Scale = scale;
+                }
+                else if (o is PanelConfig p)
+                {
+                    float prev = p.Scale <= 0 ? 1f : p.Scale;
+                    if (p.OutW > 0 && p.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+                    {
+                        float k = scale / prev;
+                        p.OutW = Math.Clamp((int)Math.Round(p.OutW * k), 1, 4000);
+                        p.OutH = Math.Clamp((int)Math.Round(p.OutH * k), 1, 4000);
+                    }
+                    p.Scale = scale;
+                }
             }
-            a.Scale = scale;
-        }
-        else if (_selection is >= 0 and < 4)
-        {
-            var p = L.Panels[_selection];
-            float prev = p.Scale <= 0 ? 1f : p.Scale;
-            if (p.OutW > 0 && p.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
-            {
-                float k = scale / prev;
-                p.OutW = Math.Clamp((int)Math.Round(p.OutW * k), 1, 4000);
-                p.OutH = Math.Clamp((int)Math.Round(p.OutH * k), 1, 4000);
-            }
-            p.Scale = scale;
-        }
-        else
-        {
-            return;
-        }
 
-        if (_selection >= ManualBase)
-        {
-            var a = AreaItem(_selection);
-            _sync = true;
-            try
+            if (_selection >= ManualBase)
             {
+                var a = AreaItem(_selection);
                 _outW.Value = Math.Clamp(a.OutW > 0 ? a.OutW : (int)(a.CaptWidth * _imgW), 1, 4000);
                 _outH.Value = Math.Clamp(a.OutH > 0 ? a.OutH : (int)(a.CaptHeight * _imgH), 1, 4000);
             }
-            finally
-            {
-                _sync = false;
-            }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
         }
 
         UpdateSizeFields();
@@ -2769,29 +2870,66 @@ private void SelectItem(int item)
 
     private void OnPosChanged(bool x, bool useOut = false)
     {
-        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone || _imgW <= 0 || _imgH <= 0)
-            return;
-        if (useOut && _selection < ManualBase)
-            return;
-        if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
+        if (_sync || _imgW <= 0 || _imgH <= 0) return;
+        if (_selection == SelNone || _selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone) return;
+        if (useOut && _selection < ManualBase) return;
+        var field = useOut ? (x ? _outX : _outY) : (x ? _posX : _posY);
+        PushUndoOnce(field);
+        float v = Math.Clamp((float)field.Value / (x ? _imgW : _imgH), 0f, 1f);
+        _sync = true;
+        try
         {
-            var a = AreaItem(_selection);
-            if (useOut)
+            foreach (var o in SelectedObjects())
             {
-                if (x) a.X = Math.Clamp((float)_outX.Value / _imgW, 0f, 1f);
-                else a.Y = Math.Clamp((float)_outY.Value / _imgH, 0f, 1f);
+                switch (o)
+                {
+                    case PanelConfig p when !useOut:
+                        if (x) p.X = v; else p.Y = v;
+                        break;
+                    case AreaConfig a:
+                        if (x) a.X = v; else a.Y = v;
+                        break;
+                }
             }
-            else
-            {
-                if (x) a.X = Math.Clamp((float)_posX.Value / _imgW, 0f, 1f);
-                else a.Y = Math.Clamp((float)_posY.Value / _imgH, 0f, 1f);
-            }
+            SyncDetailFields();
         }
-        else
+        finally
         {
-            var p = L.Panels[_selection];
-            if (x) p.X = Math.Clamp((float)_posX.Value / _imgW, 0f, 1f);
-            else p.Y = Math.Clamp((float)_posY.Value / _imgH, 0f, 1f);
+            _sync = false;
+        }
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Дельта позиции (+500/-300): сдвиг всех выделенных на столько пикселей.</summary>
+    private void OnPosDelta(bool x, bool useOut, decimal delta)
+    {
+        if (_imgW <= 0 || _imgH <= 0) return;
+        var field = useOut ? (x ? _outX : _outY) : (x ? _posX : _posY);
+        PushUndoOnce(field);
+        float d = (float)delta / (x ? _imgW : _imgH);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+            {
+                switch (o)
+                {
+                    case PanelConfig p when !useOut:
+                        if (x) p.X = Math.Clamp(p.X + d, 0f, 1f);
+                        else p.Y = Math.Clamp(p.Y + d, 0f, 1f);
+                        break;
+                    case AreaConfig a:
+                        if (x) a.X = Math.Clamp(a.X + d, 0f, 1f);
+                        else a.Y = Math.Clamp(a.Y + d, 0f, 1f);
+                        break;
+                }
+            }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
         }
         Touch();
         _canvas.Invalidate();
@@ -2800,14 +2938,50 @@ private void SelectItem(int item)
     /// <summary>Поля колонки «Вывод»: размер панели вывода (OutW/OutH).</summary>
     private void OnOutSizeChanged(bool x)
     {
-        // Размер вывода меняется и у кропа (ManualBase+i), и у самого вывода (ManualOutBase+i):
-        // раньше вывод исключался (>= ManualOutBase) и поля «Ш/В, px» не применялись.
-        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone or (< ManualBase) || _imgW <= 0 || _imgH <= 0)
+        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone || _selection < ManualBase || _imgW <= 0 || _imgH <= 0)
             return;
-        var a = AreaItem(_selection);
-        if (a == null) return;
-        if (x) a.OutW = (int)Math.Clamp(_outW.Value, 1, 4000);
-        else a.OutH = (int)Math.Clamp(_outH.Value, 1, 4000);
+        var field = x ? _outW : _outH;
+        PushUndoOnce(field);
+        int v = (int)Math.Clamp(field.Value, 1, 4000);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+                if (o is AreaConfig a)
+                {
+                    if (x) a.OutW = v; else a.OutH = v;
+                }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Дельта размера вывода (+60/-40): ко всем выделенным зонам.</summary>
+    private void OnOutSizeDelta(bool x, decimal delta)
+    {
+        var field = x ? _outW : _outH;
+        PushUndoOnce(field);
+        int d = (int)delta;
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+                if (o is AreaConfig a)
+                {
+                    if (x) a.OutW = Math.Clamp(a.OutW + d, 1, 4000);
+                    else a.OutH = Math.Clamp(a.OutH + d, 1, 4000);
+                }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
         Touch();
         _canvas.Invalidate();
     }
@@ -2815,14 +2989,52 @@ private void SelectItem(int item)
     /// <summary>Поля колонки «Захват»: позиция зоны захвата (CaptLeft/CaptTop).</summary>
     private void OnCaptPosChanged(bool x)
     {
-        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone || _imgW <= 0 || _imgH <= 0)
-            return;
-        if (_selection is < ManualBase or >= ManualOutBase)
-            return;
-        var a = AreaItem(_selection);
-        if (a == null) return;
-        if (x) a.CaptLeft = Math.Clamp((float)_capX.Value / _imgW, 0f, Math.Max(0f, 1f - a.CaptWidth));
-        else a.CaptTop = Math.Clamp((float)_capY.Value / _imgH, 0f, Math.Max(0f, 1f - a.CaptHeight));
+        if (_sync || _imgW <= 0 || _imgH <= 0) return;
+        if (_selection is < ManualBase or >= ManualOutBase) return;
+        var field = x ? _capX : _capY;
+        PushUndoOnce(field);
+        float v = Math.Clamp((float)field.Value / (x ? _imgW : _imgH), 0f, 1f);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+                if (o is AreaConfig a)
+                {
+                    if (x) a.CaptLeft = Math.Clamp(v, 0f, Math.Max(0f, 1f - a.CaptWidth));
+                    else a.CaptTop = Math.Clamp(v, 0f, Math.Max(0f, 1f - a.CaptHeight));
+                }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Дельта позиции захвата: сдвиг зон на указанное число пикселей.</summary>
+    private void OnCaptPosDelta(bool x, decimal delta)
+    {
+        if (_imgW <= 0 || _imgH <= 0) return;
+        var field = x ? _capX : _capY;
+        PushUndoOnce(field);
+        float d = (float)delta / (x ? _imgW : _imgH);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+                if (o is AreaConfig a)
+                {
+                    if (x) a.CaptLeft = Math.Clamp(a.CaptLeft + d, 0f, Math.Max(0f, 1f - a.CaptWidth));
+                    else a.CaptTop = Math.Clamp(a.CaptTop + d, 0f, Math.Max(0f, 1f - a.CaptHeight));
+                }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
         Touch();
         _canvas.Invalidate();
     }
@@ -2830,14 +3042,51 @@ private void SelectItem(int item)
     /// <summary>Поля колонки «Захват»: размер зоны захвата (CaptWidth/CaptHeight).</summary>
     private void OnCaptSizeChanged(bool x)
     {
-        if (_sync || _selection is SelNone or SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone || _imgW <= 0 || _imgH <= 0)
+        if (_sync || _selection is < ManualBase or >= ManualOutBase || _imgW <= 0 || _imgH <= 0)
             return;
-        if (_selection is < ManualBase or >= ManualOutBase)
-            return;
-        var a = AreaItem(_selection);
-        if (a == null) return;
-        if (x) a.CaptWidth = Math.Clamp((float)_capW.Value / _imgW, 0.002f, Math.Max(0.002f, 1f - a.CaptLeft));
-        else a.CaptHeight = Math.Clamp((float)_capH.Value / _imgH, 0.002f, Math.Max(0.002f, 1f - a.CaptTop));
+        var field = x ? _capW : _capH;
+        PushUndoOnce(field);
+        float v = (float)field.Value / (x ? _imgW : _imgH);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+                if (o is AreaConfig a)
+                {
+                    if (x) a.CaptWidth = Math.Clamp(v, 0.002f, Math.Max(0.002f, 1f - a.CaptLeft));
+                    else a.CaptHeight = Math.Clamp(v, 0.002f, Math.Max(0.002f, 1f - a.CaptTop));
+                }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
+        Touch();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Дельта размера захвата (+40/-40): ко всем выделенным зонам.</summary>
+    private void OnCaptSizeDelta(bool x, decimal delta)
+    {
+        var field = x ? _capW : _capH;
+        PushUndoOnce(field);
+        float d = (float)delta / (x ? _imgW : _imgH);
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+                if (o is AreaConfig a)
+                {
+                    if (x) a.CaptWidth = Math.Clamp(a.CaptWidth + d, 0.002f, Math.Max(0.002f, 1f - a.CaptLeft));
+                    else a.CaptHeight = Math.Clamp(a.CaptHeight + d, 0.002f, Math.Max(0.002f, 1f - a.CaptTop));
+                }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
         Touch();
         _canvas.Invalidate();
     }
@@ -3025,54 +3274,118 @@ private void SelectItem(int item)
         if (_sync || _selection == SelNone || _imgW <= 0 || _imgH <= 0)
             return;
 
+        PushUndoOnce(_sizeW);
         int w = (int)_sizeW.Value;
         int h = (int)_sizeH.Value;
 
-        if (_selection == SelSurvivorsZone)
+        if (_selection is SelSurvivorsZone or SelKillerZone or SelMyZone or SelMapZone)
         {
-            L.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - L.CaptLeft));
-            L.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - L.CaptTop));
-            L.RowStepFrac = L.CaptHeight / Math.Max(1, L.Rows);
-            L.RowHeightFrac = L.RowStepFrac * 0.89f;
-        }
-        else if (_selection == SelKillerZone)
-        {
-            var k = L.KillerOffering;
-            k.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - k.CaptLeft));
-            k.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - k.CaptTop));
-        }
-        else if (_selection == SelMyZone)
-        {
-            var m = L.MyOffering;
-            m.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - m.CaptLeft));
-            m.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - m.CaptTop));
-        }
-        else if (_selection == SelMapZone)
-        {
-            var m = L.MapZone;
-            m.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - m.CaptLeft));
-            m.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - m.CaptTop));
-        }
-        else if (_selection is SelKiller or SelMy or SelMap or >= ManualOutBase)
-        {
-            var a = AreaItem(_selection);
-            a.OutW = w;
-            a.OutH = h;
+            if (_selection == SelSurvivorsZone)
+            {
+                L.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - L.CaptLeft));
+                L.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - L.CaptTop));
+                L.RowStepFrac = L.CaptHeight / Math.Max(1, L.Rows);
+                L.RowHeightFrac = L.RowStepFrac * 0.89f;
+            }
+            else if (_selection == SelKillerZone)
+            {
+                var k = L.KillerOffering;
+                k.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - k.CaptLeft));
+                k.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - k.CaptTop));
+            }
+            else if (_selection == SelMyZone)
+            {
+                var m = L.MyOffering;
+                m.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - m.CaptLeft));
+                m.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - m.CaptTop));
+            }
+            else
+            {
+                var m = L.MapZone;
+                m.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - m.CaptLeft));
+                m.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - m.CaptTop));
+            }
         }
         else if (_selection >= ManualBase && _selection < ManualOutBase)
         {
-            // Кроп ручной зоны: поля «Ширина/Высота» меняют РАЗМЕР ЗАХВАТА
-            // (CaptWidth/CaptHeight), чтобы зона захвата реагировала на настройки.
-            var a = AreaItem(_selection);
-            a.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - a.CaptLeft));
-            a.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - a.CaptTop));
+            // Кроп ручной зоны: поля «Ширина/Высота» меняют РАЗМЕР ЗАХВАТА у всех выделенных зон.
+            _sync = true;
+            try
+            {
+                foreach (var o in SelectedObjects())
+                    if (o is AreaConfig a)
+                    {
+                        a.CaptWidth = Math.Clamp((float)w / _imgW, 0.002f, Math.Max(0.002f, 1f - a.CaptLeft));
+                        a.CaptHeight = Math.Clamp((float)h / _imgH, 0.002f, Math.Max(0.002f, 1f - a.CaptTop));
+                    }
+                SyncDetailFields();
+            }
+            finally
+            {
+                _sync = false;
+            }
         }
         else
         {
-            L.Panels[_selection].OutW = w;
-            L.Panels[_selection].OutH = h;
+            // Панели и зоны вывода: размер вывода у всех выделенных.
+            _sync = true;
+            try
+            {
+                foreach (var o in SelectedObjects())
+                {
+                    if (o is PanelConfig p) { p.OutW = w; p.OutH = h; }
+                    else if (o is AreaConfig a) { a.OutW = w; a.OutH = h; }
+                }
+                SyncDetailFields();
+            }
+            finally
+            {
+                _sync = false;
+            }
         }
 
+        Touch();
+        RefreshPositionLabel();
+        _canvas.Invalidate();
+    }
+
+    /// <summary>Дельта размеров (+50/-20): ко всем выделенным, где применимо.</summary>
+    private void OnSizeDelta(bool x, decimal delta)
+    {
+        if (_imgW <= 0 || _imgH <= 0) return;
+        PushUndoOnce(x ? _sizeW : _sizeH);
+        int d = (int)delta;
+        bool zonesCrop = _selection >= ManualBase && _selection < ManualOutBase;
+        _sync = true;
+        try
+        {
+            foreach (var o in SelectedObjects())
+            {
+                if (o is PanelConfig p)
+                {
+                    if (x) p.OutW = Math.Clamp(p.OutW + d, 1, 4000);
+                    else p.OutH = Math.Clamp(p.OutH + d, 1, 4000);
+                }
+                else if (o is AreaConfig a)
+                {
+                    if (zonesCrop)
+                    {
+                        if (x) a.CaptWidth = Math.Clamp(a.CaptWidth + (float)delta / _imgW, 0.002f, Math.Max(0.002f, 1f - a.CaptLeft));
+                        else a.CaptHeight = Math.Clamp(a.CaptHeight + (float)delta / _imgH, 0.002f, Math.Max(0.002f, 1f - a.CaptTop));
+                    }
+                    else
+                    {
+                        if (x) a.OutW = Math.Clamp(a.OutW + d, 1, 4000);
+                        else a.OutH = Math.Clamp(a.OutH + d, 1, 4000);
+                    }
+                }
+            }
+            SyncDetailFields();
+        }
+        finally
+        {
+            _sync = false;
+        }
         Touch();
         RefreshPositionLabel();
         _canvas.Invalidate();
@@ -4204,6 +4517,49 @@ private void SelectItem(int item)
     }
 
     private bool IsSelected(int item) => _selection == item || _multiSel.Contains(item);
+
+    /// <summary>Объекты текущего выбора (мультивыбор + активный) без дублей: кроп и вывод
+    /// одной ручной зоны — один AreaConfig.</summary>
+    private List<object> SelectedObjects()
+    {
+        var items = new List<int>();
+        if (_multiSel.Count > 0)
+            foreach (var i in _multiSel)
+                if (!items.Contains(i)) items.Add(i);
+        if (_selection != SelNone && !items.Contains(_selection)) items.Add(_selection);
+
+        var res = new List<object>();
+        foreach (var it in items)
+        {
+            object? o = it switch
+            {
+                >= 0 and < 4 => L.Panels[it],
+                SelKiller => L.KillerOffering,
+                SelMy => L.MyOffering,
+                SelMap => L.MapZone,
+                _ when it >= ManualBase => AreaItem(it),
+                _ => null,
+            };
+            if (o != null && !res.Any(r => ReferenceEquals(r, o))) res.Add(o);
+        }
+        return res;
+    }
+
+    // Один шаг Undo на серию правок одного поля/секции (сбрасывается по уходу фокуса/смене выбора).
+    private Control? _undoOnce;
+    private void PushUndoOnce(Control? field)
+    {
+        if (field != null && ReferenceEquals(_undoOnce, field)) return;
+        PushUndo();
+        _undoOnce = field;
+        // Снимок уже сделан ДО изменения: Touch() не должен класть второй (после изменения).
+        _undoPushed = true;
+    }
+    private void ResetUndoOnce()
+    {
+        _undoOnce = null;
+        _undoPushed = false;
+    }
 
     /// <summary>Конфигурация области вывода для служебных объектов (подношение киллера/своё/карта)
     /// и для ручной зоны: кроп (ManualBase+i) и вывод (ManualOutBase+i) ссылаются на один AreaConfig.</summary>
@@ -6351,11 +6707,29 @@ public sealed class FocusWheel : NumericUpDown
     // Нормализация (формат/округление) — только по Enter или уходу фокуса.
     private bool _fromText;
     private bool _typing;
+    private decimal? _delta;
+
+    /// <summary>Ввод со знаком (+500/-300) — дельта: применяется по Enter/уходу фокуса.</summary>
+    public event Action<decimal>? DeltaCommit;
 
     /// <summary>Подтверждает незавершённый ввод и нормализует текст (Enter/уход фокуса).</summary>
     public void CommitEdit()
     {
         _typing = false;
+        if (_delta is decimal d)
+        {
+            _delta = null;
+            try
+            {
+                DeltaCommit?.Invoke(d);
+            }
+            finally
+            {
+                UserEdit = false;
+                UpdateEditText();
+            }
+            return;
+        }
         ValidateEditText();
         // NumericUpDown не переформатирует текст, пока взведён UserEdit
         // (а он взводится при любом изменении текста). Сбрасываем и нормализуем.
@@ -6406,6 +6780,19 @@ public sealed class FocusWheel : NumericUpDown
         UserEdit = true;
         if (_fromText)
             return;
+
+        // Явный знак (+500 / -300) — это дельта, а не абсолютное значение:
+        // Value не трогаем (иначе сработал бы обычный ValueChanged с абсолютом).
+        string signText = Text.TrimStart();
+        if (signText.Length > 0 && (signText[0] == '+' || signText[0] == '-'))
+        {
+            if (decimal.TryParse(signText, System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.CurrentCulture, out var dv))
+                _delta = dv;
+            return;
+        }
+        _delta = null;
+
         if (!decimal.TryParse(Text, System.Globalization.NumberStyles.Number,
                 System.Globalization.CultureInfo.CurrentCulture, out var v))
             return;
