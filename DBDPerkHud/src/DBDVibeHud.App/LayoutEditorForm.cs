@@ -506,8 +506,8 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         _scaleBox.Width = 90;
         _scaleBox.BackColor = Theme.InputBg;
         _scaleBox.ForeColor = Theme.Text;
-        _scaleBox.ValueChanged += (_, _) => ApplyDetails();
         _scaleBox.ValueChanged += (_, _) => OnScaleChanged();
+        _scaleBox.ValueChanged += (_, _) => ApplyDetails();
 
         _scaleBoxManual.Minimum = 50;
         _scaleBoxManual.Maximum = 300;
@@ -515,8 +515,8 @@ private readonly Button[] _slotButtons = new Button[SlotCount];
         _scaleBoxManual.Width = 90;
         _scaleBoxManual.BackColor = Theme.InputBg;
         _scaleBoxManual.ForeColor = Theme.Text;
-        _scaleBoxManual.ValueChanged += (_, _) => ApplyDetails();
         _scaleBoxManual.ValueChanged += (_, _) => OnScaleChanged();
+        _scaleBoxManual.ValueChanged += (_, _) => ApplyDetails();
 
         _capScaleBox.Minimum = 50;
         _capScaleBox.Maximum = 300;
@@ -2614,16 +2614,28 @@ private void SelectItem(int item)
         if (_selection is SelKiller or SelMy or SelMap or >= ManualBase)
         {
             var a = AreaItem(_selection);
+            float prev = a.Scale <= 0 ? 1f : a.Scale;
+            // Масштабируем ТЕКУЩИЙ размер вывода пропорционально, а не сбрасываем его:
+            // иначе при смене масштаба размер прыгал к размеру захвата (странные числа).
+            if (a.OutW > 0 && a.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+            {
+                float k = scale / prev;
+                a.OutW = Math.Clamp((int)Math.Round(a.OutW * k), 1, 4000);
+                a.OutH = Math.Clamp((int)Math.Round(a.OutH * k), 1, 4000);
+            }
             a.Scale = scale;
-            a.OutW = 0;
-            a.OutH = 0;
         }
         else if (_selection is >= 0 and < 4)
         {
             var p = L.Panels[_selection];
+            float prev = p.Scale <= 0 ? 1f : p.Scale;
+            if (p.OutW > 0 && p.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+            {
+                float k = scale / prev;
+                p.OutW = Math.Clamp((int)Math.Round(p.OutW * k), 1, 4000);
+                p.OutH = Math.Clamp((int)Math.Round(p.OutH * k), 1, 4000);
+            }
             p.Scale = scale;
-            p.OutW = 0;
-            p.OutH = 0;
         }
         else
         {
@@ -3428,13 +3440,31 @@ private void SelectItem(int item)
             return;
 
         name = name.Trim();
-        LayoutProfiles.Save(name, L.Clone());
+        // Новый профиль — ПУСТОЙ: ручной режим без зон и правок текущей раскладки.
+        var empty = EmptyLayout();
+        LayoutProfiles.Save(name, empty);
         _settings.ActiveLayout = name;
-        _savedLayout = L.Clone();
+        _settings.Layout = empty;
+        _savedLayout = empty.Clone();
+        _undoStack.Clear();
+        _redoStack.Clear();
         _dirty = false; // новый профиль уже сохранён на диске — кнопка «Сохранить» гаснет
         RefreshDirty();
+        SelectItem(SelNone);
+        RebuildManualZonesPanel();
+        Touch();
+        _canvas.Invalidate();
         ReloadProfiles();
         UpdateStatus(Loc.F("Профиль «{0}» создан.", name));
+    }
+
+    /// <summary>Пустая раскладка для нового профиля: ручной режим, ни одной зоны.</summary>
+    private static LayoutSettings EmptyLayout()
+    {
+        var l = new LayoutSettings { ZoneMode = 1 };
+        l.ManualZones.Clear();
+        l.Normalize();
+        return l;
     }
 
     private void RenameProfile()
@@ -6063,18 +6093,40 @@ else if (mi is >= 0 and < 4)
 /// </summary>
 public sealed class FocusWheel : NumericUpDown
 {
-    /// <summary>Подтверждает незавершённый ввод с клавиатуры, чтобы значение не терялось при переключении выбора.</summary>
-    public void CommitEdit() => ValidateEditText();
+    // Живое применение без переписывания текста под рукой: подтверждаем ввод
+    // не на каждый символ, а через паузу после окончания набора.
+    private readonly System.Windows.Forms.Timer _live = new() { Interval = 600 };
 
-    /// <summary>Живое применение: подтверждаем ввод на каждый символ, а не только по Enter/уходу
-    /// фокуса — иначе поля позиций/размеров/масштаба «не реагировали» до потери фокуса.</summary>
-    protected override void OnKeyUp(KeyEventArgs e)
+    public FocusWheel()
     {
-        base.OnKeyUp(e);
-        if (e.KeyCode is Keys.Enter or Keys.Escape or Keys.Tab)
+        _live.Tick += (_, _) =>
+        {
+            _live.Stop();
+            if (Focused && !string.IsNullOrWhiteSpace(Text))
+                ValidateEditText();
+        };
+    }
+
+    /// <summary>Подтверждает незавершённый ввод с клавиатуры, чтобы значение не терялось при переключении выбора.</summary>
+    public void CommitEdit()
+    {
+        _live.Stop();
+        ValidateEditText();
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        if (!Focused)
             return;
-        if (!string.IsNullOrWhiteSpace(Text))
-            ValidateEditText();
+        _live.Stop();
+        _live.Start();
+    }
+
+    protected override void OnLeave(EventArgs e)
+    {
+        _live.Stop();
+        base.OnLeave(e);
     }
 
     protected override void WndProc(ref Message m)
