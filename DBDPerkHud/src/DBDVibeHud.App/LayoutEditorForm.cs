@@ -6093,40 +6093,65 @@ else if (mi is >= 0 and < 4)
 /// </summary>
 public sealed class FocusWheel : NumericUpDown
 {
-    // Живое применение без переписывания текста под рукой: подтверждаем ввод
-    // не на каждый символ, а через паузу после окончания набора.
-    private readonly System.Windows.Forms.Timer _live = new() { Interval = 600 };
+    // Поле ведёт себя как в нормальном редакторе: текст сразу парсится в значение,
+    // модель обновляется на каждый ввод, но сам текст при наборе НЕ переформатируется.
+    // Нормализация (формат/округление) — только по Enter или уходу фокуса.
+    private bool _fromText;
 
-    public FocusWheel()
-    {
-        _live.Tick += (_, _) =>
-        {
-            _live.Stop();
-            if (Focused && !string.IsNullOrWhiteSpace(Text))
-                ValidateEditText();
-        };
-    }
-
-    /// <summary>Подтверждает незавершённый ввод с клавиатуры, чтобы значение не терялось при переключении выбора.</summary>
+    /// <summary>Подтверждает незавершённый ввод и нормализует текст (Enter/уход фокуса).</summary>
     public void CommitEdit()
     {
-        _live.Stop();
         ValidateEditText();
+        // NumericUpDown не переформатирует текст, пока взведён UserEdit
+        // (а он взводится при любом изменении текста). Сбрасываем и нормализуем.
+        UserEdit = false;
+        UpdateEditText();
+    }
+
+    protected override void OnLeave(EventArgs e)
+    {
+        CommitEdit();
+        base.OnLeave(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode == Keys.Enter)
+        {
+            UserEdit = false;
+            UpdateEditText();
+        }
+    }
+
+    protected override void UpdateEditText()
+    {
+        // Значение пришло из текста пользователя — не переписываем текст под рукой.
+        if (_fromText)
+            return;
+        base.UpdateEditText();
     }
 
     protected override void OnTextChanged(EventArgs e)
     {
         base.OnTextChanged(e);
-        if (!Focused)
+        if (_fromText)
             return;
-        _live.Stop();
-        _live.Start();
-    }
-
-    protected override void OnLeave(EventArgs e)
-    {
-        _live.Stop();
-        base.OnLeave(e);
+        if (!decimal.TryParse(Text, System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.CurrentCulture, out var v))
+            return;
+        var clamped = Math.Clamp(v, Minimum, Maximum);
+        if (clamped == Value)
+            return;
+        _fromText = true;
+        try
+        {
+            Value = clamped; // ValueChanged → обработчик сразу пишет в модель
+        }
+        finally
+        {
+            _fromText = false;
+        }
     }
 
     protected override void WndProc(ref Message m)
