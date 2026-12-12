@@ -25,6 +25,16 @@ static class Program
             }
 
             ApplicationConfiguration.Initialize();
+            try
+            {
+                var cm = typeof(Application).GetMethod("SetColorMode");
+                if (cm != null)
+                {
+                    var et = cm.GetParameters()[0].ParameterType;
+                    cm.Invoke(null, new[] { Enum.Parse(et, "Dark") });
+                }
+            }
+            catch { }
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
             {
                 var form = new MainForm(show);

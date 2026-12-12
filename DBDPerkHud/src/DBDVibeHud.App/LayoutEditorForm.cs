@@ -14,16 +14,16 @@ public sealed class LayoutEditorForm : Form
 {
     private static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(28, 28, 36);
-        public static readonly Color Card = Color.FromArgb(38, 38, 50);
-        public static readonly Color Text = Color.FromArgb(235, 235, 242);
-        public static readonly Color Dim = Color.FromArgb(160, 160, 180);
-        public static readonly Color Accent = Color.FromArgb(110, 145, 255);
-        public static readonly Color Ok = Color.FromArgb(96, 220, 148);
-        public static readonly Color Warn = Color.FromArgb(255, 190, 90);
+        public static readonly Color Bg = Color.FromArgb(7, 7, 10);
+        public static readonly Color Card = Color.FromArgb(20, 20, 28);
+        public static readonly Color Text = Color.FromArgb(243, 243, 247);
+        public static readonly Color Dim = Color.FromArgb(140, 140, 156);
+        public static readonly Color Accent = Color.FromArgb(226, 59, 59);
+        public static readonly Color Ok = Color.FromArgb(87, 227, 155);
+        public static readonly Color Warn = Color.FromArgb(226, 162, 59);
         public static readonly Color Killer = Color.FromArgb(210, 140, 255);
-        public static readonly Color Map = Color.FromArgb(120, 220, 200);
-        public static readonly Color InputBg = Color.FromArgb(46, 46, 60);
+        public static readonly Color Map = Color.FromArgb(75, 225, 255);
+        public static readonly Color InputBg = Color.FromArgb(26, 26, 36);
         public static readonly Font Font = new("Segoe UI", 10f);
         public static readonly Font Small = new("Segoe UI", 8.5f);
         public static readonly Font Section = new("Segoe UI Semibold", 10.5f);
@@ -338,8 +338,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnSave.Height = 34;
         _btnSave.AutoSize = false;
         _btnSave.FlatStyle = FlatStyle.Flat;
-        _btnSave.BackColor = Theme.Ok;
-        _btnSave.ForeColor = Color.Black;
+        _btnSave.BackColor = Theme.Accent;
+        _btnSave.ForeColor = Color.White;
         _btnSave.Cursor = Cursors.Hand;
         _btnSave.Margin = new Padding(0, 0, 4, 4); // как у соседних кнопок — не «прыгает»
         _btnSave.FlatAppearance.BorderColor = Theme.Ok;
@@ -4309,8 +4309,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         if (_btnSave == null)
             return;
         _btnSave.Enabled = _dirty;
-        _btnSave.BackColor = _dirty ? Theme.Ok : Theme.InputBg;
-        _btnSave.ForeColor = _dirty ? Color.Black : Theme.Dim;
+        _btnSave.BackColor = _dirty ? Theme.Accent : Theme.InputBg;
+        _btnSave.ForeColor = _dirty ? Color.White : Theme.Dim;
     }
 
     // ------------------------------------------------------------------ снимок

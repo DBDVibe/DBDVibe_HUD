@@ -1813,13 +1813,15 @@ public partial class MainForm : Form
     // ------------------------------------------------------------------
     private static class Theme
     {
-        public static readonly Color Bg = Color.FromArgb(28, 28, 36);
-        public static readonly Color Card = Color.FromArgb(38, 38, 50);
-        public static readonly Color Text = Color.FromArgb(235, 235, 242);
-        public static readonly Color Dim = Color.FromArgb(160, 160, 180);
-        public static readonly Color Accent = Color.FromArgb(110, 145, 255);
-        public static readonly Color Ok = Color.FromArgb(96, 220, 148);
-        public static readonly Color InputBg = Color.FromArgb(46, 46, 60);
+        public static readonly Color Bg = Color.FromArgb(7, 7, 10);
+        public static readonly Color Card = Color.FromArgb(20, 20, 28);
+        public static readonly Color Text = Color.FromArgb(243, 243, 247);
+        public static readonly Color Dim = Color.FromArgb(140, 140, 156);
+        public static readonly Color Accent = Color.FromArgb(226, 59, 59);
+        public static readonly Color Accent2 = Color.FromArgb(255, 107, 107);
+        public static readonly Color Ok = Color.FromArgb(87, 227, 155);
+        public static readonly Color InputBg = Color.FromArgb(26, 26, 36);
+        public static readonly Color Line = Color.FromArgb(38, 38, 51);
         public static readonly Font Font = new("Segoe UI", 10f);
         public static readonly Font Small = new("Segoe UI", 9f);
     }
@@ -2239,8 +2241,8 @@ public partial class MainForm : Form
             Text = Loc.T("Координатор"),
             Dock = DockStyle.Fill,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.InputBg,
-            ForeColor = Theme.Text,
+            BackColor = Theme.Accent,
+            ForeColor = Color.White,
             Cursor = Cursors.Hand,
             TextAlign = ContentAlignment.MiddleLeft,
             Padding = new Padding(10, 0, 0, 0),
@@ -2811,6 +2813,11 @@ public partial class MainForm : Form
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < rows; i++)
             t.RowStyles.Add(new RowStyle(SizeType.Absolute, i < heights.Length ? heights[i] : 44));
+        t.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Line);
+            e.Graphics.DrawRectangle(pen, 0, 0, t.Width - 1, t.Height - 1);
+        };
         return t;
     }
 
