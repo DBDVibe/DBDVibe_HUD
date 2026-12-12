@@ -1230,7 +1230,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             var cfg = L.Panels[i];
             var check = new CheckBox
             {
-                Text = Loc.T(cfg.Name),
+                Text = LocalizedName(cfg.Name),
                 Checked = !cfg.Hidden,
                 AutoSize = true,
                 ForeColor = Theme.Text,
@@ -1420,7 +1420,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 {
                     int idx = i;
                     var z = L.ManualZones[i];
-                    var name = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (idx + 1) : z.Name;
+                    var name = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (idx + 1) : LocalizedName(z.Name);
                     // Карточка зоны: кнопка-фигура, переключатели «Захват/Вывод», ✎, ✕.
                     var card = new TableLayoutPanel
                     {
@@ -1447,7 +1447,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     btn.Margin = new Padding(1, 2, 2, 2);
                     btn.Paint += (s, e) => PaintShapeButton(s, e, z.Shape);
                     btn.Click += (_, _) => SelectItem(ManualBase + idx);
-                    _tooltip.SetToolTip(btn, Loc.T(name));
+                    _tooltip.SetToolTip(btn, LocalizedName(name));
                     _manualZoneButtons[idx] = btn;
                     card.Controls.Add(btn, 0, 0);
 
@@ -1726,6 +1726,26 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     }
 
     /// <summary>Создаёт новую ручную зону с дефолтным прямоугольником в центре снимка.</summary>
+    /// <summary>Локализует имена по умолчанию («Круг1», «Зона 3», «Игрок 1»); пользовательские имена не трогает.</summary>
+    private static string LocalizedName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return Loc.T("Зона");
+        string s = name.Trim();
+        foreach (var w in new[] { "Прямоугольник", "Шестиугольник", "Квадрат", "Ромб", "Круг", "Зона", "Игрок", "Пользователь" })
+        {
+            if (!s.StartsWith(w, StringComparison.Ordinal))
+                continue;
+            string tail = s.Substring(w.Length);
+            bool digits = tail.Length > 0 && tail.All(char.IsDigit);
+            bool spaceDigits = tail.Length > 1 && tail[0] == ' ' && tail.Substring(1).All(char.IsDigit);
+            if (tail.Length == 0 || digits || spaceDigits)
+                return Loc.T(w) + (digits ? " " : "") + tail;
+            break;
+        }
+        return Loc.T(s);
+    }
+
     private void AddManualZone()
     {
         PushUndo();
@@ -1791,7 +1811,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 L.ManualZones.Add(new AreaConfig
                 {
-                    Name = string.IsNullOrWhiteSpace(t.Name) ? Loc.T("Зона") : t.Name,
+                    Name = string.IsNullOrWhiteSpace(t.Name) ? Loc.T("Зона") : LocalizedName(t.Name),
                     Shape = t.Shape,
                     Enabled = true,
                     ShowOutput = true,
@@ -2093,7 +2113,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         else if (item >= 0 && item < 4)
         {
             var p = L.Panels[item];
-            _detailsTitle.Text = Loc.T(p.Name) + (p.Hidden ? " · " + Loc.T("скрыт") : "");
+            _detailsTitle.Text = LocalizedName(p.Name) + (p.Hidden ? " · " + Loc.T("скрыт") : "");
             _animShow.SelectedIndex = Math.Clamp(p.AnimShow, 0, AnimKind.Names.Length - 1);
             _animHide.SelectedIndex = Math.Clamp(p.AnimHide, 0, AnimKind.Names.Length - 1);
             _slideCombo.SelectedIndex = p.SlideFrom switch
@@ -2157,7 +2177,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 bool isOut = item >= ManualOutBase;
                 int zIdx = isOut ? item - ManualOutBase : item - ManualBase;
-                _detailsTitle.Text = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (zIdx + 1) : z.Name;
+                _detailsTitle.Text = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (zIdx + 1) : LocalizedName(z.Name);
                 _animShow.SelectedIndex = Math.Clamp(z.AnimShow, 0, AnimKind.Names.Length - 1);
                 _animHide.SelectedIndex = Math.Clamp(z.AnimHide, 0, AnimKind.Names.Length - 1);
                 _slideCombo.SelectedIndex = z.SlideFrom switch
@@ -4007,7 +4027,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _sync = true;
         for (int i = 0; i < 4; i++)
         {
-            _playerChecks[i].Text = Loc.T(L.Panels[i].Name);
+            _playerChecks[i].Text = LocalizedName(L.Panels[i].Name);
             _playerChecks[i].Checked = !L.Panels[i].Hidden;
         }
         _killerShowCheck.Checked = L.KillerOffering.Enabled;
@@ -4258,7 +4278,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _sync = true;
         for (int i = 0; i < 4; i++)
         {
-            _playerChecks[i].Text = Loc.T(L.Panels[i].Name);
+            _playerChecks[i].Text = LocalizedName(L.Panels[i].Name);
             _playerChecks[i].Checked = !L.Panels[i].Hidden;
         }
         _killerShowCheck.Checked = L.KillerOffering.Enabled;
@@ -4971,7 +4991,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 if (!z.Enabled)
                     continue;
                 var rect = ManualZoneImage(i);
-                string zname = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (i + 1) : z.Name;
+                string zname = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (i + 1) : LocalizedName(z.Name);
                 DrawZone(g, rect, Theme.Warn, zname, IsSelected(ManualBase + i), z.Shape);
             }
         }
@@ -5230,7 +5250,7 @@ if (hidden)
                     g.DrawPolygon(penOut, ShapePoints(zz.Shape, sr));
             }
                 using var font2 = new Font("Segoe UI", 8.5f);
-                g.DrawString($"{Loc.T(name)} · {Loc.T(AnimKind.Name(animShow))}",
+                g.DrawString($"{LocalizedName(name)} · {Loc.T(AnimKind.Name(animShow))}",
                     font2, Brushes.White, sr.X + 4, sr.Y + 2);
 return;
             }
@@ -5246,7 +5266,7 @@ return;
         }
 
         using var font = new Font("Segoe UI", 8.5f);
-        g.DrawString($"{Loc.T(name)} · {Loc.T(AnimKind.Name(animShow))}",
+        g.DrawString($"{LocalizedName(name)} · {Loc.T(AnimKind.Name(animShow))}",
             font, Brushes.White, sr.X + 4, sr.Y + 2);
     }
 

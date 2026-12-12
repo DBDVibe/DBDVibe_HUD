@@ -487,6 +487,8 @@ public static class Loc
         ["Цвет подложки:"] = "Backdrop color:",
         ["Цвет тени:"] = "Shadow color:",
         ["Зона"] = "Zone",
+        ["Игрок"] = "Player",
+        ["Пользователь"] = "User",
         ["Подношение убийцы"] = "Killer offering",
     };
 }
