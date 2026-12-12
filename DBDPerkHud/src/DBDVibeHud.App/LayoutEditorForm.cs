@@ -19,6 +19,8 @@ public sealed class LayoutEditorForm : Form
         public static readonly Color Text = Color.FromArgb(243, 243, 247);
         public static readonly Color Dim = Color.FromArgb(140, 140, 156);
         public static readonly Color Accent = Color.FromArgb(226, 59, 59);
+        public static readonly Color Accent2 = Color.FromArgb(255, 107, 107);
+        public static readonly Color Line = Color.FromArgb(38, 38, 51);
         public static readonly Color Ok = Color.FromArgb(87, 227, 155);
         public static readonly Color Warn = Color.FromArgb(226, 162, 59);
         public static readonly Color Killer = Color.FromArgb(210, 140, 255);
@@ -26,7 +28,7 @@ public sealed class LayoutEditorForm : Form
         public static readonly Color InputBg = Color.FromArgb(26, 26, 36);
         public static readonly Font Font = new("Segoe UI", 10f);
         public static readonly Font Small = new("Segoe UI", 8.5f);
-        public static readonly Font Section = new("Segoe UI Semibold", 10.5f);
+        public static readonly Font Section = new("Segoe UI Semibold", 11f);
     }
 
     private const int SelNone = -1;
@@ -116,10 +118,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
     private readonly Panel _canvas = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(14, 14, 20) };
     private readonly WheelBox _profileCombo = new();
-    private readonly Button _btnZoneSurvivors = new();
-    private readonly Button _btnZoneKiller = new();
-    private readonly Button _btnZoneMy = new();
-    private readonly Button _btnZoneMap = new();
+    private readonly Button _btnZoneSurvivors = new NeonButton();
+    private readonly Button _btnZoneKiller = new NeonButton();
+    private readonly Button _btnZoneMy = new NeonButton();
+    private readonly Button _btnZoneMap = new NeonButton();
     private Button? _btnZoneAuto;
     private Button? _btnZoneManual;
     private FlowLayoutPanel? _manualZonesPanel;
@@ -226,10 +228,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private readonly Label _killerInfo = new();
     private readonly Label _copiedInfo = new();
     private readonly ToolTip _tooltip = new();
-    private readonly Button _btnPlay = new();
-    private readonly Button _btnSave = new();
-    private readonly Button _btnUndo = new();
-    private readonly Button _btnRedo = new();
+    private readonly Button _btnPlay = new NeonButton();
+    private readonly Button _btnSave = new NeonButton();
+    private readonly Button _btnUndo = new NeonButton();
+    private readonly Button _btnRedo = new NeonButton();
     private readonly FocusWheel _sizeW = new();
     private readonly FocusWheel _sizeH = new();
     private readonly WheelBar _opacity = new();
@@ -269,6 +271,83 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
     // ------------------------------------------------------------------ разметка
 
+    /// <summary>Верхняя строка редактора: выбор профиля и действия с ним (как в макете).</summary>
+    private Control BuildProfileBar()
+    {
+        var bar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 50,
+            ColumnCount = 6,
+            RowCount = 1,
+            BackColor = Theme.Card,
+            Padding = new Padding(14, 10, 14, 10),
+            Margin = new Padding(0),
+        };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        for (int i = 0; i < 5; i++)
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i == 1 ? 128 : 108));
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        bar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(Theme.Line);
+            e.Graphics.DrawLine(pen, 0, bar.Height - 1, bar.Width, bar.Height - 1);
+        };
+
+        _profileCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+        _profileCombo.Dock = DockStyle.Fill;
+        _profileCombo.BackColor = Theme.InputBg;
+        _profileCombo.ForeColor = Theme.Text;
+        _profileCombo.FlatStyle = FlatStyle.Flat;
+        _profileCombo.Margin = new Padding(0, 0, 8, 0);
+        _profileCombo.SelectedIndexChanged += (_, _) => OnProfileChanged();
+        _profileCombo.DoubleClick += (_, _) => RenameProfile();
+        bar.Controls.Add(_profileCombo, 0, 0);
+
+        NeonButton Make(string text, EventHandler onClick, bool primary = false)
+        {
+            var b = new NeonButton
+            {
+                Text = text,
+                Dock = DockStyle.Fill,
+                BackColor = primary ? Theme.Accent : Theme.InputBg,
+                ForeColor = primary ? Color.White : Theme.Text,
+                Font = Theme.Small,
+                Margin = new Padding(4, 0, 0, 0),
+            };
+            b.Click += onClick;
+            return b;
+        }
+
+        var btnNew = Make(Loc.T("Создать"), (_, _) => CreateNewProfile());
+        _tooltip.SetToolTip(btnNew, Loc.T("Создать новый профиль раскладки"));
+        bar.Controls.Add(btnNew, 1, 0);
+
+        var btnRename = Make(Loc.T("Переименовать"), (_, _) => RenameProfile());
+        _tooltip.SetToolTip(btnRename, Loc.T("Переименовать текущий профиль (или двойной клик по списку)"));
+        bar.Controls.Add(btnRename, 2, 0);
+
+        _btnSave.Text = Loc.T("Сохранить");
+        _btnSave.Dock = DockStyle.Fill;
+        _btnSave.AutoSize = false;
+        _btnSave.FlatStyle = FlatStyle.Flat;
+        _btnSave.ForeColor = Color.White;
+        _btnSave.Cursor = Cursors.Hand;
+        _btnSave.Margin = new Padding(4, 0, 0, 0);
+        _btnSave.Click += (_, _) => SaveProfile();
+        _tooltip.SetToolTip(_btnSave, Loc.T("Сохранить изменения профиля"));
+        bar.Controls.Add(_btnSave, 3, 0);
+
+        var btnDelete = Make(Loc.T("Удалить"), (_, _) => DeleteProfile());
+        _tooltip.SetToolTip(btnDelete, Loc.T("Удалить текущий профиль"));
+        bar.Controls.Add(btnDelete, 4, 0);
+
+        var btnCancel = Make(Loc.T("Отмена"), (_, _) => RevertProfileChanges());
+        _tooltip.SetToolTip(btnCancel, Loc.T("Отменить несохранённые изменения"));
+        bar.Controls.Add(btnCancel, 5, 0);
+
+        return bar;
+    }
     private void Build()
     {
         var side = new Panel
@@ -291,86 +370,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             MaximumSize = new Size(588, 0),
         };
 
-        // Профиль.
-        stack.Controls.Add(Section(Loc.T("Профиль")));
-        _profileCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-        _profileCombo.Width = 548;
-        _profileCombo.BackColor = Theme.InputBg;
-        _profileCombo.ForeColor = Theme.Text;
-        _profileCombo.FlatStyle = FlatStyle.Flat;
-        _profileCombo.SelectedIndexChanged += (_, _) => OnProfileChanged();
-        _profileCombo.DoubleClick += (_, _) => RenameProfile();
-        stack.Controls.Add(_profileCombo);
+        // Профиль — отдельной строкой сверху окна (см. BuildProfileBar).
 
-        var profBtns = new FlowLayoutPanel
-        {
-            AutoSize = true,
-            WrapContents = false,
-            FlowDirection = FlowDirection.TopDown,
-            Margin = new Padding(0, 4, 0, 4),
-        };
-        // Ряд 1: создание и переименование профиля.
-        var profRow1 = new TableLayoutPanel { AutoSize = false, Width = 548, Height = 40, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 2) };
-        profRow1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        profRow1.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        profRow1.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var btnNew = SmallButton(Loc.T("Создать новый"));
-        btnNew.Dock = DockStyle.Fill;
-        btnNew.Margin = new Padding(0, 0, 4, 4);
-        _tooltip.SetToolTip(btnNew, Loc.T("Создать новый профиль раскладки"));
-        btnNew.Click += (_, _) => CreateNewProfile();
-        profRow1.Controls.Add(btnNew, 0, 0);
-        var btnRename = SmallButton(Loc.T("Переименовать"));
-        btnRename.Dock = DockStyle.Fill;
-        btnRename.Margin = new Padding(4, 0, 0, 4);
-        _tooltip.SetToolTip(btnRename, Loc.T("Переименовать текущий профиль"));
-        btnRename.Click += (_, _) => RenameProfile();
-        profRow1.Controls.Add(btnRename, 1, 0);
-        profBtns.Controls.Add(profRow1);
-        // Ряд 2: сохранение (акцентная) и отмена; «Сохранить» не переносится — он в фиксированном ряду.
-        var profRow2 = new TableLayoutPanel { AutoSize = false, Width = 548, Height = 40, ColumnCount = 3, RowCount = 1, Margin = new Padding(0, 0, 0, 4) };
-        profRow2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34));
-        profRow2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        profRow2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33));
-        profRow2.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        _btnSave.Text = Loc.T("Сохранить");
-        _btnSave.Dock = DockStyle.Fill;
-        _btnSave.Height = 34;
-        _btnSave.AutoSize = false;
-        _btnSave.FlatStyle = FlatStyle.Flat;
-        _btnSave.BackColor = Theme.Accent;
-        _btnSave.ForeColor = Color.White;
-        _btnSave.Cursor = Cursors.Hand;
-        _btnSave.Margin = new Padding(0, 0, 4, 4); // как у соседних кнопок — не «прыгает»
-        _btnSave.FlatAppearance.BorderColor = Theme.Ok;
-        _btnSave.Click += (_, _) => SaveProfile();
-        _tooltip.SetToolTip(_btnSave, Loc.T("Сохранить изменения профиля"));
-        profRow2.Controls.Add(_btnSave, 0, 0);
-        var btnDelete = SmallButton(Loc.T("Удалить"));
-        btnDelete.Dock = DockStyle.Fill;
-        btnDelete.Margin = new Padding(4, 0, 4, 4);
-        _tooltip.SetToolTip(btnDelete, Loc.T("Удалить текущий профиль"));
-        btnDelete.Click += (_, _) => DeleteProfile();
-        profRow2.Controls.Add(btnDelete, 1, 0);
-        var btnCancel = SmallButton(Loc.T("Отмена"));
-        btnCancel.Dock = DockStyle.Fill;
-        btnCancel.Margin = new Padding(4, 0, 0, 4);
-        _tooltip.SetToolTip(btnCancel, Loc.T("Отменить несохранённые изменения"));
-        btnCancel.Click += (_, _) => RevertProfileChanges();
-        profRow2.Controls.Add(btnCancel, 2, 0);
-        profBtns.Controls.Add(profRow2);
-        stack.Controls.Add(profBtns);
 
-        // Подсказка: как переименовать.
-        var hint = new Label
-        {
-            Text = Loc.F("Переименование всех профилей, кроме «{0}» — кнопкой или двойным кликом.", LayoutProfiles.BaseName),
-            AutoSize = true,
-            ForeColor = Theme.Dim,
-            Font = Theme.Small,
-            Margin = new Padding(0, 0, 0, 6),
-        };
-        stack.Controls.Add(hint);
 
         // Undo/Redo: две кнопки-стрелки (кроме Ctrl+Z / Ctrl+Shift+Z).
         var undoRow = new TableLayoutPanel { AutoSize = false, Width = 548, Height = 40, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 4, 0, 6) };
@@ -405,18 +407,18 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
 // Снимок.
         stack.Controls.Add(Section(Loc.T("Снимок")));
-        stack.Controls.Add(BuildSnapshotRow());
+        stack.Controls.Add(NeonCard(BuildSnapshotRow()));
 
         // Области + объекты — одна компактная секция (по 2 в ряд).
         stack.Controls.Add(Section(Loc.T("Области и объекты")));
         var zonesBox = BuildZonesAndObjects();
-        stack.Controls.Add(zonesBox);
+        stack.Controls.Add(NeonCard(zonesBox));
         // Подсветка активного режима и панель ручных зон при первом открытии.
         SetZoneMode(L.ZoneMode);
 
         // Отображение (прозрачность, длительность показа и кнопка воспроизведения).
         stack.Controls.Add(Section(Loc.T("Отображение")));
-        stack.Controls.Add(BuildDisplaySection());
+        stack.Controls.Add(NeonCard(BuildDisplaySection()));
 
         // Детали выбранного.
         stack.Controls.Add(Section(Loc.T("Выбранный объект")));
@@ -650,7 +652,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Высота, px:"), _sizeH));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("В ряду:"), _rowCount));
-        stack.Controls.Add(_posFieldsPanel);
+        stack.Controls.Add(NeonCard(_posFieldsPanel));
 
         // --- Захват/Вывод в 2 колонки (для ручных зон) ---
         _detailsGrid = new TableLayoutPanel
@@ -717,7 +719,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _detailsGrid.Controls.Add(FieldRow(Loc.T("В, px:"), _outH, 268), 1, 4);
         _detailsGrid.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _capScaleBox, 268), 0, 5);
         _detailsGrid.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBoxManual, 268), 1, 5);
-        stack.Controls.Add(_detailsGrid);
+        stack.Controls.Add(NeonCard(_detailsGrid));
 
         // Появление | Исчезание в 2 колонки (как «Захват|Вывод»): одна сетка на обе секции.
         _animGrid = new TableLayoutPanel
@@ -744,7 +746,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _animGrid.Controls.Add(FieldRow(Loc.T("Скорость:"), _hideSpd, 268), 1, 3);
         _animGrid.Controls.Add(FieldRow(Loc.T("Slide из:"), _slideCombo, 268), 0, 4);
         _animGrid.Controls.Add(FieldRow(Loc.T("Slide из:"), _hideSlideCombo, 268), 1, 4);
-        stack.Controls.Add(_animGrid);
+        stack.Controls.Add(NeonCard(_animGrid));
         // Кнопки «+ Эффект» под сеткой (левая — для появления, правая — для исчезания).
         var extrasRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2), BackColor = Theme.Card };
         extrasRow.Controls.Add(BuildExtrasMini(_extrasPanel));
@@ -790,6 +792,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
         Controls.Add(_canvas);
         Controls.Add(side);
+        Controls.Add(BuildProfileBar());
+        ApplyComboTheme(this);
 
         _sync = true;
         _sync = false;
@@ -1641,7 +1645,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// и номер вида «01_01» (ряд_номер в ряду). Компактная, с подсветкой выбора.</summary>
     private static Button ShapeGridButton(int shape, string number, bool active)
     {
-        var b = new Button
+        var b = new NeonButton
         {
             Text = number,
             Width = 56,
@@ -2691,7 +2695,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// <summary>Квадратная кнопка-иконка; theme:false — тёмная заливка без акцента.</summary>
     private static Button SmallSquareBtn(string glyph, bool theme = true)
     {
-        var b = new Button
+        var b = new NeonButton
         {
             Text = glyph,
             Width = 26,
@@ -3820,7 +3824,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Font = new Font("Segoe UI Semibold", 9f),
             Margin = new Padding(0, 5, 10, 0),
         });
-        var del = new Button
+        var del = new NeonButton
         {
             Text = "−",
             Width = 26,
@@ -6698,7 +6702,7 @@ else if (mi is >= 0 and < 4)
         AutoSize = true,
         Font = Theme.Section,
         ForeColor = Theme.Accent,
-        Margin = new Padding(0, 12, 0, 6),
+        Margin = new Padding(0, 18, 0, 6),
     };
 
     /// <summary>Подзаголовок внутри секции (например, «Появление» / «Исчезание»).</summary>
@@ -6744,15 +6748,93 @@ else if (mi is >= 0 and < 4)
             ForeColor = Theme.Text,
             Margin = new Padding(0),
         }, 0, 0);
+        var host = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.InputBg,
+            Margin = new Padding(0, 3, 0, 3),
+            Padding = new Padding(8, 3, 8, 3),
+        };
+        void RoundHost()
+        {
+            if (host.Width <= 0 || host.Height <= 0) return;
+            var oldRegion = host.Region;
+            host.Region = NeonButton.RoundRegion(host.Width, host.Height, 6);
+            oldRegion?.Dispose();
+        }
+        host.Resize += (_, _) => RoundHost();
+        host.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
+            using var pen = new Pen(Color.FromArgb(58, 58, 74));
+            e.Graphics.DrawPath(pen, path);
+        };
+        if (input is TextBoxBase tb) tb.BorderStyle = BorderStyle.None;
+        if (input is NumericUpDown nud)
+        {
+            nud.BorderStyle = BorderStyle.None;
+            foreach (Control ch in nud.Controls) ch.Visible = false;
+        }
         input.Dock = DockStyle.Fill;
-        input.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-        row.Controls.Add(input, 1, 0);
+        input.Margin = new Padding(0);
+        host.Controls.Add(input);
+        row.Controls.Add(host, 1, 0);
+        RoundHost();
         return row;
     }
 
+    /// <summary>Тёмная отрисовка выпадающих списков (закрытое поле + пункты).</summary>
+    private static void ApplyComboTheme(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is ComboBox cb)
+            {
+                cb.FlatStyle = FlatStyle.Flat;
+                cb.BackColor = Theme.InputBg;
+                cb.ForeColor = Theme.Text;
+                cb.DrawMode = DrawMode.OwnerDrawFixed;
+                cb.ItemHeight = 22;
+                cb.DrawItem += (_, e) =>
+                {
+                    if (e.Index < 0) return;
+                    bool sel = (e.State & DrawItemState.Selected) != 0;
+                    using (var b = new SolidBrush(sel ? Theme.Accent : Theme.InputBg))
+                        e.Graphics.FillRectangle(b, e.Bounds);
+                    TextRenderer.DrawText(e.Graphics, cb.Items[e.Index]?.ToString() ?? "", cb.Font,
+                        e.Bounds, sel ? Color.White : Theme.Text,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                };
+            }
+            ApplyComboTheme(c);
+        }
+    }
+    /// <summary>Скруглённая карточка-подложка для содержимого секции.</summary>
+    private static Control NeonCard(Control c, int radius = 10)
+    {
+        c.BackColor = Theme.Card;
+        void Round()
+        {
+            if (c.Width <= 0 || c.Height <= 0) return;
+            var old = c.Region;
+            c.Region = NeonButton.RoundRegion(c.Width, c.Height, radius);
+            old?.Dispose();
+        }
+        c.Resize += (_, _) => Round();
+        c.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var path = NeonButton.RoundPath(c.Width, c.Height, radius);
+            using var pen = new Pen(Theme.Line);
+            e.Graphics.DrawPath(pen, path);
+        };
+        Round();
+        return c;
+    }
     private static Button SmallButton(string text, bool primary = false)
     {
-        var b = new Button
+        var b = new NeonButton
         {
             Text = text,
             Height = 34,
@@ -6792,14 +6874,14 @@ else if (mi is >= 0 and < 4)
                 Left = 16, Top = 42, Width = 388, Text = initial,
                 BackColor = Theme.InputBg, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle,
             };
-            var ok = new Button
+            var ok = new NeonButton
             {
                 Text = Loc.T("Сохранить"), DialogResult = DialogResult.OK,
                 Left = 200, Top = 84, Width = 120, Height = 32,
                 FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White,
             };
             ok.FlatAppearance.BorderColor = Theme.Accent;
-            var cancel = new Button
+            var cancel = new NeonButton
             {
                 Text = Loc.T("Отмена"), DialogResult = DialogResult.Cancel,
                 Left = 330, Top = 84, Width = 74, Height = 32,
@@ -6954,7 +7036,7 @@ public sealed class FocusWheel : NumericUpDown
 /// ComboBox, колесо мыши над которым НИКОГДА не меняет выбранное значение:
 /// всегда прокручивается панель редактора (ползунки/списки не «задеваются» скроллом).
 /// </summary>
-public sealed class WheelBox : ComboBox
+public sealed class WheelBox : NeonCombo
 {
     protected override void WndProc(ref Message m)
     {

@@ -104,16 +104,16 @@ public partial class MainForm : Form
     private Control? _captureMenuRow;
     private readonly NumericUpDown _autoDelay = new();
     private Control? _delayRow;
-    private readonly Button _btnRu = new();
-    private readonly Button _btnEn = new();
-    private readonly CheckBox _startMinimized = new();
-    private readonly CheckBox _hideFromCapture = new();
-    private readonly CheckBox _autoClearBuffer = new();
+    private readonly Button _btnRu = new NeonButton();
+    private readonly Button _btnEn = new NeonButton();
+    private readonly CheckBox _startMinimized = new NeonCheckBox();
+    private readonly CheckBox _hideFromCapture = new NeonCheckBox();
+    private readonly CheckBox _autoClearBuffer = new NeonCheckBox();
     // Лимит показов перед очисткой: после N нажатий «Показ» снимок очищается (0 — не очищать).
     private readonly NumericUpDown _showLimit = new();
     private int _showCount;
-    private readonly CheckBox _chkShowLogo = new();
-    private readonly CheckBox _chkStartupSound = new();
+    private readonly CheckBox _chkShowLogo = new NeonCheckBox();
+    private readonly CheckBox _chkStartupSound = new NeonCheckBox();
     // Растворяющаяся надпись «Изменения сохранены» внизу главного окна.
     private readonly Label _savedFlash = new();
     private readonly System.Windows.Forms.Timer _savedFlashTimer = new();
@@ -163,6 +163,7 @@ public partial class MainForm : Form
     public MainForm(EventWaitHandle showSignal)
     {
         InitializeComponent();
+        Font = Theme.Font;
         // Иконка окна: заголовок, панель задач, ALT+Tab, а также аудио-микшер Windows
         // (он берёт иконку через WM_SETICON, обычного Icon иногда не хватает).
         Icon = LoadIconFromLogo();
@@ -1826,6 +1827,32 @@ public partial class MainForm : Form
         public static readonly Font Small = new("Segoe UI", 9f);
     }
 
+    /// <summary>Тёмная отрисовка выпадающих списков (закрытое поле + пункты).</summary>
+    private static void ApplyComboTheme(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            if (c is ComboBox cb)
+            {
+                cb.FlatStyle = FlatStyle.Flat;
+                cb.BackColor = Theme.InputBg;
+                cb.ForeColor = Theme.Text;
+                cb.DrawMode = DrawMode.OwnerDrawFixed;
+                cb.ItemHeight = 22;
+                cb.DrawItem += (_, e) =>
+                {
+                    if (e.Index < 0) return;
+                    bool sel = (e.State & DrawItemState.Selected) != 0;
+                    using (var b = new SolidBrush(sel ? Theme.Accent : Theme.InputBg))
+                        e.Graphics.FillRectangle(b, e.Bounds);
+                    TextRenderer.DrawText(e.Graphics, cb.Items[e.Index]?.ToString() ?? "", cb.Font,
+                        e.Bounds, sel ? Color.White : Theme.Text,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+                };
+            }
+            ApplyComboTheme(c);
+        }
+    }
     private void BuildMainUi()
     {
         var root = new TableLayoutPanel
@@ -1864,6 +1891,7 @@ public partial class MainForm : Form
         Controls.Add(scrollHost);
         _mainScrollHost = scrollHost;
         _mainRoot = root;
+        ApplyComboTheme(this);
     }
 
     /// <summary>Контейнер главного окна и его внутренняя таблица (для авто-подгонки высоты).</summary>
@@ -2236,7 +2264,7 @@ public partial class MainForm : Form
         rowCoord.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40));
         rowCoord.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var btn = new Button
+        var btn = new NeonButton
         {
             Text = Loc.T("Координатор"),
             Dock = DockStyle.Fill,
@@ -2252,7 +2280,7 @@ public partial class MainForm : Form
         btn.Click += (_, _) => OpenLayoutEditor();
         _tt.SetToolTip(btn, Loc.T("Открыть редактор раскладки: области вырезки, перки, подношения, анимации."));
 
-        var help = new Button
+        var help = new NeonButton
         {
             Text = "?",
             Dock = DockStyle.Fill,
@@ -2317,7 +2345,7 @@ public partial class MainForm : Form
 
     private static Button ModeButton(string text)
     {
-        var b = new Button
+        var b = new NeonButton
         {
             Text = text,
             Dock = DockStyle.Fill,
@@ -2368,7 +2396,7 @@ public partial class MainForm : Form
     private static TableLayoutPanel HotkeyRow(HotkeyBox box)
     {
         box.Dock = DockStyle.Fill;
-        var clear = new Button
+        var clear = new NeonButton
         {
             Text = "✕",
             Width = 30,
@@ -2569,7 +2597,7 @@ public partial class MainForm : Form
         string capKey = string.IsNullOrWhiteSpace(_settings.HotkeyCapture) ? "" : " " + _settings.HotkeyCapture.ToUpperInvariant();
         string showKey = string.IsNullOrWhiteSpace(_settings.HotkeyShow) ? "" : " " + _settings.HotkeyShow.ToUpperInvariant();
         var modeLabel = LabelCell(Loc.T("Регистрация клавиш:"));
-        var mode = new ComboBox
+        var mode = new NeonCombo
         {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,
@@ -2668,7 +2696,7 @@ public partial class MainForm : Form
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-        var reset = new Button
+        var reset = new NeonButton
         {
             Text = Loc.T("Сбросить настройки"),
             Width = 200,
@@ -2684,7 +2712,7 @@ public partial class MainForm : Form
         reset.Click += (_, _) => ResetSettings();
         _tt.SetToolTip(reset, Loc.T("Вернуть все настройки и раскладку к значениям по умолчанию."));
 
-        var close = new Button
+        var close = new NeonButton
         {
             Text = Loc.T("Свернуть в трей"),
             Width = 180,
@@ -2813,11 +2841,22 @@ public partial class MainForm : Form
         t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < rows; i++)
             t.RowStyles.Add(new RowStyle(SizeType.Absolute, i < heights.Length ? heights[i] : 44));
+        void RoundCard()
+        {
+            if (t.Width <= 0 || t.Height <= 0) return;
+            var old = t.Region;
+            t.Region = NeonButton.RoundRegion(t.Width, t.Height, 10);
+            old?.Dispose();
+        }
+        t.Resize += (_, _) => RoundCard();
         t.Paint += (_, e) =>
         {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var path = NeonButton.RoundPath(t.Width, t.Height, 10);
             using var pen = new Pen(Theme.Line);
-            e.Graphics.DrawRectangle(pen, 0, 0, t.Width - 1, t.Height - 1);
+            e.Graphics.DrawPath(pen, path);
         };
+        RoundCard();
         return t;
     }
 
