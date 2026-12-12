@@ -1,4 +1,4 @@
-﻿using System.Drawing.Drawing2D;
+using System.Drawing.Drawing2D;
 
 namespace DBDVibeHud.App;
 
@@ -13,6 +13,13 @@ public sealed class NeonCheckBox : CheckBox
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         AutoSize = true;
         Cursor = Cursors.Hand;
+    }
+
+    public override Size GetPreferredSize(Size proposedSize)
+    {
+        var s = base.GetPreferredSize(proposedSize);
+        s.Width += 12; // текст начинается правее стандартной галочки
+        return s;
     }
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }

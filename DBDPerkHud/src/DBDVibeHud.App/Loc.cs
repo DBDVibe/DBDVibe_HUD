@@ -129,6 +129,7 @@ public static class Loc
         ["Ручное"] = "Manual",
         ["Автоматически резать область выживших на панели игроков"] = "Automatically split the survivors area into player panels",
         ["Создавать свои области вручную (для любых разрешений и задач)"] = "Create your own areas manually (for any resolution and task)",
+        ["Создать"] = "Create",
         ["Создать зону"] = "Create zone",
         ["Переименовать зону"] = "Rename zone",
         ["Удалить зону"] = "Delete zone",

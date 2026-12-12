@@ -1862,7 +1862,7 @@ public partial class MainForm : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             BackColor = Theme.Bg,
-            Padding = new Padding(22, 12, 22, 14),
+            Padding = new Padding(20, 8, 20, 8),
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
@@ -1982,13 +1982,13 @@ public partial class MainForm : Form
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
-            RowCount = 6,
+            RowCount = 5,
             BackColor = Theme.Bg,
-            Margin = new Padding(0, 0, 0, 6),
+            Margin = new Padding(0, 0, 0, 2),
         };
         box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
-        for (int i = 1; i < 6; i++)
+        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
+        for (int i = 1; i < 5; i++)
             box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var pic = new PictureBox
@@ -1996,25 +1996,27 @@ public partial class MainForm : Form
             Image = LoadLogo(),
             SizeMode = PictureBoxSizeMode.Zoom,
             Dock = DockStyle.Top,
-            Height = 150,
+            Height = 120,
             Margin = new Padding(0),
             BackColor = Theme.Bg,
         };
         box.Controls.Add(pic, 0, 0);
 
-        // Название DBDVibe, лозунг и сайт — под логотипом.
-        var brand = new Label
+        // Название рисуется прямо поверх логотипа (без полосы, перекрывающей картинку).
+        pic.Paint += (_, e) =>
         {
-            Text = "DBDVibe",
-            AutoSize = true,
-            Dock = DockStyle.Top,
-            TextAlign = ContentAlignment.MiddleCenter,
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI", 13f, FontStyle.Bold),
-            BackColor = Theme.Bg,
-            Margin = new Padding(0, 6, 0, 0),
+            const string brandText = "DBDVibe";
+            using var font = new Font("Segoe UI", 13f, FontStyle.Bold);
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            var size = TextRenderer.MeasureText(e.Graphics, brandText, font);
+            int x = Math.Max(0, (pic.Width - size.Width) / 2);
+            int y = Math.Max(0, pic.Height - size.Height - 2);
+            using var shadow = new SolidBrush(Color.FromArgb(210, 0, 0, 0));
+            e.Graphics.DrawString(brandText, font, shadow, x + 1, y + 1);
+            e.Graphics.DrawString(brandText, font, shadow, x + 2, y + 2);
+            using var fg = new SolidBrush(Color.White);
+            e.Graphics.DrawString(brandText, font, fg, x, y);
         };
-        box.Controls.Add(brand, 0, 1);
 
         var slogan = new Label
         {
@@ -2027,7 +2029,7 @@ public partial class MainForm : Form
             BackColor = Theme.Bg,
             Margin = new Padding(0, 1, 0, 0),
         };
-        box.Controls.Add(slogan, 0, 2);
+        box.Controls.Add(slogan, 0, 1);
 
         var site = new Label
         {
@@ -2046,7 +2048,7 @@ public partial class MainForm : Form
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://dbdvibe.com") { UseShellExecute = true }); }
             catch { }
         };
-        box.Controls.Add(site, 0, 3);
+        box.Controls.Add(site, 0, 2);
 
         var intro = _introLabel;
         intro.AutoSize = true;
@@ -2054,9 +2056,9 @@ public partial class MainForm : Form
         intro.ForeColor = Theme.Dim;
         intro.Font = Theme.Small;
         intro.TextAlign = ContentAlignment.MiddleCenter;
-        intro.Margin = new Padding(0, 10, 0, 0);
+        intro.Margin = new Padding(0, 6, 0, 0);
         intro.Padding = new Padding(8, 0, 8, 0);
-        box.Controls.Add(intro, 0, 4);
+        box.Controls.Add(intro, 0, 3);
 
         var hint = _hintLabel;
         hint.AutoSize = true;
@@ -2064,9 +2066,9 @@ public partial class MainForm : Form
         hint.ForeColor = Theme.Dim;
         hint.Font = Theme.Small;
         hint.TextAlign = ContentAlignment.MiddleCenter;
-        hint.Margin = new Padding(0, 4, 0, 0);
+        hint.Margin = new Padding(0, 2, 0, 0);
         hint.Padding = new Padding(8, 0, 8, 0);
-        box.Controls.Add(hint, 0, 5);
+        box.Controls.Add(hint, 0, 4);
 
         UpdateIntroText(intro, hint);
         return box;
@@ -2179,7 +2181,7 @@ public partial class MainForm : Form
         _tt.SetToolTip(_hotkeyShow, Loc.T("Хоткей показа: показать запомненный снимок сверху экрана на заданное время."));
         _tt.SetToolTip(_hotkeyMenu, Loc.T("Клавиша меню в игре: при её нажатии снимок снимается сам (по умолчанию Tab)."));
 
-        var card = Card(5, 40, 72, 44, 120, 46);
+        var card = Card(5, 34, 64, 40, 116, 42);
 
         card.Controls.Add(LabelCell(Loc.T("Режим:")), 0, 0);
         card.Controls.Add(BuildCaptureModeRow(), 1, 0);
@@ -2572,7 +2574,7 @@ public partial class MainForm : Form
             ShowSavedFlash();
         };
 
-        var card = Card(7, 30, 30, 28, 28, 30, 30, 34);
+        var card = Card(7, 26, 26, 24, 26, 26, 26, 30);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
@@ -2662,8 +2664,8 @@ public partial class MainForm : Form
             Margin = new Padding(0),
             BackColor = Theme.Card,
         };
-        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
         block.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
         block.Controls.Add(modeLabel, 0, 0);
         block.Controls.Add(mode, 0, 1);
@@ -2700,7 +2702,7 @@ public partial class MainForm : Form
         {
             Text = Loc.T("Сбросить настройки"),
             Width = 200,
-            Height = 40,
+            Height = 36,
             Anchor = AnchorStyles.Left,
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.InputBg,
@@ -2716,7 +2718,7 @@ public partial class MainForm : Form
         {
             Text = Loc.T("Свернуть в трей"),
             Width = 180,
-            Height = 40,
+            Height = 36,
             Anchor = AnchorStyles.Right,
             FlatStyle = FlatStyle.Flat,
             BackColor = Theme.Accent,
