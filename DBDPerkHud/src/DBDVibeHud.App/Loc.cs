@@ -22,6 +22,11 @@ public static class Loc
         ["Отмена"] = "Cancel",
         ["Удалить"] = "Delete",
 
+        // --- бренд
+        ["Твоя игра. Твой экран. Твой вайб."] = "Your game. Your screen. Your vibe.",
+        ["Очищать снимок после показа (для повторного показа — снова {0})"] = "Clear the snapshot after showing (to show it again, press {0})",
+        ["После автоскрытия панели очистить снимок — повторный {0} ничего не покажет, пока снова не нажать {1}."] = "After the panel hides, the snapshot is cleared: {0} will show nothing until you capture again with {1}.",
+
         // --- AnimKind
         ["Нет (мгновенно)"] = "None (instant)",
         ["Звёзды"] = "Stars",
@@ -347,5 +352,141 @@ public static class Loc
         ["Фиксация (F4)"] = "Capture (F4)",
         ["Показать (F2)"] = "Show (F2)",
         ["(пустая)"] = "(empty)",
+
+        // --- стили обводки, наложение, анимации (динамические списки)
+        ["Нет"] = "None",
+        ["Сплошная"] = "Solid",
+        ["Пунктир"] = "Dash",
+        ["Точки"] = "Dots",
+        ["Двойная"] = "Double",
+        ["Поверх"] = "Over",
+        ["Умножение"] = "Multiply",
+        ["Нет (мгновенно)"] = "None (instant)",
+        ["Звёзды"] = "Stars",
+        ["Искры"] = "Sparks",
+        ["Дым"] = "Smoke",
+        ["Вращение"] = "Spin",
+        ["Импульс"] = "Impulse",
+        ["Блик"] = "Shine",
+        ["Разворот"] = "Flip",
+        ["Тряска"] = "Shake",
+        ["скрыт"] = "hidden",
+
+        // --- главный экран и редактор раскладки (дополнено)
+        ["?"] = "?",
+        ["CAS"] = "CAS",
+        ["Lanczos"] = "Lanczos",
+        ["Unsharp"] = "Unsharp",
+        ["Switch UI to English"] = "Switch UI to English",
+        ["X:"] = "X:",
+        ["Y:"] = "Y:",
+        ["Бикубик"] = "Bicubic",
+        ["Бикубик: мягче и быстрее. Lanczos: резче и детальнее, но чуть дороже — считается один раз на захват, не на кадр."] =
+            "Bicubic: softer and faster. Lanczos: sharper and more detailed, slightly more expensive — computed once per capture, not per frame.",
+        ["Unsharp — обычная резкость (может давать ореолы). CAS — адаптивная: усиливает края без ореолов, лучше для мелких иконок."] =
+            "Unsharp — regular sharpening (may produce halos). CAS — adaptive: sharpens edges without halos, better for small icons.",
+        ["Буфер вывода пуст."] = "The output buffer is empty.",
+        ["Буфер захвата пуст."] = "The capture buffer is empty.",
+        ["В профиле есть несохранённые изменения. Сохранить их перед закрытием?"] =
+            "The profile has unsaved changes. Save them before closing?",
+        ["В ряду:"] = "Per row:",
+        ["В, px:"] = "H, px:",
+        ["Ш, px:"] = "W, px:",
+        ["Вернуть все настройки и раскладку к значениям по умолчанию."] =
+            "Reset all settings and the layout to defaults.",
+        ["Воспроизведение"] = "Playback",
+        ["Воспроизведение: слот 0 — вшитый базовый снимок"] =
+            "Playback: slot 0 — built-in base snapshot",
+        ["Воспроизведение: слот {0} — снимок в редакторе и Play"] =
+            "Playback: slot {0} — snapshot in the editor and Play",
+        ["Воспроизведение: снимок {0}."] = "Playback: snapshot {0}.",
+        ["Вставить параметры вывода из буфера"] = "Paste output parameters from the clipboard",
+        ["Вставить параметры захвата из буфера"] = "Paste capture parameters from the clipboard",
+        ["Выберите кроп или вывод ручной зоны."] = "Select a crop or output of a manual zone.",
+        ["Вывод"] = "Output",
+        ["Вывод скопирован в буфер ({0})."] = "Output copied to the clipboard ({0}).",
+        ["Демонстрация: снимок {0}, анимация по областям."] =
+            "Demo: snapshot {0}, animation by zones.",
+        ["Захват скопирован в буфер ({0})."] = "Capture copied to the clipboard ({0}).",
+        ["Захват:"] = "Capture:",
+        ["Захват: источник содержимого — снимок {0}."] =
+            "Capture: content source — snapshot {0}.",
+        ["Захват: слот 0 — вшитый базовый снимок (источник содержимого)"] =
+            "Capture: slot 0 — built-in base snapshot (content source)",
+        ["Захват: слот {0} — источник содержимого областей"] =
+            "Capture: slot {0} — content source for zones",
+        ["Звук при запуске"] = "Startup sound",
+        ["Квадрат"] = "Square",
+        ["Круг"] = "Circle",
+        ["Ромб"] = "Rhombus",
+        ["Шестиугольник"] = "Hexagon",
+        ["Прямоугольник"] = "Rectangle",
+        ["Клик по объекту — выбрать объект и перетащить"] =
+            "Click an object to select and drag it",
+        ["Копировать параметры вывода (позиция, масштаб, ширина, высота)"] =
+            "Copy output parameters (position, scale, width, height)",
+        ["Копировать параметры захвата (X, Y, ширина, высота, масштаб)"] =
+            "Copy capture parameters (X, Y, width, height, scale)",
+        ["Масштабирование:"] = "Scaling:",
+        ["Метод резкости:"] = "Sharpen method:",
+        ["Наложение:"] = "Blend:",
+        ["Не показывать в записи OBS/стрима (Windows Display Affinity)."] =
+            "Hide from OBS/stream recording (Windows Display Affinity).",
+        ["Не удалось открыть файл: "] = "Could not open the file: ",
+        ["Не удалось открыть папку со снимком."] = "Could not open the snapshot folder.",
+        ["Непрозрачность, %:"] = "Opacity, %:",
+        ["Обводка:"] = "Border:",
+        ["Открыть редактор раскладки: области вырезки, перки, подношения, анимации."] =
+            "Open the layout editor: crop zones, perks, offerings, animations.",
+        ["Отступ рамки:"] = "Frame inset:",
+        ["Отступ:"] = "Padding:",
+        ["Очистить снимок в активном слоте (с подтверждением)"] =
+            "Clear the snapshot in the active slot (with confirmation)",
+        ["Параметры вывода вставлены."] = "Output parameters pasted.",
+        ["Параметры захвата вставлены."] = "Capture parameters pasted.",
+        ["Переключить интерфейс на русский"] = "Switch UI to Russian",
+        ["Подложка:"] = "Backdrop:",
+        ["Показ:"] = "Show:",
+        ["Показывать логотип при запуске"] = "Show logo at startup",
+        ["Показывать логотип при запуске (короткая вспышка по центру)."] =
+            "Show the logo at startup (a short flash in the center).",
+        ["Показывать панель вывода"] = "Show the output panel",
+        ["При запуске не показывать окно — программа живёт в трее."] =
+            "Do not show the window at startup — the app lives in the tray.",
+        ["Применить рамку ко всем элементам профиля"] =
+            "Apply the frame to all profile elements",
+        ["Проигрывать короткий звук при запуске программы."] =
+            "Play a short sound when the app starts.",
+        ["Профиль «{0}» создан и сохранён."] = "Profile \"{0}\" created and saved.",
+        ["Размытие:"] = "Blur:",
+        ["Рамка"] = "Frame",
+        ["Рамка применена ко всем."] = "Frame applied to all.",
+        ["Резкость (0–100):"] = "Sharpness (0–100):",
+        ["Сбросить зум и вписать снимок в окно"] =
+            "Reset zoom and fit the snapshot to the window",
+        ["Свернуть окно в трей (программа продолжит работать)."] =
+            "Minimize the window to the tray (the app keeps running).",
+        ["Скопировано: {0}."] = "Copied: {0}.",
+        ["Скругление:"] = "Corner radius:",
+        ["Смещение X:"] = "Offset X:",
+        ["Смещение Y:"] = "Offset Y:",
+        ["Создать зону-ряд: N фигур в ряд из колонок кропа"] =
+            "Create a zone row: N shapes per row from crop columns",
+        ["Создать ряд"] = "Create row",
+        ["Сохранить как новый профиль"] = "Save as a new profile",
+        ["Стиль:"] = "Style:",
+        ["Считывать область (кроп)"] = "Read the area (crop)",
+        ["Тень:"] = "Shadow:",
+        ["Толщина:"] = "Thickness:",
+        ["Удалить выбранные объекты ({0})?"] = "Delete the selected objects ({0})?",
+        ["Хоткей захвата: откройте Tab в игре и нажмите эту клавишу (снимок и вырезка)."] =
+            "Capture hotkey: open Tab in game and press this key (snapshot and crop).",
+        ["Хоткей показа: показать запомненный снимок сверху экрана на заданное время."] =
+            "Show hotkey: display the stored snapshot at the top of the screen for the set time.",
+        ["Цвет обводки:"] = "Border color:",
+        ["Цвет подложки:"] = "Backdrop color:",
+        ["Цвет тени:"] = "Shadow color:",
+        ["Зона"] = "Zone",
+        ["Подношение убийцы"] = "Killer offering",
     };
 }

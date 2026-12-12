@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -1943,56 +1943,72 @@ public partial class MainForm : Form
     /// <summary>Логотип по центру и краткое описание программы (инжекты не используются).</summary>
     private Control LogoAndIntro()
     {
+        // Каждый элемент — отдельная строка таблицы: подписи больше не лежат поверх
+        // картинки и не срезают её низ, а высоты строк считаются по тексту (не режутся
+        // при другом масштабе шрифта и не дают пустых полос).
         var box = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            AutoSize = false,
-            Width = 584,
-            Height = 300,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
-            RowCount = 3,
+            RowCount = 6,
             BackColor = Theme.Bg,
             Margin = new Padding(0, 0, 0, 6),
         };
         box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         box.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
-        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 106));
-        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        for (int i = 1; i < 6; i++)
+            box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var pic = new PictureBox
         {
             Image = LoadLogo(),
             SizeMode = PictureBoxSizeMode.Zoom,
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
+            Height = 150,
             Margin = new Padding(0),
             BackColor = Theme.Bg,
         };
         box.Controls.Add(pic, 0, 0);
 
-        // Название DBDVibe и сайт под логотипом.
+        // Название DBDVibe, лозунг и сайт — под логотипом.
         var brand = new Label
         {
             Text = "DBDVibe",
-            Dock = DockStyle.Bottom,
-            AutoSize = false,
-            Height = 26,
+            AutoSize = true,
+            Dock = DockStyle.Top,
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = Color.White,
             Font = new Font("Segoe UI", 13f, FontStyle.Bold),
             BackColor = Theme.Bg,
-            Margin = new Padding(0, 8, 0, 0),
+            Margin = new Padding(0, 6, 0, 0),
         };
+        box.Controls.Add(brand, 0, 1);
+
+        var slogan = new Label
+        {
+            Text = Loc.T("Твоя игра. Твой экран. Твой вайб."),
+            AutoSize = true,
+            Dock = DockStyle.Top,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Theme.Dim,
+            Font = new Font(Theme.Small, FontStyle.Italic),
+            BackColor = Theme.Bg,
+            Margin = new Padding(0, 1, 0, 0),
+        };
+        box.Controls.Add(slogan, 0, 2);
+
         var site = new Label
         {
             Text = "dbdvibe.com",
-            Dock = DockStyle.Bottom,
-            AutoSize = false,
-            Height = 18,
+            AutoSize = true,
+            Dock = DockStyle.Top,
             TextAlign = ContentAlignment.MiddleCenter,
             ForeColor = Theme.Accent,
             Font = Theme.Small,
             BackColor = Theme.Bg,
-            Margin = new Padding(0),
+            Margin = new Padding(0, 1, 0, 0),
             Cursor = Cursors.Hand,
         };
         site.Click += (_, _) =>
@@ -2000,28 +2016,27 @@ public partial class MainForm : Form
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://dbdvibe.com") { UseShellExecute = true }); }
             catch { }
         };
-        pic.Controls.Add(brand);
-        pic.Controls.Add(site);
+        box.Controls.Add(site, 0, 3);
 
         var intro = _introLabel;
-        intro.Dock = DockStyle.Fill;
-        intro.AutoSize = false;
+        intro.AutoSize = true;
+        intro.Dock = DockStyle.Top;
         intro.ForeColor = Theme.Dim;
         intro.Font = Theme.Small;
         intro.TextAlign = ContentAlignment.MiddleCenter;
-        intro.Margin = new Padding(0);
+        intro.Margin = new Padding(0, 10, 0, 0);
         intro.Padding = new Padding(8, 0, 8, 0);
-        box.Controls.Add(intro, 0, 1);
+        box.Controls.Add(intro, 0, 4);
 
         var hint = _hintLabel;
-        hint.Dock = DockStyle.Fill;
-        hint.AutoSize = false;
+        hint.AutoSize = true;
+        hint.Dock = DockStyle.Top;
         hint.ForeColor = Theme.Dim;
         hint.Font = Theme.Small;
         hint.TextAlign = ContentAlignment.MiddleCenter;
-        hint.Margin = new Padding(0);
+        hint.Margin = new Padding(0, 4, 0, 0);
         hint.Padding = new Padding(8, 0, 8, 0);
-        box.Controls.Add(hint, 0, 2);
+        box.Controls.Add(hint, 0, 5);
 
         UpdateIntroText(intro, hint);
         return box;
@@ -2134,7 +2149,7 @@ public partial class MainForm : Form
         _tt.SetToolTip(_hotkeyShow, Loc.T("Хоткей показа: показать запомненный снимок сверху экрана на заданное время."));
         _tt.SetToolTip(_hotkeyMenu, Loc.T("Клавиша меню в игре: при её нажатии снимок снимается сам (по умолчанию Tab)."));
 
-        var card = Card(4, 40, 72, 44, 46);
+        var card = Card(5, 40, 72, 44, 120, 46);
 
         card.Controls.Add(LabelCell(Loc.T("Режим:")), 0, 0);
         card.Controls.Add(BuildCaptureModeRow(), 1, 0);
@@ -2257,7 +2272,11 @@ public partial class MainForm : Form
         rowCoord.Controls.Add(btn, 0, 0);
         rowCoord.Controls.Add(help, 1, 0);
 
-        card.Controls.Add(rowCoord, 0, 3);
+        var keyReg = BuildKeyRegistrationBlock();
+        card.Controls.Add(keyReg, 0, 3);
+        card.SetColumnSpan(keyReg, 2);
+
+        card.Controls.Add(rowCoord, 0, 4);
         card.SetColumnSpan(rowCoord, 2);
 
         return card;
@@ -2447,10 +2466,12 @@ public partial class MainForm : Form
 
     private Control BuildBehaviorCard()
     {
+        string captureKeyText = string.IsNullOrWhiteSpace(_settings.HotkeyCapture) ? "" : _settings.HotkeyCapture.ToUpperInvariant();
+        string showKeyText = string.IsNullOrWhiteSpace(_settings.HotkeyShow) ? "" : _settings.HotkeyShow.ToUpperInvariant();
         StyleCheck(_startMinimized, Loc.T("Запускать свёрнутым в трей"), _settings.StartMinimized);
         StyleCheck(_hideFromCapture, Loc.T("Скрывать панель от записи (OBS, стрим)"), _settings.HideFromCapture);
         StyleCheck(_autoClearBuffer,
-            Loc.T("Очищать снимок после показа (для повторного показа — снова F4)"), _settings.AutoClearBuffer);
+            Loc.F("Очищать снимок после показа (для повторного показа — снова {0})", captureKeyText), _settings.AutoClearBuffer);
         StyleCheck(_chkShowLogo, Loc.T("Показывать логотип при запуске"), _settings.ShowStartupLogo);
         StyleCheck(_chkStartupSound, Loc.T("Звук при запуске"), _settings.StartupSound);
 
@@ -2496,7 +2517,7 @@ public partial class MainForm : Form
 
         _tt.SetToolTip(_startMinimized, Loc.T("При запуске не показывать окно — программа живёт в трее."));
         _tt.SetToolTip(_hideFromCapture, Loc.T("Не показывать в записи OBS/стрима (Windows Display Affinity)."));
-        _tt.SetToolTip(_autoClearBuffer, Loc.T("После автоскрытия панели очистить снимок — повторный F2 ничего не покажет, пока снова не нажать F4."));
+        _tt.SetToolTip(_autoClearBuffer, Loc.F("После автоскрытия панели очистить снимок — повторный {0} ничего не покажет, пока снова не нажать {1}.", showKeyText, captureKeyText));
         _tt.SetToolTip(_chkShowLogo, Loc.T("Показывать логотип при запуске (короткая вспышка по центру)."));
         _tt.SetToolTip(_chkStartupSound, Loc.T("Проигрывать короткий звук при запуске программы."));
 
@@ -2521,6 +2542,26 @@ public partial class MainForm : Form
             ShowSavedFlash();
         };
 
+        var card = Card(7, 30, 30, 28, 28, 30, 30, 34);
+        card.Controls.Add(_startMinimized, 0, 0);
+        card.SetColumnSpan(_startMinimized, 2);
+        card.Controls.Add(_hideFromCapture, 0, 1);
+        card.SetColumnSpan(_hideFromCapture, 2);
+        card.Controls.Add(_autoClearBuffer, 0, 2);
+        card.SetColumnSpan(_autoClearBuffer, 2);
+        card.Controls.Add(showLimitRow, 0, 3);
+        card.SetColumnSpan(showLimitRow, 2);
+        card.Controls.Add(_chkShowLogo, 0, 5);
+        card.SetColumnSpan(_chkShowLogo, 2);
+        card.Controls.Add(_chkStartupSound, 0, 6);
+        card.SetColumnSpan(_chkStartupSound, 2);
+        return card;
+    }
+
+    /// <summary>Блок «Регистрация клавиш»: способ регистрации хоткеев и пояснение.
+    /// Стоит в карточке захвата, над кнопкой «Координатор».</summary>
+    private Control BuildKeyRegistrationBlock()
+    {
         // Режим регистрации хоткеев: только в игре (по умолчанию, хук к процессу DBD)
         // или во всей системе (классический RegisterHotKey).
         string capKey = string.IsNullOrWhiteSpace(_settings.HotkeyCapture) ? "" : " " + _settings.HotkeyCapture.ToUpperInvariant();
@@ -2582,26 +2623,22 @@ public partial class MainForm : Form
             ShowSavedFlash();
         };
 
-        var card = Card(9, 30, 30, 28, 28, 30, 30, 34, 34, 96);
-        card.Controls.Add(_startMinimized, 0, 0);
-        card.SetColumnSpan(_startMinimized, 2);
-        card.Controls.Add(_hideFromCapture, 0, 1);
-        card.SetColumnSpan(_hideFromCapture, 2);
-        card.Controls.Add(_autoClearBuffer, 0, 2);
-        card.SetColumnSpan(_autoClearBuffer, 2);
-        card.Controls.Add(showLimitRow, 0, 3);
-        card.SetColumnSpan(showLimitRow, 2);
-        card.Controls.Add(_chkShowLogo, 0, 5);
-        card.SetColumnSpan(_chkShowLogo, 2);
-        card.Controls.Add(_chkStartupSound, 0, 6);
-        card.SetColumnSpan(_chkStartupSound, 2);
-        card.Controls.Add(modeLabel, 0, 7);
-        card.SetColumnSpan(modeLabel, 2);
-        card.Controls.Add(mode, 0, 8);
-        card.SetColumnSpan(mode, 2);
-        card.Controls.Add(modeHint, 0, 9);
-        card.SetColumnSpan(modeHint, 2);
-        return card;
+        var block = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = false,
+            ColumnCount = 1,
+            RowCount = 3,
+            Margin = new Padding(0),
+            BackColor = Theme.Card,
+        };
+        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        block.Controls.Add(modeLabel, 0, 0);
+        block.Controls.Add(mode, 0, 1);
+        block.Controls.Add(modeHint, 0, 2);
+        return block;
     }
 
     private static void StyleCheck(CheckBox check, string text, bool checkedValue)

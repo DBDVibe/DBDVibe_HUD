@@ -965,7 +965,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             }
             catch (Exception)
             {
-                UpdateStatus("Не удалось открыть папку со снимком.");
+                UpdateStatus(Loc.T("Не удалось открыть папку со снимком."));
             }
         };
         pathRow.Controls.Add(btnOpenFolder);
@@ -1420,7 +1420,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 {
                     int idx = i;
                     var z = L.ManualZones[i];
-                    var name = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (idx + 1) : z.Name;
+                    var name = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (idx + 1) : z.Name;
                     // Карточка зоны: кнопка-фигура, переключатели «Захват/Вывод», ✎, ✕.
                     var card = new TableLayoutPanel
                     {
@@ -1731,7 +1731,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         PushUndo();
         var z = new AreaConfig
         {
-            Name = "Зона " + (L.ManualZones.Count + 1),
+            Name = Loc.T("Зона") + " " + (L.ManualZones.Count + 1),
             Enabled = true,
             ShowOutput = true,
             CaptLeft = 0.4f,
@@ -1791,7 +1791,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 L.ManualZones.Add(new AreaConfig
                 {
-                    Name = string.IsNullOrWhiteSpace(t.Name) ? "Зона" : t.Name,
+                    Name = string.IsNullOrWhiteSpace(t.Name) ? Loc.T("Зона") : t.Name,
                     Shape = t.Shape,
                     Enabled = true,
                     ShowOutput = true,
@@ -1833,15 +1833,15 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         const float hexRatio = 0.866f;
         var shapes = new List<(string Name, int Shape, float W, float H, int OutW, int OutH)>
         {
-            ("Круг", AreaShape.Circle, capW, capH, 90, 90),
-            ("Ромб", AreaShape.Rhombus, capW, capH, 90, 90),
-            ("Ромб", AreaShape.Rhombus, capW, capH, 90, 90),
-            ("Ромб", AreaShape.Rhombus, capW, capH, 90, 90),
-            ("Ромб", AreaShape.Rhombus, capW, capH, 90, 90),
-            ("Шестиугольник", AreaShape.Hexagon, capW, capH, (int)Math.Round(90 * hexRatio), 90),
-            ("Квадрат", AreaShape.Square, capW, capH, 90, 90),
-            ("Квадрат", AreaShape.Square, capW, capH, 90, 90),
-            ("Квадрат", AreaShape.Square, capW, capH, 90, 90),
+            (Loc.T("Круг"), AreaShape.Circle, capW, capH, 90, 90),
+            (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
+            (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
+            (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
+            (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
+            (Loc.T("Шестиугольник"), AreaShape.Hexagon, capW, capH, (int)Math.Round(90 * hexRatio), 90),
+            (Loc.T("Квадрат"), AreaShape.Square, capW, capH, 90, 90),
+            (Loc.T("Квадрат"), AreaShape.Square, capW, capH, 90, 90),
+            (Loc.T("Квадрат"), AreaShape.Square, capW, capH, 90, 90),
         };
         // Шаг между фигурами — в долях ШИРИНЫ экрана: кроп в px = 90px, шаг 90*1.15=103px → 103/2560.
         const float stepFrac = 0.03515625f * 1.15f; // ~90px шаг в долях ширины (на 2560)
@@ -2157,7 +2157,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 bool isOut = item >= ManualOutBase;
                 int zIdx = isOut ? item - ManualOutBase : item - ManualBase;
-                _detailsTitle.Text = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (zIdx + 1) : z.Name;
+                _detailsTitle.Text = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (zIdx + 1) : z.Name;
                 _animShow.SelectedIndex = Math.Clamp(z.AnimShow, 0, AnimKind.Names.Length - 1);
                 _animHide.SelectedIndex = Math.Clamp(z.AnimHide, 0, AnimKind.Names.Length - 1);
                 _slideCombo.SelectedIndex = z.SlideFrom switch
@@ -4971,7 +4971,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 if (!z.Enabled)
                     continue;
                 var rect = ManualZoneImage(i);
-                string zname = string.IsNullOrWhiteSpace(z.Name) ? "Зона " + (i + 1) : z.Name;
+                string zname = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (i + 1) : z.Name;
                 DrawZone(g, rect, Theme.Warn, zname, IsSelected(ManualBase + i), z.Shape);
             }
         }
@@ -5091,10 +5091,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             hidden = area ? !AreaItem(item).Enabled : L.Panels[item].Hidden;
         }
-        string name = item == SelKiller ? "Подношение киллера"
-            : item == SelMy ? "Ваше подношение"
-            : item == SelMap ? "Карта"
-            : item >= ManualBase ? (L.ManualZoneAt(item >= ManualOutBase ? item - ManualOutBase : item - ManualBase)?.Name ?? "Зона")
+        string name = item == SelKiller ? Loc.T("Подношение киллера")
+            : item == SelMy ? Loc.T("Ваше подношение")
+            : item == SelMap ? Loc.T("Карта")
+            : item >= ManualBase ? (L.ManualZoneAt(item >= ManualOutBase ? item - ManualOutBase : item - ManualBase)?.Name ?? Loc.T("Зона"))
             : L.Panels[item].Name;
         int animShow = area
             ? AreaItem(item).AnimShow
@@ -5118,7 +5118,7 @@ if (hidden)
             using var penH = new Pen(Color.FromArgb(110, 110, 130), 1f) { DashStyle = DashStyle.Dot };
             g.DrawRectangle(penH, sr.X, sr.Y, sr.Width, sr.Height);
             using var fontH = new Font("Segoe UI", 8.5f);
-            g.DrawString($"{name} В· СЃРєСЂС‹С‚", fontH,
+            g.DrawString($"{name} · {Loc.T("скрыт")}", fontH,
                 new SolidBrush(Color.FromArgb(150, 150, 170)), sr.X + 4, sr.Y + 2);
             return;
         }
