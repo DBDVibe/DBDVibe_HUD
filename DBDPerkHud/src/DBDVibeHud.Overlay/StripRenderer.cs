@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Threading.Tasks;
 using DBDVibeHud.Core.Template;
 
 namespace DBDVibeHud.Overlay;
@@ -156,6 +157,106 @@ public static class StripRenderer
         }
 
         return ToPArgbFrame(dst, width, height, frame.X, frame.Y);
+    }
+
+    /// <summary>Lanczos-ресемплинг (a=2): разделимый, веса считаются заранее, строки — параллельно.
+    /// Вызывается один раз на захват (не на кадр), поэтому нагрузка минимальна.</summary>
+    public static StripFrame? ResizeLanczos(StripFrame frame, int width, int height)
+    {
+        if (frame == null || width <= 0 || height <= 0)
+            return frame;
+        if (width == frame.Width && height == frame.Height)
+            return frame;
+
+        int sw = frame.Width, sh = frame.Height, dw = width, dh = height;
+        var wx = BuildWeights(sw, dw, out int tapsX);
+        var wy = BuildWeights(sh, dh, out int tapsY);
+        var tmp = new float[dw * sh * 4];
+        var src = frame.Bgra;
+
+        Parallel.For(0, sh, y =>
+        {
+            for (int x = 0; x < dw; x++)
+            {
+                var (start, wts, sum) = wx[x];
+                float b = 0, g = 0, r = 0, a = 0;
+                for (int k = 0; k < tapsX; k++)
+                {
+                    int sx = Math.Clamp(start + k, 0, sw - 1);
+                    int si = (y * sw + sx) * 4;
+                    float w = wts[k];
+                    b += src[si] * w;
+                    g += src[si + 1] * w;
+                    r += src[si + 2] * w;
+                    a += src[si + 3] * w;
+                }
+                float inv = sum != 0 ? 1f / sum : 0f;
+                int di = (y * dw + x) * 4;
+                tmp[di] = b * inv;
+                tmp[di + 1] = g * inv;
+                tmp[di + 2] = r * inv;
+                tmp[di + 3] = a * inv;
+            }
+        });
+
+        var dst = new byte[dw * dh * 4];
+        Parallel.For(0, dh, y =>
+        {
+            var (start, wts, sum) = wy[y];
+            float inv = sum != 0 ? 1f / sum : 0f;
+            for (int x = 0; x < dw; x++)
+            {
+                float b = 0, g = 0, r = 0, a = 0;
+                for (int k = 0; k < tapsY; k++)
+                {
+                    int sy = Math.Clamp(start + k, 0, sh - 1);
+                    int si = (sy * dw + x) * 4;
+                    float w = wts[k];
+                    b += tmp[si] * w;
+                    g += tmp[si + 1] * w;
+                    r += tmp[si + 2] * w;
+                    a += tmp[si + 3] * w;
+                }
+                int di = (y * dw + x) * 4;
+                dst[di] = (byte)Math.Clamp((int)Math.Round(b * inv), 0, 255);
+                dst[di + 1] = (byte)Math.Clamp((int)Math.Round(g * inv), 0, 255);
+                dst[di + 2] = (byte)Math.Clamp((int)Math.Round(r * inv), 0, 255);
+                dst[di + 3] = (byte)Math.Clamp((int)Math.Round(a * inv), 0, 255);
+            }
+        });
+
+        return new StripFrame(dst, dw, dh, frame.X, frame.Y);
+    }
+
+    private static (int Start, float[] W, float Sum)[] BuildWeights(int srcSize, int dstSize, out int taps)
+    {
+        double scale = (double)srcSize / dstSize;
+        double support = 2.0 * Math.Max(1.0, scale);
+        taps = (int)Math.Ceiling(support * 2.0) + 1;
+        var res = new (int, float[], float)[dstSize];
+        for (int i = 0; i < dstSize; i++)
+        {
+            double center = (i + 0.5) * scale - 0.5;
+            int start = (int)Math.Floor(center - support);
+            var w = new float[taps];
+            float sum = 0;
+            for (int k = 0; k < taps; k++)
+            {
+                double d = (start + k - center) / Math.Max(1.0, scale);
+                double v = Math.Abs(d) < 2.0 ? LanczosKernel(d) : 0;
+                w[k] = (float)v;
+                sum += w[k];
+            }
+            res[i] = (start, w, sum);
+        }
+        return res;
+    }
+
+    private static double LanczosKernel(double x)
+    {
+        if (Math.Abs(x) < 1e-9) return 1.0;
+        double px = Math.PI * x;
+        return Math.Sin(px) * Math.Sin(px / 2.0) / (px * px / 2.0);
     }
 
     /// <summary>

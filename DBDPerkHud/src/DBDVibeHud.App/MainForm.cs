@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -702,7 +702,7 @@ public partial class MainForm : Form
                     var crop = CropArea(frame, w, h, zx, zy, zw, zh);
                     if (crop == null)
                         continue;
-                    crop = ScaleCrop(crop, zw, zh, z.CaptScale);
+                    crop = ScaleCrop(crop, zw, zh, z.CaptScale, _settings.Layout.Resampler);
                     int cw = crop.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
                     int ch = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
 
@@ -731,7 +731,7 @@ public partial class MainForm : Form
                         fh = side;
                     }
 
-                    crop = ScaleCropTo(crop, cw, ch, fw, fh);
+                    crop = ScaleCropTo(crop, cw, ch, fw, fh, _settings.Layout.Resampler);
                     if (crop == null)
                         continue;
                     var shaped = CropShapeMask(crop, fw, fh, z.Shape);
@@ -748,7 +748,7 @@ public partial class MainForm : Form
                 var crop2 = CropArea(frame, w, h, zx, zy, zw, zh);
                 if (crop2 == null)
                     continue;
-                crop2 = ScaleCrop(crop2, zw, zh, z.CaptScale);
+                crop2 = ScaleCrop(crop2, zw, zh, z.CaptScale, _settings.Layout.Resampler);
                 int cw2 = crop2.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
                 int ch2 = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
                 var cut = new TabStripCut.RowCut(crop2, cw2, ch2);
@@ -757,6 +757,7 @@ public partial class MainForm : Form
                 if (composed != null)
                     panels.Add((composed.Bgra, composed.Width, composed.Height, ManualBase + i));
             }
+            SharpenPanels(panels, _settings.Layout.Sharpness, _settings.Layout.SharpMode);
             return panels;
         }
 
@@ -837,13 +838,14 @@ public partial class MainForm : Form
             }
         }
 
+        SharpenPanels(panels, _settings.Layout.Sharpness, _settings.Layout.SharpMode);
         return panels;
     }
 
     /// <summary>Применяет явный размер вывода (px), заданный в редакторе (0 — авто).
     /// Для круга (forceSquare=true) размер приводится к квадрату по большей стороне,
     /// чтобы вывод оставался кругом и не растягивался в эллипс.</summary>
-    private static StripFrame? ApplyOutputSize(StripFrame? frame, int outW, int outH, bool forceSquare = false)
+    private StripFrame? ApplyOutputSize(StripFrame? frame, int outW, int outH, bool forceSquare = false)
     {
         if (frame == null || outW <= 0 || outH <= 0)
             return frame;
@@ -853,7 +855,90 @@ public partial class MainForm : Form
             outW = side;
             outH = side;
         }
+        if (_settings.Layout.Resampler == 1)
+            return StripRenderer.ResizeLanczos(frame, outW, outH) ?? frame;
         return StripRenderer.Resize(frame, outW, outH) ?? frame;
+    }
+
+    /// <summary>Лёгкий unsharp mask для маленьких панелей (0 — выключено).</summary>
+    private static void SharpenPanels(List<(byte[] Bgra, int W, int H, int Player)> panels, int sharpness, int mode)
+    {
+        int pct = Math.Clamp(sharpness, 0, 100);
+        if (pct <= 0 || panels == null)
+            return;
+
+        if (mode == 1)
+        {
+            // CAS: контрастно-адаптивная резкость, без ореолов на мелких деталях.
+            float strength = pct / 100f;
+            for (int i = 0; i < panels.Count; i++)
+            {
+                var (src, w, h, player) = panels[i];
+                if (w < 3 || h < 3)
+                    continue;
+                var dst = (byte[])src.Clone();
+                for (int y = 1; y < h - 1; y++)
+                {
+                    int row = y * w;
+                    for (int x = 1; x < w - 1; x++)
+                    {
+                        int idx = (row + x) * 4;
+                        if (src[idx + 3] == 0)
+                            continue;
+                        for (int c = 0; c < 3; c++)
+                        {
+                            float e = src[idx + c] / 255f;
+                            float b = src[((y - 1) * w + x) * 4 + c] / 255f;
+                            float d = src[(row + x - 1) * 4 + c] / 255f;
+                            float f = src[(row + x + 1) * 4 + c] / 255f;
+                            float hh = src[((y + 1) * w + x) * 4 + c] / 255f;
+                            float mn = Math.Min(Math.Min(b, d), Math.Min(f, hh));
+                            float mx = Math.Max(Math.Max(b, d), Math.Max(f, hh));
+                            float amp = Math.Clamp(Math.Min(mn, 1f - mx) / Math.Max(mx, 1e-4f), 0f, 1f);
+                            amp = MathF.Sqrt(amp) * strength;
+                            if (amp <= 0.0001f)
+                                continue;
+                            float wgt = -amp / (8f - 3f * amp);
+                            float o = (b * wgt + d * wgt + f * wgt + hh * wgt + e) / (1f + 4f * wgt);
+                            dst[idx + c] = (byte)Math.Clamp((int)Math.Round(o * 255f), 0, 255);
+                        }
+                    }
+                }
+                panels[i] = (dst, w, h, player);
+            }
+            return;
+        }
+
+        float amount = pct / 100f * 1.2f;
+        for (int i = 0; i < panels.Count; i++)
+        {
+            var (src, w, h, player) = panels[i];
+            if (w < 3 || h < 3)
+                continue;
+            var dst = (byte[])src.Clone();
+            for (int y = 1; y < h - 1; y++)
+            {
+                int row = y * w;
+                for (int x = 1; x < w - 1; x++)
+                {
+                    int idx = (row + x) * 4;
+                    if (src[idx + 3] == 0)
+                        continue;
+                    for (int c = 0; c < 3; c++)
+                    {
+                        int sum = 0;
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                                sum += src[((y + dy) * w + (x + dx)) * 4 + c];
+                        int avg = sum / 9;
+                        int v = src[idx + c];
+                        int s = v + (int)Math.Round((v - avg) * amount);
+                        dst[idx + c] = (byte)Math.Clamp(s, 0, 255);
+                    }
+                }
+            }
+            panels[i] = (dst, w, h, player);
+        }
     }
 
     private static TemplateProfile BuildTemplate(LayoutSettings layout)
@@ -886,7 +971,7 @@ public partial class MainForm : Form
 
     /// <summary>Масштабирует BGRA-кроп (захват) — отдельный масштаб зоны захвата CaptScale.
     /// Nearest-neighbor, увеличивает кроп в scale раз (scale ≤ 1 не меняет).</summary>
-    private static byte[]? ScaleCrop(byte[]? bgra, int cw, int ch, float scale)
+    private static byte[]? ScaleCrop(byte[]? bgra, int cw, int ch, float scale, int resampler)
     {
         if (bgra == null || cw <= 0 || ch <= 0 || scale <= 0f || Math.Abs(scale - 1f) < 0.001f)
             return bgra;
@@ -894,33 +979,20 @@ public partial class MainForm : Form
         int nh = Math.Max(1, (int)Math.Round(ch * scale));
         if (nw == cw && nh == ch)
             return bgra;
-        byte[] dst = new byte[nw * nh * 4];
-        for (int yy = 0; yy < nh; yy++)
-        {
-            int sy = Math.Min(ch - 1, yy * ch / nh);
-            for (int xx = 0; xx < nw; xx++)
-            {
-                int sx = Math.Min(cw - 1, xx * cw / nw);
-                int s = (sy * cw + sx) * 4;
-                int d = (yy * nw + xx) * 4;
-                dst[d] = bgra[s];
-                dst[d + 1] = bgra[s + 1];
-                dst[d + 2] = bgra[s + 2];
-                dst[d + 3] = bgra[s + 3];
-            }
-        }
-        return dst;
+        return ScaleCropTo(bgra, cw, ch, nw, nh, resampler);
     }
 
     /// <summary>Масштабирует BGRA-кроп до ТОЧНОГО размера (бикубик) — для фигурного вывода.
     /// Нужно, чтобы маску фигуры накладывать уже в финальной геометрии: иначе после маски
     /// неравномерный resize до OutW×OutH сжимает контур (гекс превращается в «другую фигуру»).</summary>
-    private static byte[]? ScaleCropTo(byte[]? bgra, int cw, int ch, int nw, int nh)
+    private static byte[]? ScaleCropTo(byte[]? bgra, int cw, int ch, int nw, int nh, int resampler)
     {
         if (bgra == null || cw <= 0 || ch <= 0 || nw <= 0 || nh <= 0)
             return null;
         if (cw == nw && ch == nh)
             return bgra;
+        if (resampler == 1)
+            return StripRenderer.ResizeLanczos(new StripFrame(bgra, cw, ch, 0, 0), nw, nh)?.Bgra;
 
         using var src = new Bitmap(cw, ch, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         var sd = src.LockBits(new Rectangle(0, 0, cw, ch),
@@ -1075,11 +1147,14 @@ public partial class MainForm : Form
             StartedAt = DateTime.UtcNow,
         };
         _isAnimating = true;
-        _animTimer.Start();
 
-        // Сразу рисуем первый кадр (при maxShow<=0 длительность 0 → ev=1, панель сразу видна).
+        // Сначала рисуем первый кадр (прозрачный при fade/slide) и показываем окно,
+        // и только потом запускаем отсчёт: создание/показ layered-окна не должно
+        // съедать начало анимации появления (из-за этого fade-in был почти не виден).
         RenderPanelsAtTime(panels, rects, 0.0, hidePhase: false);
         _overlay.SetVisible(true);
+        _anim.StartedAt = DateTime.UtcNow;
+        _animTimer.Start();
         ScheduleAutoHide(demo);
     }
 

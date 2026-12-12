@@ -235,6 +235,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private readonly WheelBar _opacity = new();
     private readonly Label _opacityValue = new();
     private readonly FocusWheel _duration = new();
+    private readonly FocusWheel _sharpness = new();
+    private readonly WheelBox _resampler = new();
+    private readonly WheelBox _sharpMode = new();
     private Panel? _side; // правая панель с Autoscroll — для сохранения прокрутки при переключении выбора
 
     public LayoutEditorForm(AppSettings settings, Action apply, Action<string?>? playPreview = null)
@@ -3570,6 +3573,47 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             MarkProfileDirty();
         };
 
+        _sharpness.Minimum = 0;
+        _sharpness.Maximum = 100;
+        _sharpness.Width = 90;
+        _sharpness.BackColor = Theme.InputBg;
+        _sharpness.ForeColor = Theme.Text;
+        _sharpness.Value = Math.Clamp(L.Sharpness, 0, 100);
+        _sharpness.ValueChanged += (_, _) =>
+        {
+            if (_sync) return;
+            L.Sharpness = (int)_sharpness.Value;
+            MarkProfileDirty();
+        };
+
+        _resampler.Items.AddRange(new object[] { Loc.T("Бикубик"), Loc.T("Lanczos") });
+        _resampler.Width = 150;
+        _resampler.BackColor = Theme.InputBg;
+        _resampler.ForeColor = Theme.Text;
+        _resampler.FlatStyle = FlatStyle.Flat;
+        _resampler.SelectedIndex = L.Resampler == 1 ? 1 : 0;
+        _tooltip.SetToolTip(_resampler, Loc.T("Бикубик: мягче и быстрее. Lanczos: резче и детальнее, но чуть дороже — считается один раз на захват, не на кадр."));
+        _resampler.SelectedIndexChanged += (_, _) =>
+        {
+            if (_sync) return;
+            L.Resampler = _resampler.SelectedIndex == 1 ? 1 : 0;
+            MarkProfileDirty();
+        };
+
+        _sharpMode.Items.AddRange(new object[] { Loc.T("Unsharp"), Loc.T("CAS") });
+        _sharpMode.Width = 150;
+        _sharpMode.BackColor = Theme.InputBg;
+        _sharpMode.ForeColor = Theme.Text;
+        _sharpMode.FlatStyle = FlatStyle.Flat;
+        _sharpMode.SelectedIndex = L.SharpMode == 1 ? 1 : 0;
+        _tooltip.SetToolTip(_sharpMode, Loc.T("Unsharp — обычная резкость (может давать ореолы). CAS — адаптивная: усиливает края без ореолов, лучше для мелких иконок."));
+        _sharpMode.SelectedIndexChanged += (_, _) =>
+        {
+            if (_sync) return;
+            L.SharpMode = _sharpMode.SelectedIndex == 1 ? 1 : 0;
+            MarkProfileDirty();
+        };
+
         _btnPlay.Text = Loc.T("▶ Воспроизвести");
         _btnPlay.Width = 280;
         _btnPlay.Height = 38;
@@ -3594,6 +3638,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         };
         stack.Controls.Add(DisplayRow(Loc.T("Непрозрачность (0 = прозрачно):"), SliderPair(_opacity, _opacityValue)));
         stack.Controls.Add(DisplayRow(Loc.T("Показ на экране, сек (0 = всегда):"), _duration));
+        stack.Controls.Add(DisplayRow(Loc.T("Резкость (0–100):"), _sharpness));
+        stack.Controls.Add(DisplayRow(Loc.T("Метод резкости:"), _sharpMode));
+        stack.Controls.Add(DisplayRow(Loc.T("Масштабирование:"), _resampler));
         stack.Controls.Add(_btnPlay);
         return stack;
     }
@@ -3653,6 +3700,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _opacityValue.Text = $"{_opacity.Value}%";
         _duration.Value = Math.Clamp((L.EffectiveShowDurationMs + 999) / 1000,
             (int)_duration.Minimum, (int)_duration.Maximum);
+        _sharpness.Value = Math.Clamp(L.Sharpness, (int)_sharpness.Minimum, (int)_sharpness.Maximum);
+        if (_resampler.Items.Count > 0)
+            _resampler.SelectedIndex = L.Resampler == 1 && _resampler.Items.Count > 1 ? 1 : 0;
+        if (_sharpMode.Items.Count > 0)
+            _sharpMode.SelectedIndex = L.SharpMode == 1 && _sharpMode.Items.Count > 1 ? 1 : 0;
         _settings.Opacity = L.EffectiveOpacity;
         _settings.ShowDurationMs = L.EffectiveShowDurationMs;
         _sync = false;

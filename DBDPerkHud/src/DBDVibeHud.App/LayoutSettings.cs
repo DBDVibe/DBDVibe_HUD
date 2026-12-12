@@ -307,6 +307,15 @@ public sealed class LayoutSettings
     public int RefW { get; set; } = 2560;
     public int RefH { get; set; } = 1440;
 
+    /// <summary>Резкость вывода (unsharp mask), 0..100; 0 — выключено.</summary>
+    public int Sharpness { get; set; } = 20;
+
+    /// <summary>Ресемплер вывода: 0 — бикубик (GDI+), 1 — Lanczos.</summary>
+    public int Resampler { get; set; }
+
+    /// <summary>Метод резкости: 0 — unsharp mask, 1 — CAS (contrast adaptive).</summary>
+    public int SharpMode { get; set; }
+
     /// <summary>Подношение киллера — отдельный квадрат снимка.</summary>
     public AreaConfig KillerOffering { get; set; } = new();
 
@@ -570,6 +579,9 @@ public sealed class LayoutSettings
 
         RefW = RefW <= 0 ? 2560 : RefW;
         RefH = RefH <= 0 ? 1440 : RefH;
+        Sharpness = Math.Clamp(Sharpness, 0, 100);
+        Resampler = Resampler == 1 ? 1 : 0;
+        SharpMode = SharpMode == 1 ? 1 : 0;
         foreach (var a in ManualZones) MigrateOut(a);
         MigrateOut(KillerOffering);
         MigrateOut(MyOffering);
@@ -604,6 +616,7 @@ public sealed class LayoutSettings
         Opacity = Opacity, ShowDurationMs = ShowDurationMs,
         AutoOpacity = AutoOpacity, ManualOpacity = ManualOpacity,
         AutoShowDurationMs = AutoShowDurationMs, ManualShowDurationMs = ManualShowDurationMs,
+        RefW = RefW, RefH = RefH, Sharpness = Sharpness, Resampler = Resampler, SharpMode = SharpMode,
         ShowRepeats = ShowRepeats,
         ZoneMode = ZoneMode,
         FrameForcedBorderCleared = FrameForcedBorderCleared,
