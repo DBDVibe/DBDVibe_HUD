@@ -711,10 +711,12 @@ public partial class MainForm : Form
                     // растягивался до OutW×OutH (гекс 78×90) — контур сжимался по X,
                     // и шестиугольник выглядел «другой фигурой».
                     int fw, fh;
-                    if (z.OutW > 0 && z.OutH > 0)
+                    int ow = z.OutPixelsW(w);
+                    int oh = z.OutPixelsH(h);
+                    if (ow > 0 && oh > 0)
                     {
-                        fw = z.OutW;
-                        fh = z.OutH;
+                        fw = ow;
+                        fh = oh;
                     }
                     else
                     {
@@ -751,7 +753,7 @@ public partial class MainForm : Form
                 int ch2 = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
                 var cut = new TabStripCut.RowCut(crop2, cw2, ch2);
                 var composed = StripRenderer.ComposeAt(cut, z.Scale <= 0 ? 1f : z.Scale, frame: ToFrameSpec(z.Frame));
-                composed = ApplyOutputSize(composed, z.OutW, z.OutH);
+                composed = ApplyOutputSize(composed, z.OutPixelsW(w), z.OutPixelsH(h));
                 if (composed != null)
                     panels.Add((composed.Bgra, composed.Width, composed.Height, ManualBase + i));
             }
@@ -773,7 +775,7 @@ public partial class MainForm : Form
             if (cfg.Hidden)
                 continue;
             var composed = StripRenderer.ComposeAt(rows[i], cfg.Scale <= 0 ? _settings.Scale : cfg.Scale, frame: ToFrameSpec(cfg.Frame));
-            composed = ApplyOutputSize(composed, cfg.OutW, cfg.OutH);
+            composed = ApplyOutputSize(composed, cfg.OutPixelsW(w), cfg.OutPixelsH(h));
             if (composed != null)
                 panels.Add((composed.Bgra, composed.Width, composed.Height, i));
         }
@@ -791,7 +793,7 @@ public partial class MainForm : Form
             {
                 var cut = new TabStripCut.RowCut(crop, kw, kh);
                 var composed = StripRenderer.ComposeAt(cut, killer.Scale <= 0 ? 1f : killer.Scale, frame: ToFrameSpec(killer.Frame));
-                composed = ApplyOutputSize(composed, killer.OutW, killer.OutH);
+                composed = ApplyOutputSize(composed, killer.OutPixelsW(w), killer.OutPixelsH(h));
                 if (composed != null)
                     panels.Add((composed.Bgra, composed.Width, composed.Height, KillerIndex));
             }
@@ -810,7 +812,7 @@ public partial class MainForm : Form
             {
                 var mcut = new TabStripCut.RowCut(mcrop, mw, mh);
                 var mcomposed = StripRenderer.ComposeAt(mcut, my.Scale <= 0 ? 1f : my.Scale, frame: ToFrameSpec(my.Frame));
-                mcomposed = ApplyOutputSize(mcomposed, my.OutW, my.OutH);
+                mcomposed = ApplyOutputSize(mcomposed, my.OutPixelsW(w), my.OutPixelsH(h));
                 if (mcomposed != null)
                     panels.Add((mcomposed.Bgra, mcomposed.Width, mcomposed.Height, MyIndex));
             }
@@ -829,7 +831,7 @@ public partial class MainForm : Form
             {
                 var mcut = new TabStripCut.RowCut(mcrop, mw, mh);
                 var mcomposed = StripRenderer.ComposeAt(mcut, map.Scale <= 0 ? 1f : map.Scale, frame: ToFrameSpec(map.Frame));
-                mcomposed = ApplyOutputSize(mcomposed, map.OutW, map.OutH);
+                mcomposed = ApplyOutputSize(mcomposed, map.OutPixelsW(w), map.OutPixelsH(h));
                 if (mcomposed != null)
                     panels.Add((mcomposed.Bgra, mcomposed.Width, mcomposed.Height, MapIndex));
             }

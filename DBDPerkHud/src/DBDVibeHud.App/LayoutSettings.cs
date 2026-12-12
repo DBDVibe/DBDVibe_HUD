@@ -82,6 +82,23 @@ public sealed class PanelConfig
     /// <summary>Явная высота вывода на экране, px (0 — автоматически по Scale).</summary>
     public int OutH { get; set; }
 
+    /// <summary>Ширина вывода в долях эталонной ширины профиля (0 — использовать OutW).</summary>
+    public float OutWFrac { get; set; }
+
+    /// <summary>Высота вывода в долях эталонной высоты профиля (0 — использовать OutH).</summary>
+    public float OutHFrac { get; set; }
+
+    public int OutPixelsW(int refW) => OutWFrac > 0 ? Math.Max(1, (int)Math.Round(OutWFrac * refW)) : OutW;
+    public int OutPixelsH(int refH) => OutHFrac > 0 ? Math.Max(1, (int)Math.Round(OutHFrac * refH)) : OutH;
+
+    public void SetOutPixels(int w, int h, int refW, int refH)
+    {
+        OutW = w;
+        OutH = h;
+        OutWFrac = refW > 0 && w > 0 ? (float)w / refW : 0f;
+        OutHFrac = refH > 0 && h > 0 ? (float)h / refH : 0f;
+    }
+
     /// <summary>Анимация появления (AnimKind); по умолчанию Slide — самая настраиваемая и стабильная.</summary>
     public int AnimShow { get; set; } = AnimKind.Slide;
 
@@ -169,6 +186,24 @@ public sealed class AreaConfig
     /// <summary>Явная высота вывода, px (0 — авто).</summary>
     public int OutH { get; set; }
 
+    /// <summary>Ширина вывода в долях эталонной ширины профиля (0 — использовать OutW).</summary>
+    public float OutWFrac { get; set; }
+
+    /// <summary>Высота вывода в долях эталонной высоты профиля (0 — использовать OutH).</summary>
+    public float OutHFrac { get; set; }
+
+    public int OutPixelsW(int refW) => OutWFrac > 0 ? Math.Max(1, (int)Math.Round(OutWFrac * refW)) : OutW;
+    public int OutPixelsH(int refH) => OutHFrac > 0 ? Math.Max(1, (int)Math.Round(OutHFrac * refH)) : OutH;
+
+    /// <summary>Задаёт размер вывода в px и запоминает его долей эталонного разрешения.</summary>
+    public void SetOutPixels(int w, int h, int refW, int refH)
+    {
+        OutW = w;
+        OutH = h;
+        OutWFrac = refW > 0 && w > 0 ? (float)w / refW : 0f;
+        OutHFrac = refH > 0 && h > 0 ? (float)h / refH : 0f;
+    }
+
     public int AnimShow { get; set; } = AnimKind.Slide;
     public int AnimHide { get; set; } = AnimKind.Fade;
 
@@ -208,6 +243,7 @@ public sealed class AreaConfig
         ShowOutput = ShowOutput,
         CaptLeft = CaptLeft, CaptTop = CaptTop, CaptWidth = CaptWidth, CaptHeight = CaptHeight,
         X = X, Y = Y, Scale = Scale, CaptScale = CaptScale, OutW = OutW, OutH = OutH,
+        OutWFrac = OutWFrac, OutHFrac = OutHFrac,
         AnimShow = AnimShow, AnimHide = AnimHide,
         ShowDurationMs = ShowDurationMs, ShowSpeed = ShowSpeed,
         HideDurationMs = HideDurationMs, HideSpeed = HideSpeed,
@@ -266,6 +302,10 @@ public sealed class LayoutSettings
 
     /// <summary>Сколько раз подряд проигрывать HUD после одного запуска показа (1 = один раз).</summary>
     public int ShowRepeats { get; set; } = 1;
+
+    /// <summary>Эталонное разрешение профиля: доли вывода считаются от него.</summary>
+    public int RefW { get; set; } = 2560;
+    public int RefH { get; set; } = 1440;
 
     /// <summary>Подношение киллера — отдельный квадрат снимка.</summary>
     public AreaConfig KillerOffering { get; set; } = new();
@@ -528,7 +568,30 @@ public sealed class LayoutSettings
             FrameForcedBorderCleared = true;
         }
 
+        RefW = RefW <= 0 ? 2560 : RefW;
+        RefH = RefH <= 0 ? 1440 : RefH;
+        foreach (var a in ManualZones) MigrateOut(a);
+        MigrateOut(KillerOffering);
+        MigrateOut(MyOffering);
+        MigrateOut(MapZone);
+        foreach (var p in Panels) MigrateOut(p);
+
         NormalizeFrames();
+    }
+
+    /// <summary>Старые профили: размер в px → доля эталонного разрешения (миграция).</summary>
+    private void MigrateOut(AreaConfig a)
+    {
+        if (a == null) return;
+        if (a.OutWFrac <= 0 && a.OutW > 0) a.OutWFrac = (float)a.OutW / RefW;
+        if (a.OutHFrac <= 0 && a.OutH > 0) a.OutHFrac = (float)a.OutH / RefH;
+    }
+
+    private void MigrateOut(PanelConfig p)
+    {
+        if (p == null) return;
+        if (p.OutWFrac <= 0 && p.OutW > 0) p.OutWFrac = (float)p.OutW / RefW;
+        if (p.OutHFrac <= 0 && p.OutH > 0) p.OutHFrac = (float)p.OutH / RefH;
     }
 
     public LayoutSettings Clone() => new()
@@ -555,7 +618,7 @@ public sealed class LayoutSettings
         Panels = Panels.Select(p => new PanelConfig
         {
             Name = p.Name, X = p.X, Y = p.Y, Scale = p.Scale, CaptScale = p.CaptScale,
-            OutW = p.OutW, OutH = p.OutH,
+            OutW = p.OutW, OutH = p.OutH, OutWFrac = p.OutWFrac, OutHFrac = p.OutHFrac,
             AnimShow = p.AnimShow, AnimHide = p.AnimHide,
             ShowDurationMs = p.ShowDurationMs, ShowSpeed = p.ShowSpeed,
             HideDurationMs = p.HideDurationMs, HideSpeed = p.HideSpeed,

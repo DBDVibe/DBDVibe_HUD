@@ -1361,6 +1361,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _manualZonesPanel.SuspendLayout();
         _manualZonesPanel.Controls.Clear();
         _manualZoneButtons.Clear();
+        _manualZoneCards.Clear();
         _manualZonesPanel.Visible = L.ZoneMode == 1;
         if (L.ZoneMode == 1)
         {
@@ -1516,6 +1517,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     _tooltip.SetToolTip(del, Loc.T("Удалить зону"));
                     del.Click += (_, _) => DeleteManualZone(idx);
                     card.Controls.Add(del, 4, 0);
+                    _manualZoneCards[idx] = card;
 
                     int gridRow = idx / 2;
                     if (zonesGrid.RowStyles.Count <= gridRow)
@@ -1527,10 +1529,47 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             }
         }
         _manualZonesPanel.ResumeLayout(true);
+        RefreshSelectionHighlights();
+    }
+
+    /// <summary>Подсвечивает выбранный объект в панелях «Области» и «Объекты» и прокручивает к нему список.</summary>
+    private void RefreshSelectionHighlights()
+    {
+        // Тот же бирюзовый, что и рамка выделения на канвасе (Theme.Ok) — заметно.
+        Color on = Theme.Ok;
+        foreach (var kv in _manualZoneCards)
+        {
+            bool sel = _selection == ManualBase + kv.Key || _selection == ManualOutBase + kv.Key
+                || _multiSel.Contains(ManualBase + kv.Key) || _multiSel.Contains(ManualOutBase + kv.Key);
+            Color want = sel ? on : Theme.Card;
+            if (kv.Value.BackColor != want)
+                kv.Value.BackColor = want;
+        }
+
+        for (int i = 0; i < 4; i++)
+            if (_playerChecks[i] != null)
+            {
+                bool sel = _selection == i || _multiSel.Contains(i);
+                _playerChecks[i].BackColor = sel ? on : Theme.Card;
+                _playerChecks[i].ForeColor = sel ? Color.Black : Theme.Text;
+            }
+        _killerShowCheck.BackColor = (_selection == SelKiller || _multiSel.Contains(SelKiller)) ? on : Theme.Card;
+        _killerShowCheck.ForeColor = _killerShowCheck.BackColor == on ? Color.Black : Theme.Text;
+        _myShowCheck.BackColor = (_selection == SelMy || _multiSel.Contains(SelMy)) ? on : Theme.Card;
+        _myShowCheck.ForeColor = _myShowCheck.BackColor == on ? Color.Black : Theme.Text;
+        _mapShowCheck.BackColor = (_selection == SelMap || _multiSel.Contains(SelMap)) ? on : Theme.Card;
+        _mapShowCheck.ForeColor = _mapShowCheck.BackColor == on ? Color.Black : Theme.Text;
+
+        int zidx = _selection >= ManualOutBase ? _selection - ManualOutBase
+            : _selection >= ManualBase ? _selection - ManualBase : -1;
+        if (zidx >= 0 && _manualZoneCards.TryGetValue(zidx, out var card))
+            _manualZonesPanel?.ScrollControlIntoView(card);
     }
 
     /// <summary>Кнопки выбора ручных зон (индекс зоны → кнопка) для быстрой подсветки без пересоздания.</summary>
     private readonly Dictionary<int, Button> _manualZoneButtons = new();
+    // Карточки зон в панели «Области» (индекс зоны → карточка) — подсветка выбранной.
+    private readonly Dictionary<int, Control> _manualZoneCards = new();
     // Кэш вырезанных кропов ручных зон: пересчёт на каждый Paint тормозит канвас
     // при многих зонах. Ключ — item, значение — параметры кропа + bitmap; при запросе
     // сверяем актуальность (позиция/размер/форма могли поменяться) и пересчитываем только
@@ -2023,6 +2062,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         if (fr != null)
             _frameUi.Load(fr);
 
+        // Подсветка выбранного элемента в панелях «Области»/«Объекты».
+        RefreshSelectionHighlights();
+
         if (item is SelKiller or SelMy)
         {
             var a = item == SelKiller ? L.KillerOffering : L.MyOffering;
@@ -2177,8 +2219,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 _capScaleBox.Value = Math.Clamp((decimal)(z.CaptScale <= 0 ? 1f : z.CaptScale) * 100, 50, 300);
                 _outX.Value = Math.Clamp((int)(z.X * _imgW), 0, (int)_outX.Maximum);
                 _outY.Value = Math.Clamp((int)(z.Y * _imgH), 0, (int)_outY.Maximum);
-                _outW.Value = Math.Clamp(z.OutW > 0 ? z.OutW : (int)(z.CaptWidth * _imgW), 1, 4000);
-                _outH.Value = Math.Clamp(z.OutH > 0 ? z.OutH : (int)(z.CaptHeight * _imgH), 1, 4000);
+                _outW.Value = Math.Clamp(z.OutPixelsW(_imgW) > 0 ? z.OutPixelsW(_imgW) : (int)(z.CaptWidth * _imgW), 1, 4000);
+                _outH.Value = Math.Clamp(z.OutPixelsH(_imgH) > 0 ? z.OutPixelsH(_imgH) : (int)(z.CaptHeight * _imgH), 1, 4000);
                 _scaleBoxManual.Value = Math.Clamp((decimal)(z.Scale * 100), 50, 300);
             }
         }
@@ -2322,7 +2364,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             var a = AreaItem(_selection);
             // Позицию цели не трогаем: «Вставить» переносит настройки, а не место.
-            a.Scale = c.Scale; a.OutW = c.OutW; a.OutH = c.OutH;
+            a.Scale = c.Scale; a.SetOutPixels(c.OutW, c.OutH, _imgW, _imgH);
             if (_selection >= ManualBase)
                 a.CaptScale = c.CaptScale;
             a.AnimShow = c.AnimShow; a.AnimHide = c.AnimHide;
@@ -2336,7 +2378,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             var p = L.Panels[_selection];
             // Позицию цели не трогаем: «Вставить» переносит настройки, а не место.
-            p.Scale = c.Scale; p.OutW = c.OutW; p.OutH = c.OutH;
+            p.Scale = c.Scale; p.SetOutPixels(c.OutW, c.OutH, _imgW, _imgH);
             p.AnimShow = c.AnimShow; p.AnimHide = c.AnimHide;
             p.ShowDurationMs = c.ShowDurationMs; p.ShowSpeed = c.ShowSpeed;
             p.HideDurationMs = c.HideDurationMs; p.HideSpeed = c.HideSpeed;
@@ -2530,12 +2572,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     if (t >= 0 && t < 4)
                     {
                         var pp = L.Panels[t];
-                        pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.OutW = pos.OutW; pp.OutH = pos.OutH;
+                        pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.SetOutPixels(pos.OutW, pos.OutH, _imgW, _imgH);
                     }
                     else if (t is SelKiller or SelMy or SelMap or >= ManualBase)
                     {
                         var aa = AreaItem(t);
-                        aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.OutW = pos.OutW; aa.OutH = pos.OutH;
+                        aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.SetOutPixels(pos.OutW, pos.OutH, _imgW, _imgH);
                     }
                 }
                 break;
@@ -2779,24 +2821,28 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 {
                     float prev = a.Scale <= 0 ? 1f : a.Scale;
                     float next = Math.Clamp(prev + (float)delta / 100f, 0.5f, 3f);
-                    if (a.OutW > 0 && a.OutH > 0 && Math.Abs(next - prev) > 1e-4f)
+                    int nw = a.OutPixelsW(_imgW), nh = a.OutPixelsH(_imgH);
+                    if (nw > 0 && nh > 0 && Math.Abs(next - prev) > 1e-4f)
                     {
                         float k = next / prev;
-                        a.OutW = Math.Clamp((int)Math.Round(a.OutW * k), 1, 4000);
-                        a.OutH = Math.Clamp((int)Math.Round(a.OutH * k), 1, 4000);
+                        nw = Math.Clamp((int)Math.Round(nw * k), 1, 4000);
+                        nh = Math.Clamp((int)Math.Round(nh * k), 1, 4000);
                     }
+                    a.SetOutPixels(nw, nh, _imgW, _imgH);
                     a.Scale = next;
                 }
                 else if (o is PanelConfig p)
                 {
                     float prev = p.Scale <= 0 ? 1f : p.Scale;
                     float next = Math.Clamp(prev + (float)delta / 100f, 0.5f, 3f);
-                    if (p.OutW > 0 && p.OutH > 0 && Math.Abs(next - prev) > 1e-4f)
+                    int nw = p.OutPixelsW(_imgW), nh = p.OutPixelsH(_imgH);
+                    if (nw > 0 && nh > 0 && Math.Abs(next - prev) > 1e-4f)
                     {
                         float k = next / prev;
-                        p.OutW = Math.Clamp((int)Math.Round(p.OutW * k), 1, 4000);
-                        p.OutH = Math.Clamp((int)Math.Round(p.OutH * k), 1, 4000);
+                        nw = Math.Clamp((int)Math.Round(nw * k), 1, 4000);
+                        nh = Math.Clamp((int)Math.Round(nh * k), 1, 4000);
                     }
+                    p.SetOutPixels(nw, nh, _imgW, _imgH);
                     p.Scale = next;
                 }
             }
@@ -2827,25 +2873,27 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 if (o is AreaConfig a)
                 {
                     float prev = a.Scale <= 0 ? 1f : a.Scale;
-                    // Масштабируем ТЕКУЩИЙ размер вывода пропорционально, а не сбрасываем его:
-                    // иначе при смене масштаба размер прыгал к размеру захвата (странные числа).
-                    if (a.OutW > 0 && a.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+                    int nw = a.OutPixelsW(_imgW), nh = a.OutPixelsH(_imgH);
+                    if (nw > 0 && nh > 0 && Math.Abs(scale - prev) > 1e-4f)
                     {
                         float k = scale / prev;
-                        a.OutW = Math.Clamp((int)Math.Round(a.OutW * k), 1, 4000);
-                        a.OutH = Math.Clamp((int)Math.Round(a.OutH * k), 1, 4000);
+                        nw = Math.Clamp((int)Math.Round(nw * k), 1, 4000);
+                        nh = Math.Clamp((int)Math.Round(nh * k), 1, 4000);
                     }
+                    a.SetOutPixels(nw, nh, _imgW, _imgH);
                     a.Scale = scale;
                 }
                 else if (o is PanelConfig p)
                 {
                     float prev = p.Scale <= 0 ? 1f : p.Scale;
-                    if (p.OutW > 0 && p.OutH > 0 && Math.Abs(scale - prev) > 1e-4f)
+                    int nw = p.OutPixelsW(_imgW), nh = p.OutPixelsH(_imgH);
+                    if (nw > 0 && nh > 0 && Math.Abs(scale - prev) > 1e-4f)
                     {
                         float k = scale / prev;
-                        p.OutW = Math.Clamp((int)Math.Round(p.OutW * k), 1, 4000);
-                        p.OutH = Math.Clamp((int)Math.Round(p.OutH * k), 1, 4000);
+                        nw = Math.Clamp((int)Math.Round(nw * k), 1, 4000);
+                        nh = Math.Clamp((int)Math.Round(nh * k), 1, 4000);
                     }
+                    p.SetOutPixels(nw, nh, _imgW, _imgH);
                     p.Scale = scale;
                 }
             }
@@ -2853,7 +2901,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             if (_selection >= ManualBase)
             {
                 var a = AreaItem(_selection);
-                _outW.Value = Math.Clamp(a.OutW > 0 ? a.OutW : (int)(a.CaptWidth * _imgW), 1, 4000);
+                _outW.Value = Math.Clamp(a.OutPixelsW(_imgW) > 0 ? a.OutPixelsW(_imgW) : (int)(a.CaptWidth * _imgW), 1, 4000);
                 _outH.Value = Math.Clamp(a.OutH > 0 ? a.OutH : (int)(a.CaptHeight * _imgH), 1, 4000);
             }
             SyncDetailFields();
@@ -2949,7 +2997,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             foreach (var o in SelectedObjects())
                 if (o is AreaConfig a)
                 {
-                    if (x) a.OutW = v; else a.OutH = v;
+                    int nw = x ? v : a.OutPixelsW(_imgW);
+                    int nh = x ? a.OutPixelsH(_imgH) : v;
+                    a.SetOutPixels(nw, nh, _imgW, _imgH);
                 }
             SyncDetailFields();
         }
@@ -2973,8 +3023,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             foreach (var o in SelectedObjects())
                 if (o is AreaConfig a)
                 {
-                    if (x) a.OutW = Math.Clamp(a.OutW + d, 1, 4000);
-                    else a.OutH = Math.Clamp(a.OutH + d, 1, 4000);
+                    int nw = x ? Math.Clamp(a.OutPixelsW(_imgW) + d, 1, 4000) : a.OutPixelsW(_imgW);
+                    int nh = x ? a.OutPixelsH(_imgH) : Math.Clamp(a.OutPixelsH(_imgH) + d, 1, 4000);
+                    a.SetOutPixels(nw, nh, _imgW, _imgH);
                 }
             SyncDetailFields();
         }
@@ -3171,8 +3222,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         a.X = Math.Clamp(s.X, 0f, 1f);
         a.Y = Math.Clamp(s.Y, 0f, 1f);
         a.Scale = Math.Clamp(s.Scale <= 0 ? 1f : s.Scale, 0.5f, 3f);
-        a.OutW = Math.Clamp(s.OutW, 0, 4000);
-        a.OutH = Math.Clamp(s.OutH, 0, 4000);
+        a.SetOutPixels(Math.Clamp(s.OutW, 0, 4000), Math.Clamp(s.OutH, 0, 4000), _imgW, _imgH);
         SyncDetailFields();
         Touch();
         _canvas.Invalidate();
@@ -3200,8 +3250,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     _capScaleBox.Value = Math.Clamp((decimal)((a.CaptScale <= 0 ? 1f : a.CaptScale) * 100), 50, 300);
                 if (!_outX.Focused) _outX.Value = Math.Clamp((int)(a.X * _imgW), 0, (int)_outX.Maximum);
                 if (!_outY.Focused) _outY.Value = Math.Clamp((int)(a.Y * _imgH), 0, (int)_outY.Maximum);
-                if (!_outW.Focused) _outW.Value = Math.Clamp(a.OutW > 0 ? a.OutW : (int)(a.CaptWidth * _imgW), 1, 4000);
-                if (!_outH.Focused) _outH.Value = Math.Clamp(a.OutH > 0 ? a.OutH : (int)(a.CaptHeight * _imgH), 1, 4000);
+                if (!_outW.Focused) _outW.Value = Math.Clamp(a.OutPixelsW(_imgW) > 0 ? a.OutPixelsW(_imgW) : (int)(a.CaptWidth * _imgW), 1, 4000);
+                if (!_outH.Focused) _outH.Value = Math.Clamp(a.OutPixelsH(_imgH) > 0 ? a.OutPixelsH(_imgH) : (int)(a.CaptHeight * _imgH), 1, 4000);
                 if (!_scaleBoxManual.Focused)
                     _scaleBoxManual.Value = Math.Clamp((decimal)((a.Scale <= 0 ? 1f : a.Scale) * 100), 50, 300);
             }
@@ -3333,8 +3383,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 foreach (var o in SelectedObjects())
                 {
-                    if (o is PanelConfig p) { p.OutW = w; p.OutH = h; }
-                    else if (o is AreaConfig a) { a.OutW = w; a.OutH = h; }
+                    if (o is PanelConfig p) { p.SetOutPixels(w, h, _imgW, _imgH); }
+                    else if (o is AreaConfig a) { a.SetOutPixels(w, h, _imgW, _imgH); }
                 }
                 SyncDetailFields();
             }
@@ -3363,8 +3413,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 if (o is PanelConfig p)
                 {
-                    if (x) p.OutW = Math.Clamp(p.OutW + d, 1, 4000);
-                    else p.OutH = Math.Clamp(p.OutH + d, 1, 4000);
+                    int nw = x ? Math.Clamp(p.OutPixelsW(_imgW) + d, 1, 4000) : p.OutPixelsW(_imgW);
+                    int nh = x ? p.OutPixelsH(_imgH) : Math.Clamp(p.OutPixelsH(_imgH) + d, 1, 4000);
+                    p.SetOutPixels(nw, nh, _imgW, _imgH);
                 }
                 else if (o is AreaConfig a)
                 {
@@ -3375,8 +3426,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     }
                     else
                     {
-                        if (x) a.OutW = Math.Clamp(a.OutW + d, 1, 4000);
-                        else a.OutH = Math.Clamp(a.OutH + d, 1, 4000);
+                        int nw = x ? Math.Clamp(a.OutPixelsW(_imgW) + d, 1, 4000) : a.OutPixelsW(_imgW);
+                        int nh = x ? a.OutPixelsH(_imgH) : Math.Clamp(a.OutPixelsH(_imgH) + d, 1, 4000);
+                        a.SetOutPixels(nw, nh, _imgW, _imgH);
                     }
                 }
             }
@@ -4593,8 +4645,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         }
 
         var (bw, bh) = BasePanelSize(item);
-        int outW = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutW : L.Panels[item].OutW;
-        int outH = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutH : L.Panels[item].OutH;
+        int outW = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutPixelsW(_imgW) : L.Panels[item].OutPixelsW(_imgW);
+        int outH = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutPixelsH(_imgH) : L.Panels[item].OutPixelsH(_imgH);
         float w = outW > 0 ? outW : bw * scale;
         float h = outH > 0 ? outH : bh * scale;
         // Круг вывода всегда квадратный: при неквадратном OutW/OutH (старые профили)
@@ -6138,15 +6190,13 @@ else if (mi is >= 0 and < 4)
                     ow = side;
                     oh = side;
                 }
-                a.OutW = ow;
-                a.OutH = oh;
+                a.SetOutPixels(ow, oh, _imgW, _imgH);
             }
             else if (_selection >= 0 && _selection < 4)
             {
                 var pn = L.Panels[_selection];
                 pn.Scale = scale;
-                pn.OutW = 0;
-                pn.OutH = 0;
+                pn.SetOutPixels(0, 0, _imgW, _imgH);
             }
             else
             {
