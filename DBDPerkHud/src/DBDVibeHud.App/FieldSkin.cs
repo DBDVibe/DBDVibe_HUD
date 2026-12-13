@@ -25,7 +25,7 @@ public static class FieldSkin
                 int h = Math.Max(12, nud.Height - 2);
                 int y = Math.Max(0, (host.ClientSize.Height - h) / 2);
                 nud.SetBounds(host.Padding.Left, Math.Max(0, (host.ClientSize.Height - nud.Height) / 2), w, nud.Height);
-                cover.SetBounds(host.Padding.Left + w - 16, y, 16, h);
+                cover.SetBounds(host.Padding.Left + w - 19, y, 19, h);
                 cover.BringToFront();
             }
             host.Resize += (_, _) => Center();
@@ -62,5 +62,33 @@ public static class FieldSkin
 
         HideButtons();
         nud.HandleCreated += (_, _) => HideButtons();
+    }
+
+    /// <summary>Готовая скруглённая «коробка» вокруг поля: фон, рамка и центрирование содержимого.</summary>
+    public static Panel Wrap(Control input)
+    {
+        var host = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Color.FromArgb(26, 26, 36),
+            Margin = new Padding(12, 3, 0, 3),
+            Padding = new Padding(8, 3, 8, 3),
+        };
+        host.Paint += (_, e) =>
+        {
+            if (host.Width <= 0 || host.Height <= 0) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var back = new SolidBrush(host.Parent?.BackColor ?? Color.FromArgb(20, 20, 28)))
+                g.FillRectangle(back, host.ClientRectangle);
+            using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
+            using (var fill = new SolidBrush(Color.FromArgb(26, 26, 36)))
+                g.FillPath(fill, path);
+            using var pen = new Pen(Color.FromArgb(58, 58, 74)) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
+            g.DrawPath(pen, path);
+        };
+        if (input is TextBoxBase tb) tb.BorderStyle = BorderStyle.None;
+        Host(input, host);
+        return host;
     }
 }

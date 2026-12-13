@@ -24,26 +24,7 @@ public sealed class NeonButton : Button
     protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { _down = false; Invalidate(); base.OnMouseUp(e); }
 
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        UpdateRegion();
-    }
 
-    protected override void OnSizeChanged(EventArgs e)
-    {
-        base.OnSizeChanged(e);
-        UpdateRegion();
-    }
-
-    private void UpdateRegion()
-    {
-        if (Width <= 0 || Height <= 0)
-            return;
-        var old = Region;
-        Region = new Region(Rounded(new Rectangle(0, 0, Width, Height), Math.Min(Radius, Math.Min(Width, Height) / 2)));
-        old?.Dispose();
-    }
 
     // Фон рисуем сами: иначе стандартная заливка Controls заполняет квадрат до скругления.
     protected override void OnPaintBackground(PaintEventArgs e) { }
@@ -67,15 +48,16 @@ public sealed class NeonButton : Button
         using (var b = new SolidBrush(fill)) g.FillPath(b, path);
 
         bool bright = BackColor.GetBrightness() > 0.25f;
-        Color border = bright ? ControlPaint.Light(BackColor, 0.18f) : Color.FromArgb(38, 38, 51);
-        using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
+        // У ярких (красных) кнопок рамку не подсвечиваем — иначе она читается как отдельный контур.
+        Color border = bright ? fill : Color.FromArgb(38, 38, 51);
+        using (var p = new Pen(border, 1f) { Alignment = PenAlignment.Inset }) g.DrawPath(p, path);
 
         if (Enabled && _hover && bright)
         {
             // Мягкое свечение: несколько полупрозрачных контуров вокруг кнопки.
             for (int i = 1; i <= 3; i++)
             {
-                using var glow = new Pen(Color.FromArgb(26 / i, BackColor), 1f + i);
+                using var glow = new Pen(Color.FromArgb(26 / i, BackColor), 1f + i) { Alignment = PenAlignment.Inset };
                 g.DrawPath(glow, path);
             }
         }

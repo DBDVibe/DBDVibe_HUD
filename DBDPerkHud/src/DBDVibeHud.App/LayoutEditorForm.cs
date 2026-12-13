@@ -386,7 +386,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnUndo.BackColor = Theme.InputBg;
         _btnUndo.ForeColor = Theme.Text;
         _btnUndo.Cursor = Cursors.Hand;
-        _btnUndo.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         _btnUndo.Click += (_, _) => Undo();
         _tooltip.SetToolTip(_btnUndo, Loc.T("Отменить последнее действие (Ctrl+Z)"));
         undoRow.Controls.Add(_btnUndo, 0, 0);
@@ -397,7 +396,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnRedo.BackColor = Theme.InputBg;
         _btnRedo.ForeColor = Theme.Text;
         _btnRedo.Cursor = Cursors.Hand;
-        _btnRedo.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         _btnRedo.Click += (_, _) => Redo();
         _tooltip.SetToolTip(_btnRedo, Loc.T("Вернуть отменённое действие (Ctrl+Shift+Z)"));
         undoRow.Controls.Add(_btnRedo, 1, 0);
@@ -757,7 +755,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         stack.Controls.Add(SectionHeader(Loc.T("Рамка"), "frame"));
         _frameUi.OnChanged += () => ApplyFrameDetails();
         _frameUi.Build();
-        stack.Controls.Add(_frameUi.Root);
+        stack.Controls.Add(NeonCard(_frameUi.Root));
 
         _status.ForeColor = Theme.Dim;
         _status.Font = Theme.Small;
@@ -1633,7 +1631,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Cursor = Cursors.Hand,
             TextAlign = ContentAlignment.MiddleCenter,
         };
-        b.FlatAppearance.BorderColor = active ? Theme.Accent : Color.FromArgb(80, 80, 100);
         return b;
     }
 
@@ -2014,7 +2011,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         b.Margin = new Padding(0, 2, 0, 2);
         b.TextAlign = ContentAlignment.MiddleLeft;
         b.Padding = new Padding(10, 0, 0, 0);
-        b.FlatAppearance.BorderColor = accent;
     }
 
     // ------------------------------------------------------------------ выбор и детали
@@ -2682,7 +2678,17 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Font = new Font("Segoe UI", 11f),
             Margin = new Padding(0, 0, 6, 4), // как у SmallButton — ровный ряд
         };
-        b.FlatAppearance.BorderColor = Color.FromArgb(80, 80, 100);
+        switch (glyph)
+        {
+            case "⧉": Emoji.Apply(b, "copy", 14); break;
+            case "📋": Emoji.Apply(b, "paste", 14); break;
+            case "📎": Emoji.Apply(b, "paperclip", 14); break;
+            case "🗑": Emoji.Apply(b, "trash", 14); break;
+            case "📂": Emoji.Apply(b, "folder", 12); break;
+            case "✎": Emoji.Apply(b, "pencil", 13); break;
+            case "✕": Emoji.Apply(b, "cross", 12); break;
+            case "⇪": Emoji.Apply(b, "plus", 12); break;
+        }
         return b;
     }
 
@@ -3620,7 +3626,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnPlay.BackColor = Theme.Ok;
         _btnPlay.ForeColor = Color.Black;
         _btnPlay.Cursor = Cursors.Hand;
-        _btnPlay.FlatAppearance.BorderColor = Theme.Ok;
         _btnPlay.Click += (_, _) => PlayPreview();
         _tooltip.SetToolTip(_btnPlay, Loc.T("Показать превью анимации объектов по снимку"));
 
@@ -6703,6 +6708,36 @@ else if (mi is >= 0 and < 4)
     private static TableLayoutPanel FieldRow(string label, Control input, int width = 348)
     {
         if (input is NumericUpDown nud) FieldSkin.ApplyNumeric(nud);
+        if (input is NeonCombo combo)
+        {
+            // NeonCombo рисует свою рамку — внешнюю рамку-панель не добавляем, иначе закругления двоятся.
+            var quick = new TableLayoutPanel
+            {
+                AutoSize = false,
+                Height = 34,
+                Width = width,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 2, 0, 2),
+            };
+            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width >= 500 ? 130 : 118));
+            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            quick.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            quick.Controls.Add(new Label
+            {
+                Text = label,
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Theme.Text,
+                Margin = new Padding(0),
+            }, 0, 0);
+            combo.Dock = DockStyle.None;
+            combo.Anchor = AnchorStyles.Left;
+            combo.Margin = new Padding(0, 3, 0, 3);
+            quick.Controls.Add(combo, 1, 0);
+            return quick;
+        }
         var row = new TableLayoutPanel
         {
             AutoSize = false,
@@ -6728,28 +6763,25 @@ else if (mi is >= 0 and < 4)
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.InputBg,
-            Margin = new Padding(0, 3, 0, 3),
+            Margin = new Padding(12, 3, 0, 3),
             Padding = new Padding(8, 3, 8, 3),
         };
-        void RoundHost()
-        {
-            if (host.Width <= 0 || host.Height <= 0) return;
-            var oldRegion = host.Region;
-            host.Region = NeonButton.RoundRegion(host.Width, host.Height, 6);
-            oldRegion?.Dispose();
-        }
-        host.Resize += (_, _) => RoundHost();
         host.Paint += (_, e) =>
         {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (host.Width <= 0 || host.Height <= 0) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var back = new SolidBrush(host.Parent?.BackColor ?? Theme.Bg))
+                g.FillRectangle(back, host.ClientRectangle);
             using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
-            using var pen = new Pen(Color.FromArgb(58, 58, 74));
-            e.Graphics.DrawPath(pen, path);
+            using (var fill = new SolidBrush(Theme.InputBg))
+                g.FillPath(fill, path);
+            using var pen = new Pen(Color.FromArgb(58, 58, 74)) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
+            g.DrawPath(pen, path);
         };
         if (input is TextBoxBase tb) tb.BorderStyle = BorderStyle.None;
         FieldSkin.Host(input, host);
         row.Controls.Add(host, 1, 0);
-        RoundHost();
         return row;
     }
 
@@ -6783,22 +6815,21 @@ else if (mi is >= 0 and < 4)
     private static Control NeonCard(Control c, int radius = 10)
     {
         c.BackColor = Theme.Card;
-        void Round()
-        {
-            if (c.Width <= 0 || c.Height <= 0) return;
-            var old = c.Region;
-            c.Region = NeonButton.RoundRegion(c.Width, c.Height, radius);
-            old?.Dispose();
-        }
-        c.Resize += (_, _) => Round();
+        c.Padding = new Padding(12, 10, 12, 12);
+        c.Margin = new Padding(0, 0, 0, 8);
         c.Paint += (_, e) =>
         {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (c.Width <= 0 || c.Height <= 0) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var back = new SolidBrush(c.Parent?.BackColor ?? Theme.Bg))
+                g.FillRectangle(back, c.ClientRectangle);
             using var path = NeonButton.RoundPath(c.Width, c.Height, radius);
-            using var pen = new Pen(Theme.Line);
-            e.Graphics.DrawPath(pen, path);
+            using (var fill = new SolidBrush(Theme.Card))
+                g.FillPath(fill, path);
+            using var pen = new Pen(Theme.Line) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
+            g.DrawPath(pen, path);
         };
-        Round();
         return c;
     }
     private static Button SmallButton(string text, bool primary = false)
@@ -6815,7 +6846,6 @@ else if (mi is >= 0 and < 4)
             Margin = new Padding(0, 0, 6, 4),
             Cursor = Cursors.Hand,
         };
-        b.FlatAppearance.BorderColor = primary ? Theme.Accent : Color.FromArgb(70, 70, 90);
         return b;
     }
 
@@ -6849,7 +6879,6 @@ else if (mi is >= 0 and < 4)
                 Left = 200, Top = 84, Width = 120, Height = 32,
                 FlatStyle = FlatStyle.Flat, BackColor = Theme.Accent, ForeColor = Color.White,
             };
-            ok.FlatAppearance.BorderColor = Theme.Accent;
             var cancel = new NeonButton
             {
                 Text = Loc.T("Отмена"), DialogResult = DialogResult.Cancel,

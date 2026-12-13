@@ -15,8 +15,8 @@ public sealed class HotkeyBox : TextBox
     public HotkeyBox()
     {
         ReadOnly = true;
-        BorderStyle = BorderStyle.FixedSingle;
-        BackColor = Color.FromArgb(46, 46, 60);
+        BorderStyle = BorderStyle.None;
+        BackColor = Color.FromArgb(26, 26, 36);
         ForeColor = Color.FromArgb(235, 235, 242);
         Font = new Font("Segoe UI", 10.5f);
         Width = 170;
@@ -60,7 +60,7 @@ public sealed class HotkeyBox : TextBox
         }
         else
         {
-            BackColor = Color.FromArgb(46, 46, 60);
+            BackColor = Color.FromArgb(26, 26, 36);
             ForeColor = string.IsNullOrWhiteSpace(_combo)
                 ? Color.FromArgb(150, 150, 170)
                 : Color.FromArgb(235, 235, 242);

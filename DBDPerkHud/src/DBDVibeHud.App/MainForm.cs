@@ -2022,7 +2022,7 @@ public partial class MainForm : Form
             {
                 int imgW = Math.Max(40, banner.Width - 20);
                 int imgH = (int)Math.Round(imgW * (double)_wideLogo.Height / _wideLogo.Width);
-                int h = imgH + 26; // поля под свечение сверху/снизу
+                int h = imgH + 10; // небольшой отступ под логотипом
                 h = Math.Max(80, Math.Min(380, h));
                 if (banner.Height != h)
                 {
@@ -2048,33 +2048,8 @@ public partial class MainForm : Form
             g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 
             int imgW = Math.Max(40, banner.Width - 20);
-            int imgH = Math.Min(banner.Height - 26, (int)Math.Round(imgW * (double)_wideLogo.Height / _wideLogo.Width));
-            var dest = new RectangleF(10, 8, imgW, imgH);
-
-            // Красное свечение вокруг логотипа — drop-shadow из макета (виден по краям картинки).
-            using (var halo = new System.Drawing.Drawing2D.GraphicsPath())
-            {
-                halo.AddEllipse(RectangleF.Inflate(new RectangleF(dest.X, dest.Y + 6, dest.Width, dest.Height - 4), 14, 12));
-                using var pgb = new System.Drawing.Drawing2D.PathGradientBrush(halo)
-                {
-                    CenterColor = Color.FromArgb(120, 226, 59, 59),
-                    SurroundColors = new[] { Color.FromArgb(0, 226, 59, 59) },
-                };
-                g.FillPath(pgb, halo);
-            }
-
-            // Нижнее свечение: красная тень под логотипом (drop-shadow из макета).
-            using (var under = new System.Drawing.Drawing2D.GraphicsPath())
-            {
-                var u = new RectangleF(dest.X, dest.Y + dest.Height * 0.55f, dest.Width, dest.Height * 0.85f);
-                under.AddEllipse(RectangleF.Inflate(u, 6, 4));
-                using var ug = new System.Drawing.Drawing2D.PathGradientBrush(under)
-                {
-                    CenterColor = Color.FromArgb(110, 226, 59, 59),
-                    SurroundColors = new[] { Color.FromArgb(0, 226, 59, 59) },
-                };
-                g.FillPath(ug, under);
-            }
+            int imgH = Math.Min(banner.Height - 10, (int)Math.Round(imgW * (double)_wideLogo.Height / _wideLogo.Width));
+            var dest = new RectangleF(10, 4, imgW, imgH);
 
             g.DrawImage(_wideLogo, dest);
 
@@ -2304,7 +2279,7 @@ public partial class MainForm : Form
         _autoDelay.Width = 84;
         _autoDelay.BackColor = Theme.InputBg;
         _autoDelay.ForeColor = Theme.Text;
-        _autoDelay.BorderStyle = BorderStyle.FixedSingle;
+        _autoDelay.BorderStyle = BorderStyle.None;
         _autoDelay.ValueChanged += (_, _) =>
         {
             _settings.AutoCaptureDelayMs = (int)_autoDelay.Value;
@@ -2370,7 +2345,6 @@ public partial class MainForm : Form
             Padding = new Padding(10, 0, 0, 0),
             Margin = new Padding(0),
         };
-        btn.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         btn.Click += (_, _) => OpenLayoutEditor();
         _tt.SetToolTip(btn, Loc.T("Открыть редактор раскладки: области вырезки, перки, подношения, анимации."));
 
@@ -2387,7 +2361,6 @@ public partial class MainForm : Form
             Cursor = Cursors.Help,
             TextAlign = ContentAlignment.MiddleCenter,
         };
-        help.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         var tip = new ToolTip { ShowAlways = true, InitialDelay = 150, AutoPopDelay = 20000, ReshowDelay = 100 };
         tip.SetToolTip(help,
             Loc.T("Координатор — редактор раскладки захвата: положение и размер областей вырезки\n" +
@@ -2449,7 +2422,6 @@ public partial class MainForm : Form
             TextAlign = ContentAlignment.MiddleCenter,
             Margin = new Padding(0),
         };
-        b.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         return b;
     }
 
@@ -2506,7 +2478,6 @@ public partial class MainForm : Form
         };
         var tooltip = new ToolTip { ShowAlways = true };
         tooltip.SetToolTip(clear, Loc.T("Очистить хоткей (Delete)"));
-        clear.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
         clear.Click += (_, _) => box.Clear();
 
         var row = new TableLayoutPanel
@@ -2563,15 +2534,11 @@ public partial class MainForm : Form
         {
             b.BackColor = Theme.Accent;
             b.ForeColor = Color.White;
-            b.FlatAppearance.BorderColor = Theme.Accent;
-            b.FlatAppearance.BorderSize = 2;
         }
         else
         {
             b.BackColor = Theme.InputBg;
             b.ForeColor = Theme.Text;
-            b.FlatAppearance.BorderColor = Color.FromArgb(70, 70, 90);
-            b.FlatAppearance.BorderSize = 1;
         }
     }
 
@@ -2606,7 +2573,7 @@ public partial class MainForm : Form
         _showLimit.Width = 64;
         _showLimit.BackColor = Theme.InputBg;
         _showLimit.ForeColor = Theme.Text;
-        _showLimit.BorderStyle = BorderStyle.FixedSingle;
+        _showLimit.BorderStyle = BorderStyle.None;
         var showLimitLabel = new Label
         {
             Text = Loc.T("Очищать снимок после N показов:"),
@@ -2802,7 +2769,6 @@ public partial class MainForm : Form
             Cursor = Cursors.Hand,
             Font = new Font("Segoe UI", 9f),
         };
-        reset.FlatAppearance.BorderColor = Color.FromArgb(214, 96, 96);
         reset.Click += (_, _) => ResetSettings();
         _tt.SetToolTip(reset, Loc.T("Вернуть все настройки и раскладку к значениям по умолчанию."));
 
@@ -2818,7 +2784,6 @@ public partial class MainForm : Form
             Cursor = Cursors.Hand,
             Font = new Font("Segoe UI Semibold", 10f),
         };
-        close.FlatAppearance.BorderColor = Theme.Accent;
         close.Click += (_, _) => { Hide(); };
         _tt.SetToolTip(close, Loc.T("Свернуть окно в трей (программа продолжит работать)."));
 
@@ -2890,26 +2855,23 @@ public partial class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.InputBg,
-            Padding = new Padding(4, 2, 2, 2),
+            Padding = new Padding(8, 2, 4, 2),
             Margin = new Padding(0),
         };
         FieldSkin.Host(input, host);
-        void Round()
-        {
-            if (host.Width <= 0 || host.Height <= 0) return;
-            var old = host.Region;
-            host.Region = NeonButton.RoundRegion(host.Width, host.Height, 6);
-            old?.Dispose();
-        }
-        host.Resize += (_, _) => Round();
         host.Paint += (_, e) =>
         {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (host.Width <= 0 || host.Height <= 0) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var back = new SolidBrush(host.Parent?.BackColor ?? Theme.Card))
+                g.FillRectangle(back, host.ClientRectangle);
             using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
-            using var pen = new Pen(Color.FromArgb(58, 58, 74));
-            e.Graphics.DrawPath(pen, path);
+            using (var fill = new SolidBrush(Theme.InputBg))
+                g.FillPath(fill, path);
+            using var pen = new Pen(Color.FromArgb(58, 58, 74)) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
+            g.DrawPath(pen, path);
         };
-        Round();
         return host;
     }
     private static Label LabelCell(string text) => new()

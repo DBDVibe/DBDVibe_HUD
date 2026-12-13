@@ -1,4 +1,4 @@
-﻿using System.Drawing;
+using System.Drawing;
 using System.Windows.Forms;
 
 namespace DBDVibeHud.App;
@@ -296,9 +296,7 @@ public sealed class FrameUi
             ForeColor = TText,
             Margin = new Padding(0),
         }, 0, 0);
-        input.Dock = DockStyle.Left;
-        input.Anchor = AnchorStyles.Left;
-        row.Controls.Add(input, 1, 0);
+        row.Controls.Add(FieldSkin.Wrap(input), 1, 0);
         return row;
     }
 
