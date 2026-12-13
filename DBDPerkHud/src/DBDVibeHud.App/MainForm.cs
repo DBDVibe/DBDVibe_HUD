@@ -102,7 +102,7 @@ public partial class MainForm : Form
     private Control? _captureLabel;
     private Control? _captureManualRow;
     private Control? _captureMenuRow;
-    private readonly NumericUpDown _autoDelay = new();
+    private readonly NeonNumberBox _autoDelay = new();
     private Control? _delayRow;
     private readonly Button _btnRu = new NeonButton();
     private readonly Button _btnEn = new NeonButton();
@@ -110,7 +110,7 @@ public partial class MainForm : Form
     private readonly CheckBox _hideFromCapture = new NeonCheckBox();
     private readonly CheckBox _autoClearBuffer = new NeonCheckBox();
     // Лимит показов перед очисткой: после N нажатий «Показ» снимок очищается (0 — не очищать).
-    private readonly NumericUpDown _showLimit = new();
+    private readonly NeonNumberBox _showLimit = new();
     private int _showCount;
     private readonly CheckBox _chkShowLogo = new NeonCheckBox();
     private readonly CheckBox _chkStartupSound = new NeonCheckBox();
@@ -1823,8 +1823,9 @@ public partial class MainForm : Form
         public static readonly Color Ok = Color.FromArgb(87, 227, 155);
         public static readonly Color InputBg = Color.FromArgb(26, 26, 36);
         public static readonly Color Line = Color.FromArgb(38, 38, 51);
-        public static readonly Font Font = new("Segoe UI", 10f);
-        public static readonly Font Small = new("Segoe UI", 9f);
+        public static readonly Font Font = new("Segoe UI", 9f);
+        public static readonly Font Small = new("Segoe UI", 8.25f);
+        public static readonly Font Brand = new("Segoe UI", 16.5f, FontStyle.Bold);
     }
 
     /// <summary>Тёмная отрисовка выпадающих списков (закрытое поле + пункты).</summary>
@@ -1862,7 +1863,7 @@ public partial class MainForm : Form
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
             BackColor = Theme.Bg,
-            Padding = new Padding(20, 8, 20, 8),
+            Padding = new Padding(20, 4, 20, 4),
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
@@ -1872,7 +1873,7 @@ public partial class MainForm : Form
         var scrollHost = new Panel
         {
             Dock = DockStyle.Fill,
-            AutoScroll = false,
+            AutoScroll = true,
             BackColor = Theme.Bg,
         };
         root.Location = new Point(0, 0);
@@ -1888,6 +1889,15 @@ public partial class MainForm : Form
         _savedFlash.Visible = false;
         root.Controls.Add(_savedFlash, 0, 5);
         scrollHost.Controls.Add(root);
+        root.Location = new Point(0, 0);
+        root.Width = scrollHost.ClientSize.Width;
+        scrollHost.Resize += (_, _) =>
+        {
+            root.Width = scrollHost.ClientSize.Width;
+            scrollHost.AutoScrollMinSize = new Size(0, root.Height);
+        };
+        root.SizeChanged += (_, _) => scrollHost.AutoScrollMinSize = new Size(0, root.Height);
+        scrollHost.AutoScrollMinSize = new Size(0, root.Height);
         Controls.Add(scrollHost);
         _mainScrollHost = scrollHost;
         _mainRoot = root;
@@ -1897,6 +1907,7 @@ public partial class MainForm : Form
     /// <summary>Контейнер главного окна и его внутренняя таблица (для авто-подгонки высоты).</summary>
     private Panel? _mainScrollHost;
     private TableLayoutPanel? _mainRoot;
+    private Bitmap? _wideLogo;
 
     /// <summary>
     /// Подгоняет высоту окна под контент: если содержимое ниже текущего размера — окно сжимается,
@@ -1911,6 +1922,7 @@ public partial class MainForm : Form
             int content = _mainRoot.Height + 40; // паддинг окна + небольшой запас
             // Лимит — высота рабочей области экрана, чтобы окно влезало без скролла.
             int maxH = (Screen.PrimaryScreen?.WorkingArea.Height ?? 1080) - 48;
+            if (int.TryParse(Environment.GetEnvironmentVariable("DBDVIBEHUD_MAXH"), out int forcedH) && forcedH > 0) maxH = forcedH;
             int target = Math.Clamp(content, 520, Math.Max(520, maxH));
             // FixedSingle: меняем размеры через ClientSize.
             if (Math.Abs(ClientSize.Height - target) > 4)
@@ -1933,7 +1945,7 @@ public partial class MainForm : Form
     {
         _savedFlash.Text = Loc.T("Изменения сохранены");
         _savedFlash.AutoSize = true;
-        _savedFlash.Font = new Font("Segoe UI", 10f, FontStyle.Italic);
+        _savedFlash.Font = new Font("Segoe UI", 8.25f, FontStyle.Italic);
         _savedFlash.ForeColor = Theme.Ok;
         _savedFlash.BackColor = Color.Transparent;
         _savedFlash.Margin = new Padding(0, 6, 0, 0);
@@ -1987,36 +1999,99 @@ public partial class MainForm : Form
             Margin = new Padding(0, 0, 0, 2),
         };
         box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        box.RowStyles.Add(new RowStyle(SizeType.Absolute, 120));
+        box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         for (int i = 1; i < 5; i++)
             box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var pic = new PictureBox
+        // Широкая шапка: логотип на всю ширину окна плюс красное свечение (drop-shadow из макета).
+        _wideLogo ??= LoadWideLogo();
+        var banner = new Panel
         {
-            Image = LoadLogo(),
-            SizeMode = PictureBoxSizeMode.Zoom,
             Dock = DockStyle.Top,
             Height = 120,
             Margin = new Padding(0),
             BackColor = Theme.Bg,
         };
-        box.Controls.Add(pic, 0, 0);
-
-        // Название рисуется прямо поверх логотипа (без полосы, перекрывающей картинку).
-        pic.Paint += (_, e) =>
+        bool fitBusy = false;
+        void FitBanner()
         {
-            const string brandText = "DBDVibe";
-            using var font = new Font("Segoe UI", 13f, FontStyle.Bold);
-            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            var size = TextRenderer.MeasureText(e.Graphics, brandText, font);
-            int x = Math.Max(0, (pic.Width - size.Width) / 2);
-            int y = Math.Max(0, pic.Height - size.Height - 2);
-            using var shadow = new SolidBrush(Color.FromArgb(210, 0, 0, 0));
-            e.Graphics.DrawString(brandText, font, shadow, x + 1, y + 1);
-            e.Graphics.DrawString(brandText, font, shadow, x + 2, y + 2);
-            using var fg = new SolidBrush(Color.White);
-            e.Graphics.DrawString(brandText, font, fg, x, y);
+            if (fitBusy || _wideLogo == null || _wideLogo.Width <= 0 || banner.Width <= 0)
+                return;
+            fitBusy = true;
+            try
+            {
+                int imgW = Math.Max(40, banner.Width - 20);
+                int imgH = (int)Math.Round(imgW * (double)_wideLogo.Height / _wideLogo.Width);
+                int h = imgH + 26; // поля под свечение сверху/снизу
+                h = Math.Max(80, Math.Min(380, h));
+                if (banner.Height != h)
+                {
+                    banner.Height = h;
+                    // Шапка меняет высоту после первичной вёрстки — подгоняем окно ещё раз.
+                    if (IsHandleCreated)
+                        BeginInvoke(new Action(ResizeToContent));
+                }
+            }
+            finally
+            {
+                fitBusy = false;
+            }
+        }
+        banner.SizeChanged += (_, _) => FitBanner();
+        banner.Paint += (_, e) =>
+        {
+            if (_wideLogo == null || banner.Width <= 0 || banner.Height <= 0)
+                return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+
+            int imgW = Math.Max(40, banner.Width - 20);
+            int imgH = Math.Min(banner.Height - 26, (int)Math.Round(imgW * (double)_wideLogo.Height / _wideLogo.Width));
+            var dest = new RectangleF(10, 8, imgW, imgH);
+
+            // Красное свечение вокруг логотипа — drop-shadow из макета (виден по краям картинки).
+            using (var halo = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                halo.AddEllipse(RectangleF.Inflate(new RectangleF(dest.X, dest.Y + 6, dest.Width, dest.Height - 4), 14, 12));
+                using var pgb = new System.Drawing.Drawing2D.PathGradientBrush(halo)
+                {
+                    CenterColor = Color.FromArgb(120, 226, 59, 59),
+                    SurroundColors = new[] { Color.FromArgb(0, 226, 59, 59) },
+                };
+                g.FillPath(pgb, halo);
+            }
+
+            // Нижнее свечение: красная тень под логотипом (drop-shadow из макета).
+            using (var under = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                var u = new RectangleF(dest.X, dest.Y + dest.Height * 0.55f, dest.Width, dest.Height * 0.85f);
+                under.AddEllipse(RectangleF.Inflate(u, 6, 4));
+                using var ug = new System.Drawing.Drawing2D.PathGradientBrush(under)
+                {
+                    CenterColor = Color.FromArgb(110, 226, 59, 59),
+                    SurroundColors = new[] { Color.FromArgb(0, 226, 59, 59) },
+                };
+                g.FillPath(ug, under);
+            }
+
+            g.DrawImage(_wideLogo, dest);
+
+            // Название поверх логотипа (как в макете).
+            using (var font = new Font("Segoe UI", 15f, FontStyle.Bold))
+            {
+                const string name = "DBDVibe";
+                var size = TextRenderer.MeasureText(g, name, font);
+                int tx = (int)(dest.X + (dest.Width - size.Width) / 2);
+                int ty = (int)(dest.Y + dest.Height - size.Height - 8);
+                using var shadow = new SolidBrush(Color.FromArgb(170, 0, 0, 0));
+                g.DrawString(name, font, shadow, tx + 2, ty + 2);
+                using var fg = new SolidBrush(Color.White);
+                g.DrawString(name, font, fg, tx, ty);
+            }
         };
+        box.Controls.Add(banner, 0, 0);
 
         var slogan = new Label
         {
@@ -2068,7 +2143,7 @@ public partial class MainForm : Form
         hint.TextAlign = ContentAlignment.MiddleCenter;
         hint.Margin = new Padding(0, 2, 0, 0);
         hint.Padding = new Padding(8, 0, 8, 0);
-        box.Controls.Add(hint, 0, 4);
+
 
         UpdateIntroText(intro, hint);
         return box;
@@ -2123,6 +2198,23 @@ public partial class MainForm : Form
             // пустой логотип
         }
         return new Bitmap(1, 1);
+    }
+
+    /// <summary>Широкая шапка (логотип на всю ширину); при отсутствии — обычный квадратный.</summary>
+    private static Bitmap LoadWideLogo()
+    {
+        try
+        {
+            using var s = typeof(MainForm).Assembly
+                .GetManifestResourceStream("DBDVibeHud.App.Resources.logo_wide.png");
+            if (s != null)
+                return new Bitmap(s);
+        }
+        catch (Exception)
+        {
+            // остаётся квадратный логотип
+        }
+        return LoadLogo();
     }
 
     /// <summary>Иконка трея и окна — встроенный app.ico (многоразмерный, чёткий в панели задач).</summary>
@@ -2233,7 +2325,7 @@ public partial class MainForm : Form
         delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
         delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         delayRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        delayRow.Controls.Add(_autoDelay, 0, 0);
+        delayRow.Controls.Add(WrapField(_autoDelay), 0, 0);
         delayRow.Controls.Add(new Label
         {
             Text = Loc.T("мс задержка"),
@@ -2289,7 +2381,7 @@ public partial class MainForm : Form
             Margin = new Padding(4, 0, 0, 0),
             Padding = new Padding(0),
             FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
             BackColor = Theme.InputBg,
             ForeColor = Theme.Accent,
             Cursor = Cursors.Help,
@@ -2353,7 +2445,7 @@ public partial class MainForm : Form
             Dock = DockStyle.Fill,
             FlatStyle = FlatStyle.Flat,
             Cursor = Cursors.Hand,
-            Font = new Font("Segoe UI", 10f),
+            Font = new Font("Segoe UI", 9f),
             TextAlign = ContentAlignment.MiddleCenter,
             Margin = new Padding(0),
         };
@@ -2400,7 +2492,7 @@ public partial class MainForm : Form
         box.Dock = DockStyle.Fill;
         var clear = new NeonButton
         {
-            Text = "✕",
+            Text = "?",
             Width = 30,
             Height = 30,
             Margin = new Padding(2, 0, 0, 0),
@@ -2544,7 +2636,7 @@ public partial class MainForm : Form
         showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         showLimitRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         showLimitRow.Controls.Add(showLimitLabel, 0, 0);
-        showLimitRow.Controls.Add(_showLimit, 1, 0);
+        showLimitRow.Controls.Add(WrapField(_showLimit), 1, 0);
         showLimitRow.Controls.Add(showLimitHint, 2, 0);
 
         _tt.SetToolTip(_startMinimized, Loc.T("При запуске не показывать окно — программа живёт в трее."));
@@ -2626,7 +2718,7 @@ public partial class MainForm : Form
             Font = Theme.Small,
             TextAlign = ContentAlignment.MiddleLeft,
             Margin = new Padding(0, 2, 0, 4),
-            MaximumSize = new Size(560, 0),
+            MaximumSize = new Size(500, 0),
         };
         void UpdateModeHint()
         {
@@ -2708,7 +2800,7 @@ public partial class MainForm : Form
             BackColor = Theme.InputBg,
             ForeColor = Color.FromArgb(235, 120, 120),
             Cursor = Cursors.Hand,
-            Font = new Font("Segoe UI", 10f),
+            Font = new Font("Segoe UI", 9f),
         };
         reset.FlatAppearance.BorderColor = Color.FromArgb(214, 96, 96);
         reset.Click += (_, _) => ResetSettings();
@@ -2790,6 +2882,36 @@ public partial class MainForm : Form
         RebuildMainUi();
     }
 
+    /// <summary>Скруглённая рамка вокруг поля (без изменения самого контрола).</summary>
+    private static Control WrapField(Control input)
+    {
+        if (input is NumericUpDown nud) FieldSkin.ApplyNumeric(nud);
+        var host = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = Theme.InputBg,
+            Padding = new Padding(4, 2, 2, 2),
+            Margin = new Padding(0),
+        };
+        FieldSkin.Host(input, host);
+        void Round()
+        {
+            if (host.Width <= 0 || host.Height <= 0) return;
+            var old = host.Region;
+            host.Region = NeonButton.RoundRegion(host.Width, host.Height, 6);
+            old?.Dispose();
+        }
+        host.Resize += (_, _) => Round();
+        host.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
+            using var pen = new Pen(Color.FromArgb(58, 58, 74));
+            e.Graphics.DrawPath(pen, path);
+        };
+        Round();
+        return host;
+    }
     private static Label LabelCell(string text) => new()
     {
         Text = text,

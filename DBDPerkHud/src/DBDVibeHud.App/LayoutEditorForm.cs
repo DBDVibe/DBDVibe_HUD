@@ -26,9 +26,9 @@ public sealed class LayoutEditorForm : Form
         public static readonly Color Killer = Color.FromArgb(210, 140, 255);
         public static readonly Color Map = Color.FromArgb(75, 225, 255);
         public static readonly Color InputBg = Color.FromArgb(26, 26, 36);
-        public static readonly Font Font = new("Segoe UI", 10f);
-        public static readonly Font Small = new("Segoe UI", 8.5f);
-        public static readonly Font Section = new("Segoe UI Semibold", 11f);
+        public static readonly Font Font = new("Segoe UI", 9f);
+        public static readonly Font Small = new("Segoe UI", 8.25f);
+        public static readonly Font Section = new("Segoe UI Semibold", 7.5f);
     }
 
     private const int SelNone = -1;
@@ -424,27 +424,27 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         stack.Controls.Add(Section(Loc.T("Выбранный объект")));
         _detailsTitle.ForeColor = Theme.Text;
         _detailsTitle.AutoSize = true;
-        _detailsTitle.Font = new Font("Segoe UI Semibold", 9.5f);
+        _detailsTitle.Font = new Font("Segoe UI Semibold", 9.75f);
         stack.Controls.Add(_detailsTitle);
 
         // Форма выбранной зоны: маленькие кнопки-фигуры (круг/ромб/шестиугольник/квадрат).
         // Видны только для ручных зон — меняют z.Shape.
         var shapePickRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 2) };
         _shapeButtons = new Dictionary<int, Button>();
-        foreach (var (shape, glyph, tip) in new (int, string, string)[]
+        foreach (var (shape, tip) in new (int, string)[]
         {
-            (AreaShape.Rectangle, "▭", Loc.T("Прямоугольник")),
-            (AreaShape.Rhombus, "◇", Loc.T("Ромб")),
-            (AreaShape.Circle, "●", Loc.T("Круг")),
-            (AreaShape.Hexagon, "⬢", Loc.T("Шестиугольник")),
-            (AreaShape.Square, "□", Loc.T("Квадрат")),
+            (AreaShape.Rectangle, Loc.T("Прямоугольник")),
+            (AreaShape.Rhombus, Loc.T("Ромб")),
+            (AreaShape.Circle, Loc.T("Круг")),
+            (AreaShape.Hexagon, Loc.T("Шестиугольник")),
+            (AreaShape.Square, Loc.T("Квадрат")),
         })
         {
             int sh = shape;
-            var b = SmallSquareBtn(glyph, theme: false);
+            var b = SmallSquareBtn("", theme: false);
             b.Width = 34;
             b.Height = 30;
-            b.Font = new Font("Segoe UI", 13f);
+            b.Paint += (s, e) => PaintShapeButton(s, e, sh);
             _tooltip.SetToolTip(b, tip);
             b.Click += (_, _) => SetZoneShape(sh);
             _shapeButtons[sh] = b;
@@ -871,9 +871,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _tooltip.SetToolTip(btnCapture, Loc.T("Снять текущий экран (игра с открытым Tab) в активный слот"));
         srcRow.Controls.Add(btnCapture);
         // Кнопка-скрепка открывает PNG/JPEG-скриншот (квадратная, компактная).
-        var btnOpen = SmallSquareBtn("📎");
+        var btnOpen = SmallSquareBtn("");
         btnOpen.Width = 34;
         btnOpen.Height = 34;
+        Emoji.Apply(btnOpen, "paperclip", 18);
         _tooltip.SetToolTip(btnOpen, Loc.T("Открыть свой скриншот Tab в активный слот"));
         btnOpen.Click += (_, _) => OpenPng();
         srcRow.Controls.Add(btnOpen);
@@ -881,24 +882,14 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var btnResetView = SmallSquareBtn("", theme: false);
         btnResetView.Width = 34;
         btnResetView.Height = 34;
-        btnResetView.Paint += (_, pe) =>
-        {
-            pe.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            var r = new Rectangle(6, 6, 22, 22);
-            using var pen = new Pen(btnResetView.ForeColor, 2f);
-            // Лупа: окружность с ручкой.
-            pe.Graphics.DrawEllipse(pen, r.Left + 1, r.Top + 1, 11, 11);
-            pe.Graphics.DrawLine(pen, r.Left + 10, r.Top + 10, r.Right - 1, r.Bottom - 1);
-            // Минус внутри (сброс масштаба) — через центр линзы.
-            int my = r.Top + 6;
-            pe.Graphics.DrawLine(pen, r.Left + 2, my, r.Left + 10, my);
-        };
+        Emoji.Apply(btnResetView, "search", 18);
         _tooltip.SetToolTip(btnResetView, Loc.T("Сбросить зум и вписать снимок в окно"));
         btnResetView.Click += (_, _) => FitZoomButton();
         srcRow.Controls.Add(btnResetView);
-        var btnHelp = SmallButton(Loc.T("?"));
+        var btnHelp = SmallButton("");
         btnHelp.Width = 34;
         btnHelp.Height = 34;
+        Emoji.Apply(btnHelp, "question", 15);
         _tooltip.SetToolTip(btnHelp, Loc.T("Показать/скрыть справку по управлению"));
         btnHelp.Click += (_, _) => ToggleHelp();
         srcRow.Controls.Add(btnHelp);
@@ -906,24 +897,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var btnGrid = SmallSquareBtn("", theme: false);
         btnGrid.Width = 34;
         btnGrid.Height = 34;
-        btnGrid.Paint += (_, pe) =>
-        {
-            using var pen = new Pen(btnGrid.ForeColor, 1.2f);
-            var r = new Rectangle(6, 6, btnGrid.Width - 12, btnGrid.Height - 12);
-            // 3×3: две вертикальные и две горизонтальные линии внутри отступа, без внешней рамки.
-            for (int i = 1; i <= 2; i++)
-            {
-                int x = r.Left + (int)(r.Width * i / 3f);
-                pe.Graphics.DrawLine(pen, x, r.Top, x, r.Bottom);
-                int y = r.Top + (int)(r.Height * i / 3f);
-                pe.Graphics.DrawLine(pen, r.Left, y, r.Right, y);
-            }
-            if (_showGrid)
-            {
-                using var fill = new SolidBrush(Color.FromArgb(60, 110, 145, 255));
-                pe.Graphics.FillRectangle(fill, pe.ClipRectangle);
-            }
-        };
+        Emoji.Apply(btnGrid, "grid", 16);
         _tooltip.SetToolTip(btnGrid, Loc.T("Показать/скрыть пиксельную сетку"));
         btnGrid.Click += (_, _) =>
         {
@@ -935,9 +909,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         };
         srcRow.Controls.Add(btnGrid);
         // Очистить активный слот (с подтверждением) — квадратная с корзиной.
-        var btnClearSlot = SmallSquareBtn("🗑");
+        var btnClearSlot = SmallSquareBtn("");
         btnClearSlot.Width = 34;
         btnClearSlot.Height = 34;
+        Emoji.Apply(btnClearSlot, "trash", 18);
         _tooltip.SetToolTip(btnClearSlot, Loc.T("Очистить снимок в активном слоте (с подтверждением)"));
         btnClearSlot.Click += (_, _) => DeleteSavedSnapshot(ask: true);
         srcRow.Controls.Add(btnClearSlot);
@@ -954,10 +929,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
         pathRow.Controls.Add(pathLabel);
         // Маленькая кнопка-папка открывает папку со снимком.
-        var btnOpenFolder = SmallSquareBtn("📂");
+        var btnOpenFolder = SmallSquareBtn("");
         btnOpenFolder.Width = 22;
         btnOpenFolder.Height = 22;
-        btnOpenFolder.Font = new Font("Segoe UI", 8.5f);
+        Emoji.Apply(btnOpenFolder, "folder", 14);
         _tooltip.SetToolTip(btnOpenFolder, Loc.T("Открыть папку, где хранится снимок (layout_source.png)"));
         btnOpenFolder.Click += (_, _) =>
         {
@@ -3748,7 +3723,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Margin = new Padding(0, 0, 8, 2),
             BackColor = Theme.Card,
         };
-        var btn = SmallButton("+ " + Loc.T("Эффект"), primary: true);
+        var btn = SmallButton("+ " + Loc.T("Эффект"), primary: false);
         btn.Width = 168;
         _tooltip.SetToolTip(btn, Loc.T("Добавить дополнительный эффект (затем блок под кнопкой)"));
         btn.Click += (_, _) =>
@@ -6727,6 +6702,7 @@ else if (mi is >= 0 and < 4)
 
     private static TableLayoutPanel FieldRow(string label, Control input, int width = 348)
     {
+        if (input is NumericUpDown nud) FieldSkin.ApplyNumeric(nud);
         var row = new TableLayoutPanel
         {
             AutoSize = false,
@@ -6771,14 +6747,7 @@ else if (mi is >= 0 and < 4)
             e.Graphics.DrawPath(pen, path);
         };
         if (input is TextBoxBase tb) tb.BorderStyle = BorderStyle.None;
-        if (input is NumericUpDown nud)
-        {
-            nud.BorderStyle = BorderStyle.None;
-            foreach (Control ch in nud.Controls) ch.Visible = false;
-        }
-        input.Dock = DockStyle.Fill;
-        input.Margin = new Padding(0);
-        host.Controls.Add(input);
+        FieldSkin.Host(input, host);
         row.Controls.Add(host, 1, 0);
         RoundHost();
         return row;
