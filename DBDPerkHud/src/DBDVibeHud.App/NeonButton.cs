@@ -41,7 +41,7 @@ public sealed class NeonButton : Button
         var r = new Rectangle(0, 0, Width, Height);
         using var path = Rounded(r, Math.Min(Radius, Math.Min(Width, Height) / 2));
 
-        Color fill = Enabled ? BackColor : Color.FromArgb(30, 30, 38);
+        Color fill = Enabled ? BackColor : Color.FromArgb(24, 24, 32);
         if (Enabled && _down) fill = ControlPaint.Dark(fill, 0.10f);
         else if (Enabled && _hover) fill = ControlPaint.Light(fill, 0.12f);
 
@@ -49,7 +49,7 @@ public sealed class NeonButton : Button
 
         bool bright = BackColor.GetBrightness() > 0.25f;
         // У ярких (красных) кнопок рамку не подсвечиваем — иначе она читается как отдельный контур.
-        Color border = bright ? fill : Color.FromArgb(38, 38, 51);
+        Color border = bright ? fill : (Enabled ? Color.FromArgb(38, 38, 51) : Color.FromArgb(52, 52, 66));
         using (var p = new Pen(border, 1f) { Alignment = PenAlignment.Inset }) g.DrawPath(p, path);
 
         if (Enabled && _hover && bright)
@@ -74,7 +74,7 @@ public sealed class NeonButton : Button
         var saved = g.Clip;
         g.SetClip(path, CombineMode.Intersect);
         TextRenderer.DrawText(g, Text, Font, rect,
-            Enabled ? ForeColor : Color.FromArgb(120, 120, 135), flags);
+            Enabled ? ForeColor : Color.FromArgb(150, 150, 168), flags);
 
         // Цветная эмодзи-картинка кнопки (монохромные глифы в WinForms выглядят бледно).
         if (Image != null && string.IsNullOrEmpty(Text))
