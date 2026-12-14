@@ -50,8 +50,38 @@ public sealed class HotKeyManager : IDisposable
         uint vk = KeyNameToVk(key);
         if (vk == 0)
             return null;
+
+        // Чистую клавишу без модификаторов, которая нужна игре (Tab и пр.), как глобальный
+        // хоткей регистрировать нельзя: Windows либо отклоняет сам, либо она «съедается» игрой.
+        // Разрешаем только с Ctrl/Alt/Shift (Alt+Tab, Ctrl+Tab и пр.) — тогда это осознанная комбинация.
+        if (mods == 0 && IsUnsafeBareKey(vk))
+            return null;
         mods |= MOD_NOREPEAT;
         return (mods, vk);
+    }
+
+    /// <summary>Клавиши, которые нельзя перехватывать глобально без модификаторов:
+    /// Tab (меню), Esc, пробел, Enter и системные — иначе «всей системы» ломает игру/ОС.</summary>
+    private static bool IsUnsafeBareKey(uint vk) =>
+        vk == 0x09 || vk == 0x1B || vk == 0x20 || vk == 0x0D || vk == 0x2D || vk == 0x2E;
+
+    /// <summary>Комбинация не сможет работать через RegisterHotKey (чистая Tab/Esc/пробел/…)
+    /// и требует низкоуровневого крючка. Нужно, чтобы не давать молча выбрать нерабочий режим.</summary>
+    public static bool RequiresHook(string combo)
+    {
+        if (string.IsNullOrWhiteSpace(combo))
+            return false;
+        string[] parts = combo.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        bool hasMod = parts.Any(p =>
+            p.Equals("ctrl", StringComparison.OrdinalIgnoreCase)
+            || p.Equals("control", StringComparison.OrdinalIgnoreCase)
+            || p.Equals("alt", StringComparison.OrdinalIgnoreCase)
+            || p.Equals("shift", StringComparison.OrdinalIgnoreCase));
+        if (hasMod)
+            return false;
+        string key = parts.LastOrDefault() ?? "";
+        uint vk = KeyNameToVk(key);
+        return vk != 0 && IsUnsafeBareKey(vk);
     }
 
     private static uint KeyNameToVk(string key)

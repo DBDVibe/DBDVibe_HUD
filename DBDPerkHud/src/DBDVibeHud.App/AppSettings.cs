@@ -37,9 +37,12 @@ public sealed class AppSettings
     public bool AutoClearBuffer { get; set; }
     /// <summary>
     /// Лимит показов: после N нажатий «Показ» (F2 / ▶ в редакторе) снимок очищается.
-    /// 0 — не очищать (снимок живёт, пока не заменён или не удалён вручную).
+    /// Минимум 1 (0 больше не используется — «без лимита» задаётся снятым чекбоксом очистки).
     /// </summary>
-    public int ShowLimit { get; set; }
+    public int ShowLimit { get; set; } = 0;
+
+    /// <summary>Показывать уведомления Windows (всплывающие подсказки трея).</summary>
+    public bool ShowNotifications { get; set; } = true;
 
     /// <summary>Показывать растворяющийся логотип при запуске.</summary>
     public bool ShowStartupLogo { get; set; } = true;
@@ -51,6 +54,10 @@ public sealed class AppSettings
 
     /// <summary>Имя активного профиля раскладки (файл в %APPDATA%\DBDVibeHud\layouts).</summary>
     public string ActiveLayout { get; set; } = LayoutProfiles.BaseName;
+
+    /// <summary>Выбранный режим областей (0 — панели, 1 — фигуры). Хранится отдельно от профиля:
+    /// базовый профиль перезаписывать нельзя, а выбор режима должен запоминаться.</summary>
+    public int ZoneModePreference { get; set; }
 
     /// <summary>Последний выбранный PNG для редактора раскладки (чтобы не выбирать заново).</summary>
     public string LastLayoutPng { get; set; } = "";
@@ -123,6 +130,8 @@ public sealed class AppSettings
             settings.CaptureMode = "auto";
         if (string.IsNullOrWhiteSpace(settings.MenuKey))
             settings.MenuKey = "tab";
+
+        // Лимит показов — минимум 1 (старое значение 0 больше не поддерживается).
 
         // «Базовый» создаётся из текущего (legacy) Layout при первом запуске.
         LayoutProfiles.EnsureBase(settings.Layout);

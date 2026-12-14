@@ -114,6 +114,8 @@ public partial class MainForm : Form
     private int _showCount;
     private readonly CheckBox _chkShowLogo = new NeonCheckBox();
     private readonly CheckBox _chkStartupSound = new NeonCheckBox();
+    // Уведомления Windows (баллуны трея) можно отключить.
+    private readonly CheckBox _chkNotifications = new NeonCheckBox();
     // Растворяющаяся надпись «Изменения сохранены» внизу главного окна.
     private readonly Label _savedFlash = new();
     private readonly System.Windows.Forms.Timer _savedFlashTimer = new();
@@ -125,6 +127,15 @@ public partial class MainForm : Form
     // Автозахват по открытию меню игры (режим «Авто»): Tab вниз → выдержка → снимок.
     private readonly System.Windows.Forms.Timer _autoCaptureTimer = new();
     private bool _menuHeld;
+    // Блок «Регистрация клавиш»: две кнопки и адаптивная подсказка.
+    private Button? _keyGlobalBtn;
+    private Button? _keyGameBtn;
+    private Label? _keyModeHint;
+    // Кулдаун уведомлений: одно и то же сообщение не чаще раза в 6 секунд,
+    // иначе Windows ставит баллуны в очередь и они идут вереницей.
+    private readonly Dictionary<string, DateTime> _notifyLast = new();
+    private const int NotifyCooldownMs = 6000;
+    private const int NotifyShowMs = 5000;
     // Единая всплывающая подсказка для элементов главного окна.
     private readonly ToolTip _tt = new() { ShowAlways = true, InitialDelay = 150, AutoPopDelay = 20000, ReshowDelay = 100 };
     // Тексты инструкции под логотипом — обновляются при смене хоткеев.
@@ -414,6 +425,14 @@ public partial class MainForm : Form
     private void BuildTray()
     {
         _tray.Text = "DBDVibe HUD";
+        // Меню трея — в стилистике приложения: красная подсветка вместо системной синей,
+        // без левой серой полосы под иконки (ShowImageMargin/ShowCheckMargin).
+        _trayMenu.Renderer = new AppMenuRenderer();
+        _trayMenu.ShowImageMargin = false;
+        _trayMenu.ShowCheckMargin = false;
+        _trayMenu.BackColor = Theme.Card;
+        _trayMenu.ForeColor = Theme.Text;
+        _trayMenu.Font = new Font("Segoe UI", 9f);
         _tray.ContextMenuStrip = _trayMenu;
         _tray.Icon = LoadIconFromLogo();
         _tray.Visible = true;
@@ -424,8 +443,9 @@ public partial class MainForm : Form
                 ShowFromTray();
         };
         FillTrayMenu();
-        _tray.ShowBalloonTip(2000, "DBDVibe HUD",
-            Loc.T("Откройте Tab и нажмите F4 — захват. F2 — показать."), ToolTipIcon.Info);
+        Notify(NotifyTitle(),
+            Loc.F("Захват экрана перков {0}, Показ {1}.",
+                CaptureKeyText(), ShowKeyText()));
     }
 
     /// <summary>Пункты меню трея (пересобираются при смене языка).</summary>
@@ -451,17 +471,22 @@ public partial class MainForm : Form
         _overlay.Start();
     }
 
-    private void RegisterAllHotKeys()
+    private void RegisterAllHotKeys(bool includeCapture = true)
     {
         var results = new List<string>();
-        AppendHotKeyResult(results, Loc.T("Фиксация (F4)"), _settings.HotkeyCapture,
-            _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
+        // В режиме «Зажатие» клавиша захвата не нужна (снимок делает удержание клавиши меню).
+        // Если её всё же зарегистрировать и она совпадёт с клавишей меню — будет двойной захват.
+        if (includeCapture)
+        {
+            AppendHotKeyResult(results, Loc.T("Фиксация (F4)"), _settings.HotkeyCapture,
+                _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
+        }
         // Клавиша «Показать» срабатывает даже при удержанном Shift (бег в игре) — регистрируем
         // все комбинации модификаторов, сопоставляя по virtual key.
         AppendHotKeyResult(results, Loc.T("Показать (F2)"), _settings.HotkeyShow,
             _hotKeys.TryRegisterIgnoringMods("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
-            _tray.ShowBalloonTip(4000, "DBDVibe HUD", string.Join("\n", results), ToolTipIcon.Warning);
+            Notify(NotifyTitle(), string.Join("\n", results), ToolTipIcon.Warning);
     }
 
     private static void AppendHotKeyResult(List<string> list, string label, string combo,
@@ -472,6 +497,45 @@ public partial class MainForm : Form
         string pretty = string.IsNullOrWhiteSpace(combo) ? Loc.T("(пустая)") : combo.ToUpperInvariant();
         list.Add(Loc.F("Хоткей {0} ({1}) занят другой программой — откройте Настройки и смените.", label, pretty));
     }
+
+    /// <summary>Показ уведомления трея с кулдауном: одно и то же сообщение не чаще раза
+    /// в 6 секунд (показ 5 секунд). Иначе быстрые нажатия копят баллуны в очередь Windows
+    /// и они показываются друг за другом.</summary>
+    private void Notify(string title, string text, ToolTipIcon icon = ToolTipIcon.Info)
+    {
+        try
+        {
+            // Уведомления можно полностью отключить в настройках.
+            if (!_settings.ShowNotifications)
+                return;
+            string key = title + "\n" + text;
+            if (_notifyLast.TryGetValue(key, out var last)
+                && (DateTime.UtcNow - last).TotalMilliseconds < NotifyCooldownMs)
+                return;
+            _notifyLast[key] = DateTime.UtcNow;
+
+            // Сброс очереди: прячем иконку — Windows выбрасывает ещё не показанные баллуны.
+            _tray.Visible = false;
+            _tray.Visible = true;
+            _tray.ShowBalloonTip(NotifyShowMs, title, text, icon);
+        }
+        catch (Exception)
+        {
+            // уведомления не критичны
+        }
+    }
+
+    /// <summary>Читаемая клавиша захвата (без пробела в начале) для подписей.</summary>
+    private string CaptureKeyText() => KeyText(_settings.HotkeyCapture).Trim();
+
+    /// <summary>Читаемая клавиша показа (без пробела в начале) для подписей.</summary>
+    private string ShowKeyText() => KeyText(_settings.HotkeyShow).Trim();
+
+    /// <summary>Читаемая клавиша меню (без пробела в начале) для подписей.</summary>
+    private string MenuKeyText() => KeyText(_settings.MenuKey).Trim();
+
+    /// <summary>Заголовок уведомления (например «F4») — всегда название программы + сочетания.</summary>
+    private string NotifyTitle() => "DBDVibe HUD";
 
     /// <summary>
     /// Применяет режим регистрации хоткеев.
@@ -487,18 +551,24 @@ public partial class MainForm : Form
         _autoCaptureTimer.Stop();
         _menuHeld = false;
 
-        // Автозахват возможен только через низкоуровневый крючок (Tab в игре — не глобальный хоткей,
-        // регистрировать его как hotkey нельзя: это заняло бы клавишу у игры).
-        bool needHook = IsAutoCapture
-            || string.Equals(_settings.HotkeyMode, "game", StringComparison.OrdinalIgnoreCase);
+        // «Вся система» — регистрируем хоткеи через RegisterHotKey всегда, независимо от режима
+        // захвата. Иначе при включённом автозахвате глобальные клавиши вообще не работали.
+        bool global = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase);
+
+        // Крючок нужен: в game-режиме (клавиши только в игре) и для удержания клавиши меню
+        // (автозахват) — Tab нельзя регистрировать как глобальный хоткей.
+        bool needHook = IsAutoCapture || !global;
 
         if (needHook)
         {
             try
             {
+                // «Глобальная» — крючок без фильтра по процессу: удержание клавиши меню должно
+                // работать в любой программе. «Только в игре» — фильтр по процессу DBD
+                // (проверено тестом: с фильтром вне игры крючок не получает ни одного события).
                 _llHook = new LowLevelKeyboardHook
                 {
-                    GetAllowedProcesses = () => GameProcessNames(),
+                    GetAllowedProcesses = () => global ? Array.Empty<string>() : GameProcessNames(),
                 };
                 _llHook.KeyPressed += OnLowLevelKeyPressed;
                 _llHook.KeyReleased += OnLowLevelKeyReleased;
@@ -506,17 +576,18 @@ public partial class MainForm : Form
             catch (Exception)
             {
                 // Крючок не поднялся — откатываемся на глобальные хоткеи, чтобы не оставить без управления.
-                if (!IsAutoCapture)
-                    _settings.HotkeyMode = "global";
+                _settings.HotkeyMode = "global";
                 _settings.Save();
                 _llHook = null;
+                global = true;
             }
         }
 
-        if (_llHook == null)
-            RegisterAllHotKeys();
-        else if (IsAutoCapture)
-            RegisterShowHotkeyOnly();
+        // В global хоткеи регистрируются всегда (и при ручном, и при авто захвате):
+        // Ctrl+F4 и показ должны работать в любой программе. В «Зажатии» клавиша захвата
+        // не регистрируется — снимок делает удержание клавиши меню.
+        if (global || _llHook == null)
+            RegisterAllHotKeys(includeCapture: !IsAutoCapture);
     }
 
     /// <summary>Режим «Авто»: снимок снимается сам при открытии меню игры.</summary>
@@ -543,23 +614,29 @@ public partial class MainForm : Form
         {
             uint capVk = HotKeyManager.Parse(_settings.HotkeyCapture)?.Vk ?? 0;
             uint showVk = HotKeyManager.Parse(_settings.HotkeyShow)?.Vk ?? 0;
+            bool global = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase);
 
-            // Автозахват: меню игры открыли чистой клавишей (Alt+Tab и прочие комбинации игнорируются).
+            // Автозахват: меню игры открыли клавишей меню. Если комбинация с модификатором
+            // (например Ctrl+F3), требуем именно эти модификаторы; для «чистой» клавиши —
+            // чтобы модификаторы не были зажаты (Alt+Tab не должен считаться открытием меню).
             if (IsAutoCapture)
             {
-                uint menuVk = HotKeyManager.Parse(_settings.MenuKey)?.Vk ?? 0;
-                if (menuVk != 0 && vkCode == menuVk && !LowLevelKeyboardHook.AnyModifierDown())
+                var menu = HotKeyManager.Parse(_settings.MenuKey);
+                if (menu is { } m && vkCode == m.Vk && LowLevelKeyboardHook.ModifiersMatch(m.Mods))
                 {
                     BeginAutoCapture();
                 }
+                // В global захват/показ приходят из RegisterHotKey — крючок их не дублирует.
+                if (global)
+                    return;
             }
-            else if (vkCode == capVk)
+            else if (!global && vkCode == capVk)
             {
                 BeginInvoke(CaptureSnapshot);
                 return;
             }
 
-            if (vkCode == showVk)
+            if (!global && vkCode == showVk)
                 BeginInvoke(ShowSnapshot);
         }
         catch (Exception)
@@ -629,21 +706,21 @@ public partial class MainForm : Form
             var frame = cap.Grab();
             if (frame == null)
             {
-                _tray.ShowBalloonTip(3000, "DBDVibe HUD", Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
+                Notify(NotifyTitle(), Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
                 return;
             }
 
             var panels = BuildPanelsFromFrame(frame, w, h);
             if (panels == null)
             {
-                _tray.ShowBalloonTip(3000, "DBDVibe HUD",
+                Notify(NotifyTitle(),
                     Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
                     ToolTipIcon.Warning);
                 return;
             }
             if (panels.Count == 0)
             {
-                _tray.ShowBalloonTip(3000, "DBDVibe HUD",
+                Notify(NotifyTitle(),
                     Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
                     ToolTipIcon.Warning);
                 return;
@@ -662,14 +739,16 @@ public partial class MainForm : Form
             _captureTime = DateTime.UtcNow;
             _autoClearTimer.Stop();
             _autoClearTimer.Start();
-            _tray.ShowBalloonTip(1500, "DBDVibe HUD",
-                IsAutoCapture ? Loc.T("Снимок обновлён.") : Loc.T("Tab захвачен (F4). F2 — показать."),
-                ToolTipIcon.Info);
+            Notify(NotifyTitle(),
+                IsAutoCapture
+                    ? Loc.T("Снимок обновлён.")
+                    : Loc.F("Захват экрана перков {0}, Показ {1}.",
+                        CaptureKeyText(), ShowKeyText()));
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("CaptureSnapshot: " + ex);
-            _tray.ShowBalloonTip(3000, "DBDVibe HUD", Loc.T("Ошибка захвата: ") + ex.Message, ToolTipIcon.Warning);
+            Notify(NotifyTitle(), Loc.T("Ошибка захвата: ") + ex.Message, ToolTipIcon.Warning);
         }
     }
 
@@ -1096,8 +1175,9 @@ public partial class MainForm : Form
         {
             if (!_hasSnapshot || _panels.Count == 0)
             {
-                _tray.ShowBalloonTip(3000, "DBDVibe HUD",
-                    Loc.T("Сначала захватите Tab (F4) с открытым Tab в игре."), ToolTipIcon.Warning);
+                Notify(NotifyTitle(),
+                    Loc.F("Сначала захватите снимок ({0}) с открытым Tab в игре.", CaptureKeyText()),
+                    ToolTipIcon.Warning);
                 return;
             }
             panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
@@ -1184,7 +1264,7 @@ public partial class MainForm : Form
             path = _settings.LastLayoutPng;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
+            Notify(NotifyTitle(),
                 Loc.T("Снимок не найден — сделайте захват или откройте PNG в редакторе."), ToolTipIcon.Warning);
             return;
         }
@@ -1192,22 +1272,21 @@ public partial class MainForm : Form
         var bgra = LoadBgra(path, out int w, out int h);
         if (bgra == null)
         {
-            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
-                Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
+            Notify(NotifyTitle(), Loc.T("Не удалось снять экран."), ToolTipIcon.Warning);
             return;
         }
 
         var panels = BuildPanelsFromFrame(bgra, w, h);
         if (panels == null)
         {
-            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
+            Notify(NotifyTitle(),
                 Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
                 ToolTipIcon.Warning);
             return;
         }
         if (panels.Count == 0)
         {
-            _tray.ShowBalloonTip(3000, "DBDVibe HUD",
+            Notify(NotifyTitle(),
                 Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
                 ToolTipIcon.Warning);
             return;
@@ -2241,31 +2320,42 @@ public partial class MainForm : Form
         _hotkeyCapture.SetCombo(_settings.HotkeyCapture);
         _hotkeyShow.SetCombo(_settings.HotkeyShow);
         _hotkeyMenu.SetCombo(_settings.MenuKey);
-        _hotkeyCapture.OnComboChanged += combo => { _settings.HotkeyCapture = combo; SaveAndApply(); UpdateIntroText(_introLabel, _hintLabel); };
-        _hotkeyShow.OnComboChanged += combo => { _settings.HotkeyShow = combo; SaveAndApply(); UpdateIntroText(_introLabel, _hintLabel); };
-        _hotkeyMenu.OnComboChanged += combo => { _settings.MenuKey = combo; SaveAndApply(); UpdateIntroText(_introLabel, _hintLabel); };
+        // Отписываемся перед подпиской: BuildCaptureCard вызывается повторно (язык/пересборка),
+        // иначе обработчики копятся и одно изменение срабатывает несколько раз.
+        _hotkeyCapture.OnComboChanged -= OnCaptureComboChanged;
+        _hotkeyShow.OnComboChanged -= OnShowComboChanged;
+        _hotkeyMenu.OnComboChanged -= OnMenuComboChanged;
+        _hotkeyCapture.OnComboChanged += OnCaptureComboChanged;
+        _hotkeyShow.OnComboChanged += OnShowComboChanged;
+        _hotkeyMenu.OnComboChanged += OnMenuComboChanged;
         _tt.SetToolTip(_hotkeyCapture, Loc.T("Хоткей захвата: откройте Tab в игре и нажмите эту клавишу (снимок и вырезка)."));
         _tt.SetToolTip(_hotkeyShow, Loc.T("Хоткей показа: показать запомненный снимок сверху экрана на заданное время."));
         _tt.SetToolTip(_hotkeyMenu, Loc.T("Клавиша меню в игре: при её нажатии снимок снимается сам (по умолчанию Tab)."));
 
-        var card = Card(5, 34, 64, 40, 116, 42);
+        var card = Card(5, 34, 92, 34, 40, 42);
 
         card.Controls.Add(LabelCell(Loc.T("Режим:")), 0, 0);
         card.Controls.Add(BuildCaptureModeRow(), 1, 0);
 
-        // Одна строка — ручной хоткей захвата либо клавиша меню + задержка, в зависимости от режима.
+        // Регистрация клавиш — той же строкой, что и «Режим:» (подпись слева, выбор справа).
+        var keyReg = BuildKeyRegistrationBlock();
+        card.Controls.Add(keyReg, 0, 1);
+        card.SetColumnSpan(keyReg, 2);
+
+        // Одна строка: ручной хоткей захвата либо клавиша меню + задержка (в одну линию).
         _captureLabel = LabelCell(Loc.T("Захват:"));
         var captureRows = new TableLayoutPanel
         {
             AutoSize = false,
-            Width = 230,
-            Height = 64,
-            ColumnCount = 1,
-            RowCount = 2,
+            Width = 300,
+            Height = 32,
+            ColumnCount = 2,
+            RowCount = 1,
             Margin = new Padding(0),
         };
-        captureRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        captureRows.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        captureRows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        captureRows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 178));
+        captureRows.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _captureManualRow = HotkeyRow(_hotkeyCapture);
         _captureMenuRow = HotkeyRow(_hotkeyMenu);
         captureRows.Controls.Add(_captureManualRow, 0, 0);
@@ -2276,7 +2366,7 @@ public partial class MainForm : Form
         _autoDelay.Maximum = 1500;
         _autoDelay.Increment = 50;
         _autoDelay.Value = Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500);
-        _autoDelay.Width = 84;
+        _autoDelay.Width = 62;
         _autoDelay.BackColor = Theme.InputBg;
         _autoDelay.ForeColor = Theme.Text;
         _autoDelay.BorderStyle = BorderStyle.None;
@@ -2291,13 +2381,13 @@ public partial class MainForm : Form
         var delayRow = new TableLayoutPanel
         {
             AutoSize = false,
-            Width = 230,
+            Width = 178,
             Height = 32,
             ColumnCount = 2,
             RowCount = 1,
-            Margin = new Padding(0),
+            Margin = new Padding(6, 0, 0, 0),
         };
-        delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+        delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
         delayRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         delayRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         delayRow.Controls.Add(WrapField(_autoDelay), 0, 0);
@@ -2307,16 +2397,16 @@ public partial class MainForm : Form
             Dock = DockStyle.Fill,
             ForeColor = Theme.Dim,
             TextAlign = ContentAlignment.MiddleLeft,
-            Margin = new Padding(8, 0, 0, 0),
+            Margin = new Padding(6, 0, 0, 0),
             AutoSize = false,
         }, 1, 0);
         _delayRow = delayRow;
-        captureRows.Controls.Add(delayRow, 0, 1);
+        captureRows.Controls.Add(delayRow, 1, 0);
 
-        card.Controls.Add(_captureLabel, 0, 1);
-        card.Controls.Add(HotkeyCell(captureRows), 1, 1);
-        card.Controls.Add(LabelCell(Loc.T("Показ:")), 0, 2);
-        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyShow)), 1, 2);
+        card.Controls.Add(_captureLabel, 0, 2);
+        card.Controls.Add(HotkeyCell(captureRows), 1, 2);
+        card.Controls.Add(LabelCell(Loc.T("Показ:")), 0, 3);
+        card.Controls.Add(HotkeyCell(HotkeyRow(_hotkeyShow)), 1, 3);
         UpdateCaptureModeUi();
 
         var rowCoord = new TableLayoutPanel
@@ -2368,10 +2458,6 @@ public partial class MainForm : Form
 
         rowCoord.Controls.Add(btn, 0, 0);
         rowCoord.Controls.Add(help, 1, 0);
-
-        var keyReg = BuildKeyRegistrationBlock();
-        card.Controls.Add(keyReg, 0, 3);
-        card.SetColumnSpan(keyReg, 2);
 
         card.Controls.Add(rowCoord, 0, 4);
         card.SetColumnSpan(rowCoord, 2);
@@ -2450,7 +2536,7 @@ public partial class MainForm : Form
             _manualModeBtn.ForeColor = auto ? Theme.Dim : Color.White;
         }
         if (_captureLabel is Label lbl)
-            lbl.Text = auto ? Loc.T("Клавиша меню Tab") : Loc.T("Захват:");
+            lbl.Text = auto ? Loc.F("Клавиша меню {0}", MenuKeyText()) : Loc.T("Захват:");
         if (_captureManualRow != null)
             _captureManualRow.Visible = !auto;
         if (_captureMenuRow != null)
@@ -2464,7 +2550,6 @@ public partial class MainForm : Form
         box.Dock = DockStyle.Fill;
         var clear = new NeonButton
         {
-            Text = "?",
             Width = 30,
             Height = 30,
             Margin = new Padding(2, 0, 0, 0),
@@ -2476,6 +2561,8 @@ public partial class MainForm : Form
             Cursor = Cursors.Hand,
             TextAlign = ContentAlignment.MiddleCenter,
         };
+        // Иконка удаления — эмодзи-крестик из Resources/Emoji, а не текстовый глиф.
+        Emoji.Apply(clear, "cross", 14);
         var tooltip = new ToolTip { ShowAlways = true };
         tooltip.SetToolTip(clear, Loc.T("Очистить хоткей (Delete)"));
         clear.Click += (_, _) => box.Clear();
@@ -2492,7 +2579,7 @@ public partial class MainForm : Form
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        row.Controls.Add(box, 0, 0);
+        row.Controls.Add(WrapField(box), 0, 0);
         row.Controls.Add(clear, 1, 0);
         return row;
     }
@@ -2561,12 +2648,14 @@ public partial class MainForm : Form
         string showKeyText = string.IsNullOrWhiteSpace(_settings.HotkeyShow) ? "" : _settings.HotkeyShow.ToUpperInvariant();
         StyleCheck(_startMinimized, Loc.T("Запускать свёрнутым в трей"), _settings.StartMinimized);
         StyleCheck(_hideFromCapture, Loc.T("Скрывать панель от записи (OBS, стрим)"), _settings.HideFromCapture);
-        StyleCheck(_autoClearBuffer,
-            Loc.F("Очищать снимок после показа (для повторного показа — снова {0})", captureKeyText), _settings.AutoClearBuffer);
         StyleCheck(_chkShowLogo, Loc.T("Показывать логотип при запуске"), _settings.ShowStartupLogo);
         StyleCheck(_chkStartupSound, Loc.T("Звук при запуске"), _settings.StartupSound);
+        StyleCheck(_chkNotifications, Loc.T("Уведомления Windows (всплывающие)"), _settings.ShowNotifications);
 
-        // Лимит показов перед очисткой: после N нажатий «Показ» снимок очищается (0 — не очищать).
+        // «Очищать снимок после показов» + компактное поле — одной строкой, выровнено по центру.
+        StyleCheck(_autoClearBuffer, Loc.T("Очищать снимок после показа (и через 20 мин):"), _settings.AutoClearBuffer);
+        _autoClearBuffer.Anchor = AnchorStyles.Left;
+        _autoClearBuffer.Margin = new Padding(4, 0, 10, 0);
         _showLimit.Minimum = 0;
         _showLimit.Maximum = 50;
         _showLimit.Value = Math.Clamp(_settings.ShowLimit, 0, 50);
@@ -2574,43 +2663,54 @@ public partial class MainForm : Form
         _showLimit.BackColor = Theme.InputBg;
         _showLimit.ForeColor = Theme.Text;
         _showLimit.BorderStyle = BorderStyle.None;
-        var showLimitLabel = new Label
+
+        var limitHost = WrapField(_showLimit);
+        limitHost.Dock = DockStyle.None;
+        limitHost.Width = 76;
+        limitHost.Height = 24;
+        limitHost.Margin = new Padding(0);
+
+        // Ручная раскладка без вложенной таблицы: чекбокс начинается ровно там же, где
+        // в остальных строках карточки (вложенный TableLayoutPanel давал лишний отступ).
+        var clearRow = new Panel
         {
-            Text = Loc.T("Очищать снимок после N показов:"),
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 0, 6, 0),
+            Dock = DockStyle.Fill,
+            Margin = new Padding(0),
+            BackColor = Theme.Card,
+            Height = 26,
         };
-        var showLimitHint = new Label
+        clearRow.Controls.Add(_autoClearBuffer);
+        clearRow.Controls.Add(limitHost);
+        var zeroHint = new Label
         {
             Text = Loc.T("0 — выкл"),
             AutoSize = true,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
-            Margin = new Padding(6, 0, 0, 0),
-        };
-        // Подпись + поле + пояснение — в один ряд.
-        var showLimitRow = new TableLayoutPanel
-        {
-            AutoSize = true,
-            ColumnCount = 3,
-            RowCount = 1,
-            Margin = new Padding(0, 2, 0, 2),
             BackColor = Theme.Card,
         };
-        showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        showLimitRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        showLimitRow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        showLimitRow.Controls.Add(showLimitLabel, 0, 0);
-        showLimitRow.Controls.Add(WrapField(_showLimit), 1, 0);
-        showLimitRow.Controls.Add(showLimitHint, 2, 0);
+        clearRow.Controls.Add(zeroHint);
+        void LayoutClearRow()
+        {
+            // Ровно как в остальных строках: чекбокс прижат к верху строки, без центрирования.
+            _autoClearBuffer.Location = new Point(4, 0);
+            // Поле и подпись — на той же линии, что и текст чекбокса (верх строки).
+            limitHost.Location = new Point(_autoClearBuffer.Width + 14, 0);
+            zeroHint.Location = new Point(
+                limitHost.Right + 8,
+                Math.Max(0, (limitHost.Height - zeroHint.Height) / 2));
+        }
+        clearRow.Resize += (_, _) => LayoutClearRow();
+        clearRow.Layout += (_, _) => LayoutClearRow();
+        LayoutClearRow();
 
         _tt.SetToolTip(_startMinimized, Loc.T("При запуске не показывать окно — программа живёт в трее."));
         _tt.SetToolTip(_hideFromCapture, Loc.T("Не показывать в записи OBS/стрима (Windows Display Affinity)."));
-        _tt.SetToolTip(_autoClearBuffer, Loc.F("После автоскрытия панели очистить снимок — повторный {0} ничего не покажет, пока снова не нажать {1}.", showKeyText, captureKeyText));
+        _tt.SetToolTip(_autoClearBuffer, Loc.F("Если включено: снимок удаляется после автоскрытия панели и автоматически через 20 минут после захвата. Повторный {0} ничего не покажет, пока снова не нажать {1}.", showKeyText, captureKeyText));
         _tt.SetToolTip(_chkShowLogo, Loc.T("Показывать логотип при запуске (короткая вспышка по центру)."));
         _tt.SetToolTip(_chkStartupSound, Loc.T("Проигрывать короткий звук при запуске программы."));
+        _tt.SetToolTip(_chkNotifications,
+            Loc.T("Показывать всплывающие уведомления Windows о захвате и ошибках. Снимите галочку, чтобы отключить их полностью."));
 
         _startMinimized.CheckedChanged += (_, _) => { _settings.StartMinimized = _startMinimized.Checked; _settings.Save(); ShowSavedFlash(); };
         _hideFromCapture.CheckedChanged += (_, _) => { _settings.HideFromCapture = _hideFromCapture.Checked; _settings.Save(); ApplySettings(); ShowSavedFlash(); };
@@ -2626,6 +2726,12 @@ public partial class MainForm : Form
             if (!was && _chkStartupSound.Checked)
                 PlayStartupSound();
         };
+        _chkNotifications.CheckedChanged += (_, _) =>
+        {
+            _settings.ShowNotifications = _chkNotifications.Checked;
+            _settings.Save();
+            ShowSavedFlash();
+        };
         _showLimit.ValueChanged += (_, _) =>
         {
             _settings.ShowLimit = (int)_showLimit.Value;
@@ -2633,103 +2739,174 @@ public partial class MainForm : Form
             ShowSavedFlash();
         };
 
-        var card = Card(7, 26, 26, 24, 26, 26, 26, 30);
+        var card = Card(6, 26, 26, 26, 26, 26, 26);
         card.Controls.Add(_startMinimized, 0, 0);
         card.SetColumnSpan(_startMinimized, 2);
         card.Controls.Add(_hideFromCapture, 0, 1);
         card.SetColumnSpan(_hideFromCapture, 2);
-        card.Controls.Add(_autoClearBuffer, 0, 2);
-        card.SetColumnSpan(_autoClearBuffer, 2);
-        card.Controls.Add(showLimitRow, 0, 3);
-        card.SetColumnSpan(showLimitRow, 2);
-        card.Controls.Add(_chkShowLogo, 0, 5);
+        card.Controls.Add(clearRow, 0, 2);
+        card.SetColumnSpan(clearRow, 2);
+        card.Controls.Add(_chkNotifications, 0, 3);
+        card.SetColumnSpan(_chkNotifications, 2);
+        card.Controls.Add(_chkShowLogo, 0, 4);
         card.SetColumnSpan(_chkShowLogo, 2);
-        card.Controls.Add(_chkStartupSound, 0, 6);
+        card.Controls.Add(_chkStartupSound, 0, 5);
         card.SetColumnSpan(_chkStartupSound, 2);
         return card;
     }
 
-    /// <summary>Блок «Регистрация клавиш»: способ регистрации хоткеев и пояснение.
-    /// Стоит в карточке захвата, над кнопкой «Координатор».</summary>
+    /// <summary>Блок «Регистрация клавиш»: две кнопки, как «Зажатие/Ручной», и пояснение.</summary>
     private Control BuildKeyRegistrationBlock()
     {
-        // Режим регистрации хоткеев: только в игре (по умолчанию, хук к процессу DBD)
-        // или во всей системе (классический RegisterHotKey).
-        string capKey = string.IsNullOrWhiteSpace(_settings.HotkeyCapture) ? "" : " " + _settings.HotkeyCapture.ToUpperInvariant();
-        string showKey = string.IsNullOrWhiteSpace(_settings.HotkeyShow) ? "" : " " + _settings.HotkeyShow.ToUpperInvariant();
         var modeLabel = LabelCell(Loc.T("Регистрация клавиш:"));
-        var mode = new NeonCombo
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            FlatStyle = FlatStyle.Flat,
-            Height = 30,
-            Dock = DockStyle.Fill,
-            ForeColor = Theme.Text,
-            BackColor = Theme.InputBg,
-            Font = Theme.Small,
-            Margin = new Padding(0, 2, 0, 2),
-        };
-        // Первый пункт — «Только в игре» (по умолчанию), второй — «Во всей системе».
-        // В текст подставляем реально заданные хоткеи, чтобы не устаревал при переназначении.
-        mode.Items.Add(Loc.F("Только в игре ({0}/{1} свободны в других приложениях)", showKey.Trim(), capKey.Trim()));
-        mode.Items.Add(Loc.F("Во всей системе ({0}/{1} регистрируются всегда)", showKey.Trim(), capKey.Trim()));
-        mode.SelectedIndex = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
-        // Описание зависит от выбранного режима: объясняет, что это функция Windows,
-        // а не «перехват» — и когда каждая клавиша сработает.
-        var modeHint = new Label
+        _keyGlobalBtn = ModeButton(Loc.T("Глобальная"));
+        _keyGameBtn = ModeButton(Loc.T("Только в игре"));
+        _keyGlobalBtn.Margin = new Padding(0, 0, 3, 0);
+        _keyGameBtn.Margin = new Padding(3, 0, 0, 0);
+        _keyGlobalBtn.Click += (_, _) => SetHotkeyMode("global");
+        _keyGameBtn.Click += (_, _) => SetHotkeyMode("game");
+        _tt.SetToolTip(_keyGlobalBtn,
+            Loc.T("Клавиши срабатывают в любой программе (системный RegisterHotKey)."));
+        _tt.SetToolTip(_keyGameBtn,
+            Loc.T("Клавиши срабатывают только в игре (крючок Windows); в других программах остаются свободными."));
+
+        var buttons = new TableLayoutPanel
         {
-            Dock = DockStyle.Top,
-            AutoSize = true,
+            AutoSize = false,
+            Width = 230,
+            Height = 32,
+            Anchor = AnchorStyles.Left,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+        };
+        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        buttons.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        buttons.Controls.Add(_keyGlobalBtn, 0, 0);
+        buttons.Controls.Add(_keyGameBtn, 1, 0);
+
+        _keyModeHint = new Label
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = false,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Margin = new Padding(0, 2, 0, 4),
-            MaximumSize = new Size(500, 0),
+            TextAlign = ContentAlignment.TopLeft,
+            Margin = new Padding(0, 4, 0, 0),
         };
-        void UpdateModeHint()
-        {
-            modeHint.Text = mode.SelectedIndex == 0
-                ? Loc.T(
-                    "Клавиши регистрируются через низкоуровневый крючок Windows (WH_KEYBOARD_LL) — " +
-                    "это функция системы, а не перехват. Срабатывание происходит, только когда активно " +
-                    "окно Dead by Daylight; в других программах клавиши остаются доступными.")
-                : Loc.T(
-                    "Клавиши регистрируются через системный механизм RegisterHotKey — это функция Windows. " +
-                    "Они срабатывают в любой активной программе, поэтому такие сочетания могут " +
-                    "конфликтовать с другими приложениями.");
-        }
-        UpdateModeHint();
 
-        mode.SelectedIndexChanged += (_, _) =>
-        {
-            bool isGame = mode.SelectedIndex == 0;
-            string next = isGame ? "game" : "global";
-            UpdateModeHint();
-            if (string.Equals(next, _settings.HotkeyMode, StringComparison.OrdinalIgnoreCase))
-                return;
-            _settings.HotkeyMode = next;
-            _settings.Save();
-            ApplyHotkeyMode();
-            ShowSavedFlash();
-        };
+        UpdateKeyModeUi();
+        UpdateKeyModeHint(IsGameMode ? 0 : 1);
 
         var block = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = false,
-            ColumnCount = 1,
-            RowCount = 3,
+            ColumnCount = 2,
+            RowCount = 2,
             Margin = new Padding(0),
             BackColor = Theme.Card,
         };
-        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
-        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        block.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 280));
+        block.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        block.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        block.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         block.Controls.Add(modeLabel, 0, 0);
-        block.Controls.Add(mode, 0, 1);
-        block.Controls.Add(modeHint, 0, 2);
+        block.Controls.Add(buttons, 1, 0);
+        block.Controls.Add(_keyModeHint, 0, 1);
+        block.SetColumnSpan(_keyModeHint, 2);
         return block;
+    }
+
+    /// <summary>Переключает способ регистрации хоткеев по нажатию кнопки.</summary>
+    private void SetHotkeyMode(string mode)
+    {
+        if (string.Equals(_settings.HotkeyMode, mode, StringComparison.OrdinalIgnoreCase))
+            return;
+        _settings.HotkeyMode = mode;
+        _settings.Save();
+        ApplyHotkeyMode();
+        UpdateKeyModeUi();
+        UpdateKeyModeHint(IsGameMode ? 0 : 1);
+        ShowSavedFlash();
+    }
+
+    /// <summary>Подсвечивает выбранный способ регистрации клавиш.</summary>
+    private void UpdateKeyModeUi()
+    {
+        bool game = IsGameMode;
+        if (_keyGlobalBtn != null)
+        {
+            _keyGlobalBtn.BackColor = game ? Theme.InputBg : Theme.Accent;
+            _keyGlobalBtn.ForeColor = game ? Theme.Dim : Color.White;
+        }
+        if (_keyGameBtn != null)
+        {
+            _keyGameBtn.BackColor = game ? Theme.Accent : Theme.InputBg;
+            _keyGameBtn.ForeColor = game ? Color.White : Theme.Dim;
+        }
+    }
+
+    private bool IsGameMode =>
+        !string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Подсказка под кнопками — с текущими биндами.</summary>
+    private void UpdateKeyModeHint(int index)
+    {
+        if (_keyModeHint == null)
+            return;
+        string show = ShowKeyText();
+        string cap = CaptureKeyText();
+        _keyModeHint.Text = index == 0
+            ? Loc.F(
+                "Клавиши регистрируются через низкоуровневый крючок Windows (WH_KEYBOARD_LL) — " +
+                "это функция системы, а не перехват. Срабатывание происходит, только когда активно " +
+                "окно Dead by Daylight; в других программах {0} и {1} остаются доступными.",
+                show, cap)
+            : Loc.F(
+                "Клавиши регистрируются через системный механизм RegisterHotKey — это функция Windows. " +
+                "{0} и {1} срабатывают в любой активной программе, поэтому могут конфликтовать " +
+                "с другими приложениями.",
+                show, cap);
+        if (_keyGlobalBtn != null)
+            _tt.SetToolTip(_keyGlobalBtn,
+                Loc.F("Срабатывают в любой программе. Сейчас: захват {0}, показ {1}.", cap, show));
+        if (_keyGameBtn != null)
+            _tt.SetToolTip(_keyGameBtn,
+                Loc.F("Срабатывают только в игре. Сейчас: захват {0}, показ {1}.", cap, show));
+    }
+
+    /// <summary>Обновляет подсказку и подсветку блока регистрации после смены биндов.</summary>
+    private void RefreshKeyRegistrationTexts()
+    {
+        UpdateKeyModeHint(IsGameMode ? 0 : 1);
+        UpdateKeyModeUi();
+    }
+
+    private void OnCaptureComboChanged(string combo)
+    {
+        _settings.HotkeyCapture = combo;
+        SaveAndApply();
+        UpdateIntroText(_introLabel, _hintLabel);
+        RefreshKeyRegistrationTexts();
+    }
+
+    private void OnShowComboChanged(string combo)
+    {
+        _settings.HotkeyShow = combo;
+        SaveAndApply();
+        UpdateIntroText(_introLabel, _hintLabel);
+        RefreshKeyRegistrationTexts();
+    }
+
+    private void OnMenuComboChanged(string combo)
+    {
+        _settings.MenuKey = combo;
+        SaveAndApply();
+        UpdateIntroText(_introLabel, _hintLabel);
+        UpdateCaptureModeUi();
     }
 
     private static void StyleCheck(CheckBox check, string text, bool checkedValue)
@@ -2740,6 +2917,10 @@ public partial class MainForm : Form
         check.BackColor = Theme.Card;
         check.AutoSize = true;
         check.FlatStyle = FlatStyle.Flat;
+        // Выравниваем квадратик по той же левой линии, что текст в других блоках:
+        // контрол начинается на 4 px правее внутреннего отступа карточки (боковой пробел глифов).
+        check.Margin = new Padding(4, 0, 0, 0);
+        check.Padding = new Padding(0);
     }
 
     private Control BuildFooter()
@@ -2818,6 +2999,7 @@ public partial class MainForm : Form
         _settings.AutoClearBuffer = false;
         _settings.ShowStartupLogo = true;
         _settings.StartupSound = true;
+        _settings.ShowNotifications = true;
         _settings.Opacity = 1f;
         _settings.Scale = 1f;
         _settings.ShowDurationMs = 5000;
@@ -2851,14 +3033,59 @@ public partial class MainForm : Form
     private static Control WrapField(Control input)
     {
         if (input is NumericUpDown nud) FieldSkin.ApplyNumeric(nud);
+        bool numeric = input is NeonNumberBox;
         var host = new Panel
         {
             Dock = DockStyle.Fill,
             BackColor = Theme.InputBg,
-            Padding = new Padding(8, 2, 4, 2),
+            Padding = numeric ? new Padding(8, 2, 4, 2) : new Padding(8, 2, 4, 2),
             Margin = new Padding(0),
         };
-        FieldSkin.Host(input, host);
+
+        if (input is NeonNumberBox nb)
+        {
+            // Внутренний контейнер со скруглённой областью: дети не должны залезать
+            // на рамку поля, иначе низ/правый край выглядят обрезанными.
+            var inner = new Panel
+            {
+                BackColor = Theme.InputBg,
+                Dock = DockStyle.None,
+            };
+
+            var spin = new NeonStepSpinner { Width = 16 };
+            spin.Up += (_, _) => nb.Value = Math.Min(nb.Maximum, nb.Value + Math.Max(1, nb.Increment));
+            spin.Down += (_, _) => nb.Value = Math.Max(nb.Minimum, nb.Value - Math.Max(1, nb.Increment));
+            inner.Controls.Add(spin);
+
+            nb.BorderStyle = BorderStyle.None;
+            nb.Dock = DockStyle.None;
+            nb.BackColor = Theme.InputBg;
+            nb.ForeColor = Theme.Text;
+            inner.Controls.Add(nb);
+
+            void Center()
+            {
+                int w = Math.Max(1, host.ClientSize.Width - 2);
+                int h = Math.Max(1, host.ClientSize.Height - 2);
+                inner.SetBounds(1, 1, w, h);
+                inner.Region?.Dispose();
+                inner.Region = NeonButton.RoundRegion(w, h, 5);
+                int right = inner.ClientSize.Width - 5;
+                spin.SetBounds(right - spin.Width, 2, spin.Width, Math.Max(14, inner.ClientSize.Height - 4));
+                int tw = Math.Max(20, right - spin.Width - 4 - 8);
+                nb.SetBounds(8, Math.Max(0, (inner.ClientSize.Height - nb.Height) / 2), tw, nb.Height);
+            }
+
+            host.Controls.Add(inner);
+            host.Resize += (_, _) => Center();
+            host.Layout += (_, _) => Center();
+            Center();
+        }
+        else
+        {
+            FieldSkin.Host(input, host);
+        }
+
         host.Paint += (_, e) =>
         {
             if (host.Width <= 0 || host.Height <= 0) return;
@@ -2867,13 +3094,15 @@ public partial class MainForm : Form
             using (var back = new SolidBrush(host.Parent?.BackColor ?? Theme.Card))
                 g.FillRectangle(back, host.ClientRectangle);
             using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
+            using var ring = NeonButton.RingPath(host.Width, host.Height, 6);
             using (var fill = new SolidBrush(Theme.InputBg))
                 g.FillPath(fill, path);
-            using var pen = new Pen(Color.FromArgb(58, 58, 74)) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
-            g.DrawPath(pen, path);
+            using var bp = new SolidBrush(Color.FromArgb(58, 58, 74));
+            g.FillPath(bp, ring);
         };
         return host;
     }
+
     private static Label LabelCell(string text) => new()
     {
         Text = text,
@@ -2939,8 +3168,9 @@ public partial class MainForm : Form
         {
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             using var path = NeonButton.RoundPath(t.Width, t.Height, 10);
+            using var ring = NeonButton.RingPath(t.Width, t.Height, 10);
             using var pen = new Pen(Theme.Line);
-            e.Graphics.DrawPath(pen, path);
+            using (var bp = new SolidBrush(pen.Color)) e.Graphics.FillPath(bp, ring);
         };
         RoundCard();
         return t;

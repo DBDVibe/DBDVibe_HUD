@@ -77,21 +77,33 @@ public static class Loc
         ["Поведение"] = "Behavior",
         ["Запускать свёрнутым в трей"] = "Start minimized to tray",
         ["Регистрация клавиш:"] = "Hotkey registration:",
+        ["Глобальная"] = "Global",
+        ["Только в игре"] = "In game only",
+        ["Клавиши срабатывают в любой программе (системный RegisterHotKey)."] =
+            "Keys fire in any program (system RegisterHotKey).",
+        ["Клавиши срабатывают только в игре (крючок Windows); в других программах остаются свободными."] =
+            "Keys fire only in game (Windows hook); in other apps they stay free.",
+        ["Срабатывают в любой программе. Сейчас: захват {0}, показ {1}."] =
+            "Fire in any program. Now: capture {0}, show {1}.",
+        ["Срабатывают только в игре. Сейчас: захват {0}, показ {1}."] =
+            "Fire only in game. Now: capture {0}, show {1}.",
         ["Только в игре ({0}/{1} свободны в других приложениях)"] =
             "In game only ({0}/{1} stay free in other apps)",
         ["Во всей системе ({0}/{1} регистрируются всегда)"] =
             "System-wide ({0}/{1} are always registered)",
         ["Клавиши регистрируются через низкоуровневый крючок Windows (WH_KEYBOARD_LL) — " +
          "это функция системы, а не перехват. Срабатывание происходит, только когда активно " +
-         "окно Dead by Daylight; в других программах клавиши остаются доступными."] =
+         "окно Dead by Daylight; в других программах {0} и {1} остаются доступными."] =
             "Keys are registered via a Windows low-level keyboard hook (WH_KEYBOARD_LL) — " +
             "a system feature, not an interception. They fire only while Dead by Daylight is " +
-            "the active window; in other apps the keys stay available.",
+            "the active window; in other apps {0} and {1} stay available.",
         ["Клавиши регистрируются через системный механизм RegisterHotKey — это функция Windows. " +
-         "Они срабатывают в любой активной программе, поэтому такие сочетания могут " +
-         "конфликтовать с другими приложениями."] =
+         "{0} и {1} срабатывают в любой активной программе, поэтому могут конфликтовать " +
+         "с другими приложениями."] =
             "Keys are registered via the system RegisterHotKey mechanism — a Windows feature. " +
-            "They fire in whichever app is active, so such combos may conflict with other programs.",
+            "{0} and {1} fire in whichever app is active, so such combos may conflict with other programs.",
+        ["Режим регистрации клавиш. Сейчас: захват {0}, показ {1}."] =
+            "Hotkey registration mode. Now: capture {0}, show {1}.",
         ["Скрывать панель от записи (OBS, стрим)"] = "Hide overlay from capture (OBS, stream)",
         ["Очищать снимок после показа (для повторного показа — снова F4)"] =
             "Clear snapshot after showing (press F4 again to re-show)",
@@ -125,6 +137,10 @@ public static class Loc
         ["Создать новый"] = "Create new",
         ["Создать новый профиль"] = "Create new profile",
         ["Переименовать профиль"] = "Rename profile",
+        ["Панели"] = "Panels",
+        ["Фигуры"] = "Figures",
+        ["Режим областей"] = "Area mode",
+        ["Панели — область выживших нарезается автоматически, Фигуры — свои области вручную."] = "Panels — the survivors area is split automatically; Figures — your own areas by hand.",
         ["Авто"] = "Auto",
         ["Ручное"] = "Manual",
         ["Автоматически резать область выживших на панели игроков"] = "Automatically split the survivors area into player panels",
@@ -289,8 +305,10 @@ public static class Loc
             "The base slot cannot be deleted.",
         ["Снимки загружены."] = "Snapshots loaded.",
         ["Слот {0} пуст."] = "Slot {0} is empty.",
-        ["Очищать снимок после N показов:"] =
-            "Clear the snapshot after N shows:",
+        ["Очищать снимок после показов:"] = "Clear snapshot after shows:",
+        ["Очищать снимок после показа (и через 20 мин):"] = "Clear snapshot after showing (and after 20 min):",
+        ["Если включено: снимок удаляется после автоскрытия панели и автоматически через 20 минут после захвата. Повторный {0} ничего не покажет, пока снова не нажать {1}."] =
+            "When enabled: the snapshot is deleted after the overlay auto-hides and automatically 20 minutes after capture. Pressing {0} again shows nothing until you press {1}.",
         ["0 — выкл"] = "0 — off",
         ["рамка"] = "frame",
         ["Показывать рамку зоны на холсте (не влияет на показ в игре)"] =
@@ -342,6 +360,10 @@ public static class Loc
             "Open Tab and press F4 to capture. F2 to show.",
         ["Tab захвачен (F4). F2 — показать."] = "Tab captured (F4). F2 to show.",
         ["Снимок обновлён."] = "Snapshot updated.",
+        ["Захват экрана перков {0}, Показ {1}."] =
+            "Capture perks on screen with {0}, Show with {1}.",
+        ["Сначала захватите снимок ({0}) с открытым Tab в игре."] =
+            "Capture a snapshot first ({0}) with Tab open in game.",
         ["Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."] =
             "Failed to cut rows by the template. Open Tab in game and press F4 again.",
         ["Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."] =
@@ -417,6 +439,10 @@ public static class Loc
         ["Захват: слот {0} — источник содержимого областей"] =
             "Capture: slot {0} — content source for zones",
         ["Звук при запуске"] = "Startup sound",
+        ["Клавиша меню {0}"] = "Menu key {0}",
+        ["Уведомления Windows (всплывающие)"] = "Windows notifications (pop-ups)",
+        ["Показывать всплывающие уведомления Windows о захвате и ошибках. Снимите галочку, чтобы отключить их полностью."] =
+            "Show Windows pop-up notifications about capture and errors. Uncheck to disable them completely.",
         ["Квадрат"] = "Square",
         ["Круг"] = "Circle",
         ["Ромб"] = "Rhombus",

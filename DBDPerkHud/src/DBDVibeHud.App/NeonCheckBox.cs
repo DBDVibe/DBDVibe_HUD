@@ -38,10 +38,11 @@ public sealed class NeonCheckBox : CheckBox
         Color fill = Checked ? Color.FromArgb(226, 59, 59) : Color.FromArgb(26, 26, 36);
         Color border = Checked ? Color.FromArgb(255, 107, 107) : Color.FromArgb(70, 70, 90);
         using var path = NeonButton.RoundPath(box, box, 4);
+        using var ring = NeonButton.RingPath(box, box, 4);
         var saved = g.Save();
         g.TranslateTransform(r.X, r.Y);
         using (var b = new SolidBrush(fill)) g.FillPath(b, path);
-        using (var p = new Pen(border, 1f)) g.DrawPath(p, path);
+        using (var p = new SolidBrush(border)) g.FillPath(p, ring);
         if (Checked)
         {
             using var pen = new Pen(Color.White, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };

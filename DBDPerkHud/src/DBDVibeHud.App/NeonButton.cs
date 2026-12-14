@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 
 namespace DBDVibeHud.App;
@@ -8,7 +9,13 @@ public sealed class NeonButton : Button
 {
     private bool _hover;
     private bool _down;
-    private const int Radius = 4;
+
+    /// <summary>Кнопка рисует себя сама через Paint (иконки форм в редакторе) —
+    /// тогда стандартная и наша отрисовка не выполняются.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    [Browsable(false)]
+    public bool CustomPaint { get; set; }
+    private const int Radius = 6;
 
     public NeonButton()
     {
@@ -16,8 +23,11 @@ public sealed class NeonButton : Button
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
+        UseVisualStyleBackColor = false;
         Cursor = Cursors.Hand;
     }
+
+
 
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
@@ -31,6 +41,12 @@ public sealed class NeonButton : Button
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (CustomPaint)
+        {
+            base.OnPaint(e);
+            return;
+        }
+
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
@@ -38,8 +54,10 @@ public sealed class NeonButton : Button
         using (var back = new SolidBrush(Parent?.BackColor ?? Color.FromArgb(20, 20, 28)))
             g.FillRectangle(back, ClientRectangle);
 
-        var r = new Rectangle(0, 0, Width, Height);
-        using var path = Rounded(r, Math.Min(Radius, Math.Min(Width, Height) / 2));
+        int rad = Math.Min(Radius, Math.Min(Width, Height) / 2);
+        // Путь строим на 1 px меньше размеров: правый и нижний край вне клипа GDI+,
+        // из-за чего дуга нижнего правого угла срезалась (как было у полей и чекбоксов).
+        using var path = Rounded(new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1)), rad);
 
         Color fill = Enabled ? BackColor : Color.FromArgb(24, 24, 32);
         if (Enabled && _down) fill = ControlPaint.Dark(fill, 0.10f);
@@ -50,14 +68,20 @@ public sealed class NeonButton : Button
         bool bright = BackColor.GetBrightness() > 0.25f;
         // У ярких (красных) кнопок рамку не подсвечиваем — иначе она читается как отдельный контур.
         Color border = bright ? fill : (Enabled ? Color.FromArgb(38, 38, 51) : Color.FromArgb(52, 52, 66));
-        using (var p = new Pen(border, 1f) { Alignment = PenAlignment.Inset }) g.DrawPath(p, path);
+        using (var ring = RingPath(Width, Height, rad)) using (var bp = new SolidBrush(border)) g.FillPath(bp, ring);
+
+        // Everything below (glow, text, icon) is clipped to the rounded shape:
+        // otherwise the glow pen (2-4 px) painted outside the button silhouette
+        // and left accent-red pixels near neighbouring elements.
+        var saved = g.Clip;
+        g.SetClip(path, CombineMode.Intersect);
 
         if (Enabled && _hover && bright)
         {
             // Мягкое свечение: несколько полупрозрачных контуров вокруг кнопки.
             for (int i = 1; i <= 3; i++)
             {
-                using var glow = new Pen(Color.FromArgb(26 / i, BackColor), 1f + i) { Alignment = PenAlignment.Inset };
+                using var glow = new Pen(Color.FromArgb(26 / i, BackColor), 1f + i);
                 g.DrawPath(glow, path);
             }
         }
@@ -71,8 +95,6 @@ public sealed class NeonButton : Button
             rect = new Rectangle(10, 0, Math.Max(0, Width - 12), Height);
 
         // Текст и внешние Paint-обработчики (иконки) рисуем внутри скругления.
-        var saved = g.Clip;
-        g.SetClip(path, CombineMode.Intersect);
         TextRenderer.DrawText(g, Text, Font, rect,
             Enabled ? ForeColor : Color.FromArgb(150, 150, 168), flags);
 
@@ -87,11 +109,38 @@ public sealed class NeonButton : Button
             g.DrawImage(Image, target);
         }
 
-        base.OnPaint(e);
         g.Clip = saved;
     }
 
     public static GraphicsPath RoundPath(int width, int height, int radius) => Rounded(new Rectangle(0, 0, width, height), radius);
+
+    /// <summary>Кольцо толщиной 1 px по контуру: заливается цветом рамки. В отличие от пера
+    /// не выходит за контрол и не даёт шва между заливкой и обводкой.</summary>
+    public static GraphicsPath RingPath(int width, int height, int radius)
+    {
+        var outer = Rounded(new Rectangle(0, 0, Math.Max(1, width - 1), Math.Max(1, height - 1)), radius);
+        var inner = Rounded(new Rectangle(1, 1, Math.Max(1, width - 3), Math.Max(1, height - 3)),
+            Math.Max(1, radius - 1));
+        var ring = new GraphicsPath(FillMode.Alternate);
+        ring.AddPath(outer, false);
+        ring.AddPath(inner, false);
+        outer.Dispose();
+        inner.Dispose();
+        return ring;
+    }
+
+    private static GraphicsPath RoundedF(RectangleF r, int radius)
+    {
+        var p = new GraphicsPath();
+        if (radius <= 0) { p.AddRectangle(r); return p; }
+        float d = radius * 2f;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
 
     public static Region RoundRegion(int width, int height, int radius) => new(Rounded(new Rectangle(0, 0, width, height), radius));
 

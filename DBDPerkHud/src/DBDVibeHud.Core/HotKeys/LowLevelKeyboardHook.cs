@@ -68,6 +68,23 @@ public sealed class LowLevelKeyboardHook : IDisposable
     public static bool AnyModifierDown() =>
         IsDown(VK_SHIFT) || IsDown(VK_CONTROL) || IsDown(VK_MENU);
 
+    private const uint HK_MOD_ALT = 0x1;
+    private const uint HK_MOD_CONTROL = 0x2;
+    private const uint HK_MOD_SHIFT = 0x4;
+
+    /// <summary>Совпадает ли текущее состояние Shift/Ctrl/Alt с модификаторами хоткея.
+    /// Нужно для автозахвата: комбинация вида Ctrl+F3 должна ловиться, а «чистая» клавиша —
+    /// не срабатывать, если игрок удерживает модификатор (например, при Alt+Tab).</summary>
+    public static bool ModifiersMatch(uint hotkeyMods)
+    {
+        bool wantAlt = (hotkeyMods & HK_MOD_ALT) != 0;
+        bool wantCtrl = (hotkeyMods & HK_MOD_CONTROL) != 0;
+        bool wantShift = (hotkeyMods & HK_MOD_SHIFT) != 0;
+        return IsDown(VK_MENU) == wantAlt
+            && IsDown(VK_CONTROL) == wantCtrl
+            && IsDown(VK_SHIFT) == wantShift;
+    }
+
     private static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
     private bool IsAllowedForeground()

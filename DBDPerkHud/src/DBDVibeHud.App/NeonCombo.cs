@@ -126,10 +126,11 @@ public class NeonCombo : Control
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
         int rad = Math.Min(7, Math.Min(Width, Height) / 2);
         using var path = NeonButton.RoundPath(Width, Height, rad);
+        using var ring = NeonButton.RingPath(Width, Height, rad);
         Color fill = _hover ? Color.FromArgb(32, 32, 44) : BackColor;
         using (var b = new SolidBrush(fill)) g.FillPath(b, path);
         Color border = Focused ? Color.FromArgb(226, 59, 59) : Color.FromArgb(58, 58, 74);
-        using (var p = new Pen(border)) g.DrawPath(p, path);
+        using (var p = new SolidBrush(border)) g.FillPath(p, ring);
 
         string text = SelectedItem?.ToString() ?? "";
         var textRect = new Rectangle(10, 0, Math.Max(0, Width - 34), Height);
