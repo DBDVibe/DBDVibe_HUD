@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 
 namespace DBDVibeHud.App;
@@ -57,7 +57,7 @@ public sealed class AppSettings
 
     /// <summary>Выбранный режим областей (0 — панели, 1 — фигуры). Хранится отдельно от профиля:
     /// базовый профиль перезаписывать нельзя, а выбор режима должен запоминаться.</summary>
-    public int ZoneModePreference { get; set; }
+    public int ZoneModePreference { get; set; } = -1; // -1 = не задано (взять из профиля)
 
     /// <summary>Последний выбранный PNG для редактора раскладки (чтобы не выбирать заново).</summary>
     public string LastLayoutPng { get; set; } = "";
@@ -150,6 +150,12 @@ public sealed class AppSettings
             if (fallback != null)
                 settings.Layout = fallback;
         }
+
+        // Режим областей — пользовательская настройка, а не свойство профиля:
+        // профиль при загрузке перезаписывает Layout, и без этого выбор с главного экрана терялся.
+        if (settings.ZoneModePreference is < 0 or > 1)
+            settings.ZoneModePreference = settings.Layout.ZoneMode;
+        settings.Layout.ZoneMode = settings.ZoneModePreference;
 
         // Профиль — источник непрозрачности и времени показа (deserialization может их не иметь).
         if (settings.Layout.Opacity <= 0)

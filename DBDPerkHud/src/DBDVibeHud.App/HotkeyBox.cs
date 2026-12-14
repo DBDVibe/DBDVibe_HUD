@@ -1,35 +1,38 @@
+﻿using System.ComponentModel;
 using System.Drawing;
-using System.Windows.Forms;
+using System.Drawing.Drawing2D;
 
 namespace DBDVibeHud.App;
 
 /// <summary>
-/// Поле горячей клавиши: показывает читаемую комбинацию («F4», «Ctrl + Shift + F2»).
-/// Клик — режим записи; Esc или клик вне поля — отмена. Поддержаны Ctrl/Alt/Shift.
+/// Поле горячей клавиши: скруглённая плашка с комбинацией и крестиком очистки.
+/// Клик — запись комбинации, Esc или клик мимо — отмена. Поддержаны Ctrl/Alt/Shift.
 /// </summary>
-public sealed class HotkeyBox : TextBox
+public sealed class HotkeyBox : Control
 {
     private bool _capturing;
+    private bool _hover;
+    private bool _hoverClear;
     private string _combo = "";
+
+    private const int ClearW = 34;
 
     public HotkeyBox()
     {
-        ReadOnly = true;
-        BorderStyle = BorderStyle.None;
-        BackColor = Color.FromArgb(26, 26, 36);
-        ForeColor = Color.FromArgb(235, 235, 242);
-        Font = new Font("Segoe UI", 10.5f);
-        Width = 170;
-        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable | ControlStyles.UserMouse, true);
         TabStop = true;
+        Cursor = Cursors.Hand;
+        Font = Theme.Font;
+        Width = 210;
+        Height = 40;
 
-        Click += (_, _) => { if (_capturing) StopCapture(false); else StartCapture(); };
-        KeyDown += HotkeyBox_KeyDown;
         LostFocus += (_, _) => { if (_capturing) StopCapture(false); };
-        RefreshText();
     }
 
     /// <summary>Комбинация в формате HotKeyManager: «f4», «ctrl+shift+f2».</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string Combo => _combo;
 
     public event Action<string>? OnComboChanged;
@@ -38,61 +41,102 @@ public sealed class HotkeyBox : TextBox
     {
         _combo = (combo ?? "").Trim();
         _capturing = false;
-        RefreshText();
+        Invalidate();
     }
 
     /// <summary>Очищает комбинацию (удаляет хоткей) и оповещает слушателя.</summary>
-    public new void Clear()
+    public void Clear()
     {
         _capturing = false;
         _combo = "";
-        RefreshText();
+        Invalidate();
         OnComboChanged?.Invoke(_combo);
     }
 
-    private void RefreshText()
-    {
-        if (_capturing)
-        {
-            Text = Loc.T("Нажмите клавишу…  (Esc — отмена)");
-            BackColor = Color.FromArgb(58, 74, 130);
-            ForeColor = Color.White;
-        }
-        else
-        {
-            BackColor = Color.FromArgb(26, 26, 36);
-            ForeColor = string.IsNullOrWhiteSpace(_combo)
-                ? Color.FromArgb(150, 150, 170)
-                : Color.FromArgb(235, 235, 242);
-            Text = string.IsNullOrWhiteSpace(_combo) ? Loc.T("не задано — нажмите") : Pretty(_combo);
-        }
-
-        SelectionStart = Text.Length;
-        SelectionLength = 0;
-    }
+    private Rectangle ClearRect => new(Width - ClearW - 4, 4, ClearW, Height - 8);
 
     private void StartCapture()
     {
         _capturing = true;
-        RefreshText();
+        Invalidate();
         Focus();
     }
 
     private void StopCapture(bool apply)
     {
         _capturing = false;
-        RefreshText();
+        Invalidate();
         if (apply)
             OnComboChanged?.Invoke(_combo);
     }
 
     protected override bool IsInputKey(Keys keyData)
-        => _capturing || base.IsInputKey(keyData);
+    {
+        var key = keyData & Keys.KeyCode;
+        if (key == Keys.Tab && !_capturing)
+            return false;
+        return _capturing || base.IsInputKey(keyData);
+    }
 
-    private void HotkeyBox_KeyDown(object? sender, KeyEventArgs e)
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        bool h = !_capturing && _combo.Length > 0 && ClearRect.Contains(e.Location);
+        bool any = ClientRectangle.Contains(e.Location);
+        if (h != _hoverClear || any != _hover)
+        {
+            _hoverClear = h;
+            _hover = any;
+            Invalidate();
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        _hover = false;
+        _hoverClear = false;
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left)
+        {
+            base.OnMouseUp(e);
+            return;
+        }
+
+        Focus();
+        if (_hoverClear)
+        {
+            Clear();
+            base.OnMouseUp(e);
+            return;
+        }
+
+        if (_capturing)
+            StopCapture(false);
+        else
+            StartCapture();
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
     {
         if (!_capturing)
+        {
+            if (e.KeyCode is Keys.Space or Keys.Enter)
+            {
+                e.Handled = true;
+                StartCapture();
+            }
+            base.OnKeyDown(e);
             return;
+        }
 
         e.SuppressKeyPress = true;
         e.Handled = true;
@@ -113,10 +157,7 @@ public sealed class HotkeyBox : TextBox
 
         string name = KeyToName(key);
         if (name.Length == 0)
-        {
-            Text = Loc.T("Эта клавиша не подходит — нажмите другую");
             return;
-        }
 
         string combo = "";
         if (e.Control) combo += "ctrl+";
@@ -125,6 +166,72 @@ public sealed class HotkeyBox : TextBox
         _combo = combo + name;
 
         StopCapture(apply: true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+
+        var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+        Color border = _capturing ? Theme.Accent : _hover ? Theme.LineHi : Theme.Line;
+
+        using (var path = Theme.Round(rect, Theme.RadiusControl))
+        using (var brush = new SolidBrush(_capturing ? Theme.Alpha(Theme.Accent, 22) : Theme.InputBg))
+            g.FillPath(brush, path);
+        using (var ring = Theme.Ring(rect, Theme.RadiusControl))
+        using (var brush = new SolidBrush(border))
+            g.FillPath(brush, ring);
+
+        bool hasCombo = !string.IsNullOrWhiteSpace(_combo);
+        var textRect = new Rectangle(14, 0, Math.Max(0, Width - (hasCombo && !_capturing ? ClearW + 16 : 20)), Height);
+
+        if (_capturing)
+        {
+            TextRenderer.DrawText(g, Loc.T("Нажмите клавишу…"), Theme.Font, textRect, Theme.Accent2,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, "Esc", Theme.SmallBold,
+                new Rectangle(Width - 48, 0, 40, Height), Theme.Faint,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            return;
+        }
+
+        if (hasCombo)
+        {
+            TextRenderer.DrawText(g, Pretty(_combo), Theme.FontBold, textRect, Theme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+                TextFormatFlags.EndEllipsis);
+            DrawCross(g, ClearRect, _hoverClear);
+        }
+        else
+        {
+            TextRenderer.DrawText(g, Loc.T("не задано — нажмите"), Theme.Font, textRect, Theme.Faint,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    private static void DrawCross(Graphics g, Rectangle area, bool hot)
+    {
+        if (hot)
+        {
+            using var brush = new SolidBrush(Theme.Alpha(Theme.Danger, 40));
+            using var path = Theme.Round(new RectangleF(area.X, area.Y, area.Width - 1, area.Height - 1), 7);
+            g.FillPath(brush, path);
+        }
+
+        int cx = area.X + area.Width / 2;
+        int cy = area.Y + area.Height / 2;
+        int s = 5;
+        using var pen = new Pen(hot ? Theme.Danger : Theme.Faint, 1.6f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+        };
+        g.DrawLine(pen, cx - s, cy - s, cx + s, cy + s);
+        g.DrawLine(pen, cx + s, cy - s, cx - s, cy + s);
     }
 
     private static string KeyToName(Keys key)

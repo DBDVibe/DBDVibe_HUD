@@ -1,4 +1,4 @@
-namespace DBDVibeHud.App;
+﻿namespace DBDVibeHud.App;
 
 /// <summary>
 /// Простая локализация интерфейса: русский — исходные строки, английский — по словарю.
@@ -517,5 +517,56 @@ public static class Loc
         ["Игрок"] = "Player",
         ["Пользователь"] = "User",
         ["Подношение убийцы"] = "Killer offering",
+        // --- новый главный экран
+        ["Оверлей таблицы захвата"] = "Scoreboard crop overlay",
+        ["Способ"] = "Method",
+        ["Клавиша снимка"] = "Snapshot key",
+        ["Клавиша меню"] = "Menu key",
+        ["Задержка"] = "Delay",
+        ["мс"] = "ms",
+        ["Клавиша показа"] = "Show key",
+        ["Регистрация"] = "Registration",
+        ["Очищать снимок после показа"] = "Clear the snapshot after showing",
+        ["Уведомления Windows"] = "Windows notifications",
+        ["Лимит показов"] = "Show limit",
+        ["Нажмите клавишу…"] = "Press a key…",
+        ["Язык интерфейса"] = "Interface language",
+        ["Открыть координатор  →"] = "Open coordinator  →",
+        ["Снимок сохранён — {0} покажет его поверх игры"] = "Snapshot saved — {0} shows it over the game",
+        ["Снимка нет — в игре откройте таблицу и удерживайте {0}"] = "No snapshot — open the scoreboard in game and hold {0}",
+        ["Снимка нет — в игре откройте таблицу и нажмите {0}"] = "No snapshot — open the scoreboard in game and press {0}",
+        ["Клавиши работают только в окне Dead by Daylight, в других программах {0} и {1} остаются свободными."] =
+            "Keys work only in the Dead by Daylight window; in other apps {0} and {1} stay free.",
+        ["Клавиши работают в любой программе и могут конфликтовать с другими приложениями. Сейчас: {0} и {1}."] =
+            "Keys work in any app and may conflict with other software. Now: {0} and {1}.",
+        ["Снимок удаляется после автоскрытия панели и через 20 минут после захвата."] =
+            "The snapshot is cleared after the panel hides and 20 minutes after capture.",
+        ["Всплывающие уведомления Windows о захвате и ошибках."] =
+            "Windows balloon notifications about capture and errors.",
+        ["Редактор раскладки: области вырезки, перки, подношения, анимации."] =
+            "Layout editor: crop areas, perks, offerings, animations.",
+        ["Клавиша меню в игре: при её удержании снимок снимается сам (по умолчанию Tab)."] =
+            "In-game menu key: holding it takes the snapshot automatically (Tab by default).",
+        ["Хоткей захвата: откройте Tab в игре и нажмите эту клавишу."] =
+            "Capture hotkey: open Tab in game and press this key.",
+        ["Хоткей показа: показать запомненный снимок сверху экрана."] =
+            "Show hotkey: display the stored snapshot at the top of the screen.",
+        ["Нажмите и удерживайте клавишу меню в игре — снимок снимет себя сам."] =
+            "Press and hold the in-game menu key — the snapshot takes itself.",
+        ["Сколько показов до очистки снимка. 0 — без ограничения."] =
+            "Shows before the snapshot is cleared. 0 — unlimited.",
+        // --- секция «Области» на главном экране
+        ["Области"] = "Areas",
+        ["Режим"] = "Mode",
+        ["Область выживших автоматически режется на панели игроков."] =
+            "The survivors area is split into player panels automatically.",
+        ["Свои области задаются вручную — их рисуют в координаторе."] =
+            "Your own areas are set by hand — draw them in the coordinator.",
+        ["Способ разметки областей: панели или фигуры."] =
+            "How areas are defined: panels or figures.",
+        ["Фигуры: свои области рисуются вручную в координаторе."] =
+            "Figures: draw your own areas by hand in the coordinator.",
+        ["Панели: область выживших автоматически делится на панели игроков."] =
+            "Panels: the survivors area is split into player panels automatically.",
     };
 }

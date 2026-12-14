@@ -1,0 +1,1118 @@
+﻿using System.ComponentModel;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+
+namespace DBDVibeHud.App;
+
+public enum UiKind
+{
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+/// <summary>Кнопка в стиле приложения: скруглённая, с мягким hover и кольцом фокуса.</summary>
+public sealed class UiButton : Control
+{
+    private bool _hover;
+    private bool _down;
+
+    public UiButton()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        Font = Theme.Font;
+        Height = 40;
+        Radius = Theme.RadiusSmall;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public UiKind Kind { get; set; } = UiKind.Secondary;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Radius { get; set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool LeftAlign { get; set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Image? Icon { get; set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int IconSize { get; set; } = 18;
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        _hover = true;
+        Invalidate();
+        base.OnMouseEnter(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        // _down сбрасываем только если кнопку действительно покинули.
+        _hover = false;
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            _down = true;
+            Focus();
+            Invalidate();
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        bool wasDown = _down;
+        _down = false;
+        Invalidate();
+        base.OnMouseUp(e);
+
+        // Control не поднимает Click сам (нет StandardClick) — делаем явно.
+        // Попадание считаем по сетке координат клика, а не по HitTest/Bounds контрола.
+        bool inside = e.X >= 0 && e.Y >= 0 && e.X < Width && e.Y < Height;
+        if (wasDown && e.Button == MouseButtons.Left && inside && Enabled)
+            OnClick(EventArgs.Empty);
+    }
+
+    protected override void OnGotFocus(EventArgs e)
+    {
+        Invalidate();
+        base.OnGotFocus(e);
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        Invalidate();
+        base.OnLostFocus(e);
+    }
+
+    protected override void OnEnabledChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnEnabledChanged(e);
+    }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        Invalidate();
+        base.OnTextChanged(e);
+    }
+
+    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Space or Keys.Enter || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Space or Keys.Enter)
+        {
+            e.Handled = true;
+            if (Enabled)
+                OnClick(EventArgs.Empty);
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+
+        var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+
+        Color fill, border, text;
+        switch (Kind)
+        {
+            case UiKind.Primary:
+                fill = _down ? Theme.Press(Theme.Accent) : _hover ? Theme.Hover(Theme.Accent) : Theme.Accent;
+                border = Color.Transparent;
+                text = Color.White;
+                break;
+            case UiKind.Danger:
+                fill = _down ? Theme.Alpha(Theme.Danger, 44) : _hover ? Theme.Alpha(Theme.Danger, 26) : Color.Transparent;
+                border = Color.Transparent;
+                text = Theme.Danger;
+                break;
+            case UiKind.Ghost:
+                fill = _down ? Theme.Alpha(Color.White, 16) : _hover ? Theme.Alpha(Color.White, 9) : Color.Transparent;
+                border = Color.Transparent;
+                text = Theme.Dim;
+                break;
+            default: // Secondary
+                fill = _down ? Theme.Press(Theme.InputBg) : _hover ? Theme.Hover(Theme.InputBg) : Theme.InputBg;
+                border = _hover ? Theme.LineHi : Theme.Line;
+                text = Theme.Text;
+                break;
+        }
+
+        if (!Enabled)
+        {
+            fill = Theme.Alpha(fill, Math.Min((int)fill.A, 120));
+            text = Theme.Faint;
+            border = Theme.Line;
+        }
+
+        using (var path = Theme.Round(rect, Radius))
+        {
+            if (fill.A > 0)
+                using (var brush = new SolidBrush(fill))
+                    g.FillPath(brush, path);
+        }
+
+        if (border.A > 0)
+        {
+            using var ring = Theme.Ring(rect, Radius);
+            using var brush = new SolidBrush(border);
+            g.FillPath(brush, ring);
+        }
+
+        if (Focused && Enabled)
+        {
+            var focusRect = RectangleF.Inflate(rect, -2f, -2f);
+            using var ring = Theme.Ring(focusRect, Math.Max(2f, Radius - 2f), 1f);
+            using var brush = new SolidBrush(Theme.Alpha(Theme.Text, 70));
+            g.FillPath(brush, ring);
+        }
+
+        int padding = LeftAlign ? 16 : 0;
+        int iconW = Icon != null ? IconSize + 10 : 0;
+        var textRect = LeftAlign
+            ? new Rectangle(padding + iconW, 0, Math.Max(0, Width - padding - iconW - 12), Height)
+            : new Rectangle(padding, 0, Math.Max(0, Width - padding * 2), Height);
+
+        if (Icon != null)
+        {
+            int x = LeftAlign ? padding : (Width - IconSize - TextRenderer.MeasureText(Text, Font).Width - 10) / 2;
+            int y = (Height - IconSize) / 2;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(Icon, new Rectangle(x, y, IconSize, IconSize));
+        }
+
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+        flags |= LeftAlign ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
+        TextRenderer.DrawText(g, Text, Font, textRect, text, flags);
+    }
+}
+
+/// <summary>Переключатель в виде дорожки с бегунком. Весь ряд кликабелен, текст слева.</summary>
+public sealed class UiSwitch : Control
+{
+    private bool _checked;
+    private bool _hover;
+    private float _pos; // 0 — выкл, 1 — вкл
+    private readonly System.Windows.Forms.Timer _anim = new() { Interval = 15 };
+
+    public UiSwitch()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        Font = Theme.Font;
+        Height = 34;
+        _anim.Tick += (_, _) =>
+        {
+            float target = _checked ? 1f : 0f;
+            float delta = target - _pos;
+            if (Math.Abs(delta) <= 0.08f)
+            {
+                _pos = target;
+                _anim.Stop();
+            }
+            else
+            {
+                _pos += delta * 0.35f;
+            }
+            Invalidate();
+        };
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Checked
+    {
+        get => _checked;
+        set
+        {
+            if (_checked == value)
+                return;
+            _checked = value;
+            _anim.Stop();
+            _anim.Start();
+            CheckedChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Установить состояние без уведомления слушателей (инициализация).</summary>
+    public void SetCheckedSilent(bool value)
+    {
+        _checked = value;
+        _pos = value ? 1f : 0f;
+        Invalidate();
+    }
+
+    public event EventHandler? CheckedChanged;
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && e.X >= 0 && e.X <= Width && e.Y >= 0 && e.Y <= Height)
+        {
+            Focus();
+            Checked = !Checked;
+        }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Space)
+        {
+            e.Handled = true;
+            Checked = !Checked;
+        }
+        base.OnKeyDown(e);
+    }
+
+    /// <summary>Клик мышью так же переключает состояние, вызывая CheckedChanged.</summary>
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+
+        const int trackW = 42;
+        const int trackH = 24;
+        var track = new Rectangle(Width - trackW - 5, (Height - trackH) / 2, trackW, trackH);
+
+        // Подложка строки под курсором.
+        if (_hover)
+        {
+            using var bg = new SolidBrush(Theme.Alpha(Color.White, 7));
+            using var path = Theme.Round(new RectangleF(0, 1, Width - 1, Height - 3), Theme.RadiusSmall);
+            g.FillPath(bg, path);
+        }
+
+        var textRect = new Rectangle(0, 0, Math.Max(0, track.Left - 12), Height);
+        TextRenderer.DrawText(g, Text, Font, textRect,
+            _checked ? Theme.Text : Theme.Dim,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+            TextFormatFlags.EndEllipsis);
+
+        Color trackColor = Color.FromArgb(0x2C, 0x2C, 0x3A);
+        var target = Theme.Mix(trackColor, Theme.Accent, _pos);
+        using (var path = Theme.Round(new RectangleF(track.X, track.Y, track.Width - 1, track.Height - 1), track.Height / 2f))
+        {
+            using (var brush = new SolidBrush(target))
+                g.FillPath(brush, path);
+            using var ring = Theme.Ring(new RectangleF(track.X, track.Y, track.Width - 1, track.Height - 1), track.Height / 2f);
+            using var brush2 = new SolidBrush(Theme.Alpha(Theme.Mix(Theme.Line, Theme.Accent2, _pos * 0.6f), 220));
+            g.FillPath(brush2, ring);
+        }
+
+        int knob = 18;
+        int travel = track.Width - knob - 6;
+        int kx = track.X + 3 + (int)Math.Round(travel * _pos);
+        int ky = track.Y + (track.Height - knob) / 2;
+        using (var brush = new SolidBrush(Theme.Mix(Color.FromArgb(0x8A, 0x8A, 0x9E), Color.White, _pos)))
+            g.FillEllipse(brush, kx, ky, knob, knob);
+
+        if (Focused)
+        {
+            using var ring = Theme.Ring(new RectangleF(0, 1, Width - 1, Height - 3), Theme.RadiusSmall, 1f);
+            using var brush = new SolidBrush(Theme.Alpha(Theme.Text, 60));
+            g.FillPath(brush, ring);
+        }
+    }
+}
+
+/// <summary>Сегментированный переключатель: выбранный пункт подсвечивается «таблеткой».</summary>
+public sealed class UiSegmented : Control
+{
+    private string[] _items = Array.Empty<string>();
+    private int _selected;
+    private float _pos;
+    private int _hover = -1;
+    private readonly System.Windows.Forms.Timer _anim = new() { Interval = 15 };
+    private readonly ToolTip _tips = new() { ShowAlways = true };
+
+    public UiSegmented()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        Font = Theme.Font;
+        Height = 40;
+        _anim.Tick += (_, _) =>
+        {
+            float delta = _selected - _pos;
+            if (Math.Abs(delta) <= 0.04f)
+            {
+                _pos = _selected;
+                _anim.Stop();
+            }
+            else
+            {
+                _pos += delta * 0.3f;
+            }
+            Invalidate();
+        };
+    }
+
+    public void SetItems(params string[] items)
+    {
+        _items = items ?? Array.Empty<string>();
+        _pos = _selected;
+        Invalidate();
+    }
+
+    public int Count => _items.Length;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int SelectedIndex
+    {
+        get => _selected;
+        set
+        {
+            int clamped = Math.Clamp(value, 0, Math.Max(0, _items.Length - 1));
+            if (_selected == clamped)
+                return;
+            _selected = clamped;
+            _anim.Stop();
+            _anim.Start();
+            Invalidate();
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Установить выбор без события (инициализация).</summary>
+    public void SetSelectedSilent(int index)
+    {
+        _selected = Math.Clamp(index, 0, Math.Max(0, _items.Length - 1));
+        _pos = _selected;
+        Invalidate();
+    }
+
+    public void SetTip(int index, string text)
+    {
+        if (index >= 0 && index < _items.Length)
+            _tips.SetToolTip(this, text);
+    }
+
+    public event EventHandler? SelectionChanged;
+
+    private int IndexAt(int x)
+    {
+        if (_items.Length == 0)
+            return -1;
+        int w = Math.Max(1, Width - 6);
+        int i = (int)Math.Floor((x - 3) * (double)_items.Length / w);
+        return Math.Clamp(i, 0, _items.Length - 1);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int i = IndexAt(e.X);
+        if (i != _hover)
+        {
+            _hover = i;
+            Invalidate();
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { _hover = -1; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && e.X >= 0 && e.Y >= 0 && e.X < Width && e.Y < Height)
+        {
+            Focus();
+            int i = IndexAt(e.X);
+            if (i >= 0)
+                SelectedIndex = i;
+        }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Left)
+        {
+            SelectedIndex = Math.Max(0, _selected - 1);
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.Right)
+        {
+            SelectedIndex = Math.Min(_items.Length - 1, _selected + 1);
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+
+        if (_items.Length == 0)
+            return;
+
+        var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+        using (var path = Theme.Round(rect, Theme.RadiusControl))
+        using (var brush = new SolidBrush(Theme.InputBg))
+            g.FillPath(brush, path);
+        using (var ring = Theme.Ring(rect, Theme.RadiusControl))
+        using (var brush = new SolidBrush(Focused ? Theme.LineHi : Theme.Line))
+            g.FillPath(brush, ring);
+
+        float segW = (rect.Width - 6f) / _items.Length;
+        float pillX = 3f + segW * _pos;
+
+        var pill = new RectangleF(pillX, 3f, segW, rect.Height - 6f);
+        using (var path = Theme.Round(pill, Theme.RadiusSmall))
+        using (var brush = new SolidBrush(Theme.Accent))
+            g.FillPath(brush, path);
+
+        for (int i = 0; i < _items.Length; i++)
+        {
+            var cell = new RectangleF(3f + segW * i, 0, segW, rect.Height);
+            bool active = i == _selected;
+            bool hot = i == _hover && !active;
+            var color = active ? Color.White : hot ? Theme.Text : Theme.Dim;
+            var font = active ? Theme.FontBold : Theme.Font;
+            TextRenderer.DrawText(g, _items[i], font,
+                Rectangle.Round(cell), color,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+
+        if (Focused)
+        {
+            using var ring = Theme.Ring(RectangleF.Inflate(rect, -2f, -2f), Math.Max(2f, Theme.RadiusControl - 2f), 1f);
+            using var brush = new SolidBrush(Theme.Alpha(Theme.Text, 70));
+            g.FillPath(brush, ring);
+        }
+    }
+}
+
+/// <summary>Числовой шаг: значение и стрелки ↑/↓ в одном скруглённом поле.</summary>
+public sealed class UiStepper : Control
+{
+    private int _value;
+    private int _hot; // 0 — нет, 1 — вверх, 2 — вниз
+
+    public UiStepper()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        Font = Theme.Font;
+        Height = 40;
+        Width = 120;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Minimum { get; set; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Maximum { get; set; } = 1000;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Increment { get; set; } = 1;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Suffix { get; set; } = "";
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Value
+    {
+        get => _value;
+        set
+        {
+            int clamped = Math.Clamp(value, Minimum, Maximum);
+            if (clamped == _value)
+                return;
+            _value = clamped;
+            Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void SetValueSilent(int value)
+    {
+        _value = Math.Clamp(value, Minimum, Maximum);
+        Invalidate();
+    }
+
+    public event EventHandler? ValueChanged;
+
+    private const int ArrowW = 34;
+
+    private Rectangle UpRect => new(Width - ArrowW, 4, ArrowW - 6, (Height - 8) / 2);
+    private Rectangle DownRect => new(Width - ArrowW, 4 + (Height - 8) / 2, ArrowW - 6, (Height - 8) / 2);
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int hot = UpRect.Contains(e.Location) ? 1 : DownRect.Contains(e.Location) ? 2 : 0;
+        if (hot != _hot)
+        {
+            _hot = hot;
+            Invalidate();
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { _hot = 0; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            Focus();
+            if (UpRect.Contains(e.Location))
+                Value += Math.Max(1, Increment);
+            else if (DownRect.Contains(e.Location))
+                Value -= Math.Max(1, Increment);
+        }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        Value += e.Delta > 0 ? Math.Max(1, Increment) : -Math.Max(1, Increment);
+        base.OnMouseWheel(e);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Up)
+        {
+            Value += Math.Max(1, Increment);
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.Down)
+        {
+            Value -= Math.Max(1, Increment);
+            e.Handled = true;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+
+        var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+        using (var path = Theme.Round(rect, Theme.RadiusControl))
+        using (var brush = new SolidBrush(Theme.InputBg))
+            g.FillPath(brush, path);
+        using (var ring = Theme.Ring(rect, Theme.RadiusControl))
+        using (var brush = new SolidBrush(Focused ? Theme.Accent : Theme.Line))
+            g.FillPath(brush, ring);
+
+        var textRect = new Rectangle(14, 0, Math.Max(0, Width - ArrowW - 18), Height);
+        string text = _value + (string.IsNullOrEmpty(Suffix) ? "" : " " + Suffix);
+        TextRenderer.DrawText(g, text, Theme.Font, textRect, Enabled ? Theme.Text : Theme.Faint,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+        DrawArrow(g, UpRect, up: true, hot: _hot == 1, enabled: Enabled);
+        DrawArrow(g, DownRect, up: false, hot: _hot == 2, enabled: Enabled);
+    }
+
+    private static void DrawArrow(Graphics g, Rectangle r, bool up, bool hot, bool enabled = true)
+    {
+        if (hot && enabled)
+        {
+            using var brush = new SolidBrush(Theme.Alpha(Theme.Accent, 30));
+            using var path = Theme.Round(new RectangleF(r.X - 2, r.Y, r.Width + 4, r.Height), 6);
+            g.FillPath(brush, path);
+        }
+
+        int cx = r.X + r.Width / 2;
+        int cy = r.Y + r.Height / 2;
+        int s = 4;
+        var pts = up
+            ? new[] { new Point(cx - s, cy + 2), new Point(cx + s, cy + 2), new Point(cx, cy - 3) }
+            : new[] { new Point(cx - s, cy - 2), new Point(cx + s, cy - 2), new Point(cx, cy + 3) };
+        using var fill = new SolidBrush(!enabled ? Theme.Faint : hot ? Color.White : Theme.Dim);
+        g.FillPolygon(fill, pts);
+    }
+}
+
+/// <summary>Ползунок в стиле приложения: скруглённая дорожка, акцентная заливка и круглый бегунок.
+/// Колесо мыши не меняет значение — оно прокручивает панель.</summary>
+public sealed class UiSlider : Control
+{
+    private int _value;
+    private int _min;
+    private int _max = 100;
+    private bool _drag;
+
+    public UiSlider()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Hand;
+        Height = 28;
+        Width = 160;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Minimum
+    {
+        get => _min;
+        set { _min = value; if (_value < _min) Value = _min; Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Maximum
+    {
+        get => _max;
+        set { _max = Math.Max(value, _min + 1); if (_value > _max) Value = _max; Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Value
+    {
+        get => _value;
+        set
+        {
+            int clamped = Math.Clamp(value, _min, _max);
+            if (clamped == _value)
+                return;
+            _value = clamped;
+            Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void SetValueSilent(int value)
+    {
+        _value = Math.Clamp(value, _min, _max);
+        Invalidate();
+    }
+
+    public event EventHandler? ValueChanged;
+
+    private const int Knob = 16;
+    private const int TrackH = 6;
+
+    private Rectangle TrackRect => new(Knob / 2, (Height - TrackH) / 2, Math.Max(1, Width - Knob), TrackH);
+
+    private int ValueAt(int x)
+    {
+        var t = TrackRect;
+        double p = Math.Clamp((x - t.Left) / (double)Math.Max(1, t.Width), 0d, 1d);
+        return _min + (int)Math.Round(p * (_max - _min));
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            Focus();
+            _drag = true;
+            Value = ValueAt(e.X);
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (_drag)
+            Value = ValueAt(e.X);
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        _drag = false;
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        // Колесо прокручивает панель, а не меняет значение.
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        int step = Math.Max(1, (_max - _min) / 20);
+        switch (e.KeyCode)
+        {
+            case Keys.Left: Value -= step; e.Handled = true; break;
+            case Keys.Right: Value += step; e.Handled = true; break;
+            case Keys.Home: Value = _min; e.Handled = true; break;
+            case Keys.End: Value = _max; e.Handled = true; break;
+        }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+
+        var track = TrackRect;
+        using (var path = Theme.Round(new RectangleF(track.X, track.Y, track.Width, track.Height), TrackH / 2f))
+        using (var brush = new SolidBrush(Theme.InputBg))
+            g.FillPath(brush, path);
+        using (var ring = Theme.Ring(new RectangleF(track.X, track.Y, track.Width, track.Height), TrackH / 2f))
+        using (var brush = new SolidBrush(Theme.Line))
+            g.FillPath(brush, ring);
+
+        double p = (_value - _min) / (double)Math.Max(1, _max - _min);
+        int fillW = (int)Math.Round(track.Width * p);
+        if (fillW > 0)
+        {
+            using var path = Theme.Round(new RectangleF(track.X, track.Y, fillW, track.Height), TrackH / 2f);
+            using var brush = new SolidBrush(Theme.Accent);
+            g.FillPath(brush, path);
+        }
+
+        int kx = track.Left + (int)Math.Round((track.Width - Knob) * p);
+        int ky = (Height - Knob) / 2;
+        using (var brush = new SolidBrush(Color.White))
+            g.FillEllipse(brush, kx, ky, Knob, Knob);
+        using (var pen = new Pen(Theme.Accent, 2f))
+            g.DrawEllipse(pen, kx + 1, ky + 1, Knob - 2, Knob - 2);
+
+        if (Focused)
+        {
+            using var pen = new Pen(Theme.Alpha(Theme.Text, 80), 1f);
+            g.DrawEllipse(pen, kx - 2, ky - 2, Knob + 4, Knob + 4);
+        }
+    }
+}
+
+/// <summary>Карточка-контейнер: скруглённая поверхность с тонкой обводкой.
+/// Высота считается по содержимому, ширина задаётся родителем.</summary>
+public sealed class UiCard : Panel
+{
+    private bool _adjusting;
+
+    public UiCard()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Card;
+        Padding = new Padding(18, 16, 18, 16);
+        Margin = new Padding(0);
+        AutoSize = false;
+        Radius = Theme.RadiusCard;
+
+        Body = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Theme.Card,
+            Margin = new Padding(0),
+            Padding = new Padding(0),
+        };
+        Controls.Add(Body);
+
+        Body.SizeChanged += (_, _) => UpdateHeight();
+        Body.Resize += (_, _) => StretchChildren();
+        Resize += (_, _) => ApplyRegion();
+        HandleCreated += (_, _) => ApplyRegion();
+        ApplyRegion();
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int Radius { get; set; }
+
+    /// <summary>Внутренняя колонка строк карточки.</summary>
+    public FlowLayoutPanel Body { get; }
+
+    public UiCard Add(Control control, int bottomGap = Theme.Gap)
+    {
+        control.Margin = new Padding(0, 0, 0, bottomGap);
+        Body.Controls.Add(control);
+        control.Width = Math.Max(80, Body.ClientSize.Width);
+        UpdateHeight();
+        return this;
+    }
+
+    private void StretchChildren()
+    {
+        int w = Body.ClientSize.Width;
+        if (w <= 0)
+            return;
+        foreach (Control child in Body.Controls)
+            child.Width = w;
+    }
+
+    private void UpdateHeight()
+    {
+        if (_adjusting)
+            return;
+        _adjusting = true;
+        try
+        {
+            int h = Math.Max(0, Body.Height) + Padding.Vertical;
+            if (Height != h)
+                Height = h;
+            StretchChildren();
+        }
+        finally
+        {
+            _adjusting = false;
+        }
+    }
+
+    private void ApplyRegion()
+    {
+        if (Width <= 0 || Height <= 0)
+            return;
+        var old = Region;
+        Region = Theme.RoundRegion(Size, Radius);
+        old?.Dispose();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var path = Theme.Round(new RectangleF(0, 0, Width - 1, Height - 1), Radius))
+        using (var brush = new SolidBrush(Theme.Card))
+            g.FillPath(brush, path);
+        using (var ring = Theme.Ring(new RectangleF(0, 0, Width - 1, Height - 1), Radius))
+        using (var brush = new SolidBrush(Theme.Line))
+            g.FillPath(brush, ring);
+    }
+}
+
+/// <summary>
+/// Секция: карточка, в правом/левом углу которой поверх лежит подпись-капс с акцентной полоской.
+/// Подпись не занимает отдельную строку и не «съедает» вертикальное место.
+/// </summary>
+public sealed class UiSection : Panel
+{
+    private readonly Label _caption;
+    private int _captionW = 120;
+
+    public UiSection(string caption)
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Bg;
+        Margin = new Padding(0, 0, 0, 16);
+        AutoSize = false;
+
+        _caption = new Label
+        {
+            Text = caption.ToUpperInvariant(),
+            AutoSize = false,
+            Height = 20,
+            ForeColor = Theme.Dim,
+            Font = Theme.Section,
+            BackColor = Theme.Card,
+            TextAlign = ContentAlignment.MiddleLeft,
+        };
+        Controls.Add(_caption);
+
+        Card = new UiCard { Dock = DockStyle.None, Padding = new Padding(Theme.Sp4) };
+        Controls.Add(Card);
+
+        Card.Resize += (_, _) => Arrange();
+        Card.SizeChanged += (_, _) => UpdateHeight();
+        Resize += (_, _) => Arrange();
+        Arrange();
+    }
+
+    public UiCard Card { get; }
+
+    private void Arrange()
+    {
+        // Подпись в левом верхнем углу карточки; полоска — слева от текста.
+        _captionW = Math.Max(80, TextRenderer.MeasureText(_caption.Text, _caption.Font).Width + 22);
+        int top = Math.Max(Theme.Sp1, (Theme.Sp4 - _caption.Height) / 2 + 2);
+        _caption.SetBounds(Theme.Sp4 + 4, top, _captionW, _caption.Height);
+        Card.SetBounds(0, 0, Width, Card.Height);
+        UpdateHeight();
+    }
+
+    private void UpdateHeight()
+    {
+        int h = Card.Height + 12; // 12 — запас, в который попадает свешивающаяся подпись
+        if (Height != h)
+            Height = h;
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        using (var brush = new SolidBrush(Theme.Bg))
+            e.Graphics.FillRectangle(brush, ClientRectangle);
+
+        // Акцентная полоска слева от подписи секции.
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var bar = Theme.Round(new RectangleF(Theme.Sp4 + 2, 8, 3, 9), 1.5f);
+        using var accent = new SolidBrush(Theme.Accent);
+        e.Graphics.FillPath(accent, bar);
+    }
+}
+/// <summary>Строка «подпись слева — контрол справа» с точным выравниванием по центру.</summary>
+public sealed class UiRow : Panel
+{
+    private readonly Label _label;
+    private readonly Control _control;
+    private readonly bool _stretch;
+    private readonly int _labelWidth;
+
+    public UiRow(string label, Control control, int labelWidth = 150, bool stretch = false, int gap = 0)
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Theme.Card;
+        Margin = new Padding(0, 0, 0, Theme.Gap);
+        _labelWidth = labelWidth;
+        _stretch = stretch;
+        _control = control;
+
+        _label = new Label
+        {
+            Text = label,
+            AutoSize = false,
+            ForeColor = Theme.Dim,
+            Font = Theme.Font,
+            BackColor = Theme.Card,
+            TextAlign = ContentAlignment.MiddleLeft,
+            UseMnemonic = false,
+        };
+
+        Controls.Add(_label);
+        Controls.Add(control);
+        Height = Math.Max(40, control.Height);
+        if (gap > 0)
+            Height += gap;
+    }
+
+    public Label Label => _label;
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        int h = Math.Max(_control.Height, _label.Font.Height + 6);
+        _label.SetBounds(0, 0, _labelWidth, Math.Max(h, Height));
+        int cw = _stretch ? Math.Max(80, Width - _labelWidth) : _control.Width;
+        _control.SetBounds(_labelWidth, Math.Max(0, (Height - _control.Height) / 2), cw, _control.Height);
+    }
+}
+
+/// <summary>Мелкие фабрики однотипных элементов.</summary>
+public static class Ui
+{
+    public static Label Caption(string text)
+    {
+        return new Label
+        {
+            Text = text.ToUpperInvariant(),
+            AutoSize = true,
+            ForeColor = Theme.Dim,
+            Font = Theme.Section,
+            BackColor = Theme.Bg,
+            Margin = new Padding(2, 0, 0, 8),
+        };
+    }
+
+    public static Label Note(string text, int width)
+    {
+        return new Label
+        {
+            Text = text,
+            AutoSize = true,
+            MaximumSize = new Size(width, 0),
+            ForeColor = Theme.Faint,
+            Font = Theme.Small,
+            BackColor = Theme.Card,
+            Margin = new Padding(0, 2, 0, 0),
+        };
+    }
+
+    public static Label FieldLabel(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = Theme.Dim,
+        Font = Theme.Font,
+        BackColor = Theme.Card,
+        Margin = new Padding(0, 0, 0, 0),
+    };
+
+    /// <summary>Секция: заголовок-капс + карточка.</summary>
+    public static UiSection Section(string caption, out UiCard card)
+    {
+        var section = new UiSection(caption);
+        card = section.Card;
+        return section;
+    }
+
+    /// <summary>Горизонтальная линия-разделитель внутри карточки.</summary>
+    public static Panel Divider()
+    {
+        return new Panel
+        {
+            Height = 1,
+            Dock = DockStyle.Top,
+            BackColor = Theme.Line,
+            Margin = new Padding(0, 4, 0, 12),
+        };
+    }
+
+    public static Control Gap(int height) => new Panel
+    {
+        Height = height,
+        Dock = DockStyle.Top,
+        BackColor = Theme.Card,
+        Margin = new Padding(0),
+    };
+}

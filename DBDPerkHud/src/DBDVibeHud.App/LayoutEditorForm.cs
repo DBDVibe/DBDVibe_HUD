@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Windows.Forms;
@@ -12,24 +12,6 @@ namespace DBDVibeHud.App;
 /// </summary>
 public sealed class LayoutEditorForm : Form
 {
-    private static class Theme
-    {
-        public static readonly Color Bg = Color.FromArgb(7, 7, 10);
-        public static readonly Color Card = Color.FromArgb(20, 20, 28);
-        public static readonly Color Text = Color.FromArgb(243, 243, 247);
-        public static readonly Color Dim = Color.FromArgb(140, 140, 156);
-        public static readonly Color Accent = Color.FromArgb(226, 59, 59);
-        public static readonly Color Accent2 = Color.FromArgb(255, 107, 107);
-        public static readonly Color Line = Color.FromArgb(38, 38, 51);
-        public static readonly Color Ok = Color.FromArgb(87, 227, 155);
-        public static readonly Color Warn = Color.FromArgb(226, 162, 59);
-        public static readonly Color Killer = Color.FromArgb(210, 140, 255);
-        public static readonly Color Map = Color.FromArgb(75, 225, 255);
-        public static readonly Color InputBg = Color.FromArgb(26, 26, 36);
-        public static readonly Font Font = new("Segoe UI", 9f);
-        public static readonly Font Small = new("Segoe UI", 8.25f);
-        public static readonly Font Section = new("Segoe UI Semibold", 7.5f);
-    }
 
     private const int SelNone = -1;
     private const int SelKiller = 4;
@@ -39,6 +21,16 @@ public sealed class LayoutEditorForm : Form
     private const int SelMyZone = 8;
     private const int SelMapZone = 9;
     private const int SelMap = 10;
+
+    // ----- единая геометрическая сетка редактора ----------------------
+    // Панель 640 → поле 16 → карточка с внутренним отступом 14.
+    // Все ширины и отступы кратны шкале Theme.Sp1..Sp5.
+    private const int SideWidth = 640;
+    private const int SidePad = Theme.Sp4;
+    private const int ContentW = SideWidth - SidePad * 2;      // 608
+    private const int CardPad = 14;
+    private const int CardInner = ContentW - CardPad * 2;      // 580
+    private const int FieldLabelW = 140;
 
     private static string SourcePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -149,10 +141,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private readonly Button[] _zoneButtons = new Button[4];
     /// <summary>Чекбоксы «рамка» авто-зон (скрываются в ручном режиме).</summary>
     private readonly CheckBox[] _zoneVisChecks = new CheckBox[4];
+    private readonly CheckBox _killerShowCheck = new NeonCheckBox();
+    private readonly CheckBox _myShowCheck = new NeonCheckBox();
+    private readonly CheckBox _mapShowCheck = new NeonCheckBox();
     private readonly CheckBox[] _playerChecks = new CheckBox[4];
-    private readonly CheckBox _killerShowCheck = new();
-    private readonly CheckBox _myShowCheck = new();
-    private readonly CheckBox _mapShowCheck = new();
     private readonly WheelBox _animShow = new();
     private readonly WheelBox _animHide = new();
     private readonly WheelBox _slideCombo = new();
@@ -234,7 +226,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private readonly Button _btnRedo = new NeonButton();
     private readonly FocusWheel _sizeW = new();
     private readonly FocusWheel _sizeH = new();
-    private readonly WheelBar _opacity = new();
+    private readonly UiSlider _opacity = new();
     private readonly Label _opacityValue = new();
     private readonly FocusWheel _duration = new();
     private readonly FocusWheel _sharpness = new();
@@ -260,7 +252,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         ForeColor = Theme.Text;
         Font = Theme.Font;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1320, 920);
+        ClientSize = new Size(1400, 940);
         MinimumSize = new Size(1040, 720);
 
         Build();
@@ -362,10 +354,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var side = new Panel
         {
             Dock = DockStyle.Right,
-            Width = 620,
+            Width = SideWidth,
             BackColor = Theme.Bg,
             AutoScroll = true,
-            Padding = new Padding(16, 12, 16, 12),
+            Padding = new Padding(SidePad),
         };
 
         var stack = new FlowLayoutPanel
@@ -376,7 +368,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = Theme.Bg,
-            MaximumSize = new Size(588, 0),
+            MaximumSize = new Size(ContentW, 0),
         };
 
         // Профиль — отдельной строкой сверху окна (см. BuildProfileBar).
@@ -384,7 +376,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
 
         // Undo/Redo: две кнопки-стрелки (кроме Ctrl+Z / Ctrl+Shift+Z).
-        var undoRow = new TableLayoutPanel { AutoSize = false, Width = 546, Height = 40, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 4, 0, 6) };
+        var undoRow = new TableLayoutPanel { AutoSize = false, Width = ContentW, Height = 40, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, Theme.Sp3) };
         undoRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         undoRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         undoRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -488,7 +480,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _copiedInfo.ForeColor = Theme.Dim;
         _copiedInfo.Font = Theme.Small;
         _copiedInfo.AutoSize = true;
-        _copiedInfo.MaximumSize = new Size(520, 0);
+        _copiedInfo.MaximumSize = new Size(CardInner, 0);
         _copiedInfo.Text = _copied == null ? Loc.T("Настройки не скопированы.") : Loc.T("Скопировано: {0}.");
         stack.Controls.Add(_copiedInfo);
 
@@ -755,7 +747,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
         var showPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card, Dock = DockStyle.Fill };
         showPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _animShowTitle = new Label { Text = Loc.T("Появление"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Accent, Margin = new Padding(0, 4, 0, 6) };
+        _animShowTitle = new Label { Text = Loc.T("Появление"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Accent, Margin = new Padding(0, 0, 0, Theme.Sp3) };
         showPanel.Controls.Add(_animShowTitle);
         showPanel.Controls.Add(FieldRow(Loc.T("Тип:"), _animShow, 253));
         showPanel.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _showDur, 253));
@@ -764,7 +756,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
         var hidePanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card, Dock = DockStyle.Fill };
         hidePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        _animHideTitle = new Label { Text = Loc.T("Исчезание"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Killer, Margin = new Padding(0, 4, 0, 6) };
+        _animHideTitle = new Label { Text = Loc.T("Исчезание"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Killer, Margin = new Padding(0, 0, 0, Theme.Sp3) };
         hidePanel.Controls.Add(_animHideTitle);
         hidePanel.Controls.Add(FieldRow(Loc.T("Тип:"), _animHide, 253));
         hidePanel.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _hideDur, 253));
@@ -786,7 +778,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _status.ForeColor = Theme.Dim;
         _status.Font = Theme.Small;
         _status.AutoSize = true;
-        _status.MaximumSize = new Size(520, 0);
+        _status.MaximumSize = new Size(CardInner, 0);
         _status.Margin = new Padding(0, 8, 0, 0);
         stack.Controls.Add(_status);
 
@@ -836,11 +828,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// <summary>Ряд кнопок секции «Снимок»: 3 слота, захват, открыть PNG, сброс зума, сетка, очистка/папка.</summary>
     private Control BuildSnapshotRow()
     {
-        var srcRow = new FlowLayoutPanel { AutoSize = true, Width = 546, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
+        var srcRow = new FlowLayoutPanel { AutoSize = true, Width = ContentW, WrapContents = true, Margin = new Padding(0, 0, 0, Theme.Sp1) };
 
         // Снимки: слева группа «Захват» (жёлтая) — источник содержимого областей захвата,
         // справа «Воспроизведение» (синяя) — снимок, открытый в редакторе и используемый Play.
-        var groupsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4) };
+        var groupsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, Theme.Sp1) };
 
         groupsRow.Controls.Add(new Label
         {
@@ -898,27 +890,27 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var btnOpen = SmallSquareBtn("");
         btnOpen.Width = 34;
         btnOpen.Height = 34;
-        Emoji.Apply(btnOpen, "paperclip", 18);
+        Emoji.Apply(btnOpen, "paperclip", 16);
         _tooltip.SetToolTip(btnOpen, Loc.T("Открыть свой скриншот Tab в активный слот"));
         btnOpen.Click += (_, _) => OpenPng();
         srcRow.Controls.Add(btnOpen);
         // «Сбросить зум» — квадратная кнопка с лупой и минусом (иконка), в ряду со скрепкой и «?».
-        var btnResetView = SmallSquareBtn("", theme: false);
+        var btnResetView = SmallSquareBtn("");
         btnResetView.Width = 34;
         btnResetView.Height = 34;
-        Emoji.Apply(btnResetView, "search", 18);
+        Emoji.Apply(btnResetView, "search", 16);
         _tooltip.SetToolTip(btnResetView, Loc.T("Сбросить зум и вписать снимок в окно"));
         btnResetView.Click += (_, _) => FitZoomButton();
         srcRow.Controls.Add(btnResetView);
-        var btnHelp = SmallButton("");
+        var btnHelp = SmallSquareBtn("");
         btnHelp.Width = 34;
         btnHelp.Height = 34;
-        Emoji.Apply(btnHelp, "question", 15);
+        Emoji.Apply(btnHelp, "question", 16);
         _tooltip.SetToolTip(btnHelp, Loc.T("Показать/скрыть справку по управлению"));
         btnHelp.Click += (_, _) => ToggleHelp();
         srcRow.Controls.Add(btnHelp);
         // Кнопка «Сетка» — квадратная с рисунком сетки 3×3 (без текста и внешних рамок).
-        var btnGrid = SmallSquareBtn("", theme: false);
+        var btnGrid = SmallSquareBtn("");
         btnGrid.Width = 34;
         btnGrid.Height = 34;
         Emoji.Apply(btnGrid, "grid", 16);
@@ -936,7 +928,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var btnClearSlot = SmallSquareBtn("");
         btnClearSlot.Width = 34;
         btnClearSlot.Height = 34;
-        Emoji.Apply(btnClearSlot, "trash", 18);
+        Emoji.Apply(btnClearSlot, "trash", 16);
         _tooltip.SetToolTip(btnClearSlot, Loc.T("Очистить снимок в активном слоте (с подтверждением)"));
         btnClearSlot.Click += (_, _) => DeleteSavedSnapshot(ask: true);
         srcRow.Controls.Add(btnClearSlot);
@@ -947,7 +939,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             AutoSize = true,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
-            Margin = new Padding(0, 2, 0, 2),
+            Margin = new Padding(0, 0, 0, Theme.Sp2),
             MaximumSize = new Size(480, 0),
         };
         var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
@@ -1275,7 +1267,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             int idx = i;
             var cfg = L.Panels[i];
-            var check = new CheckBox
+            var check = new NeonCheckBox
             {
                 Text = LocalizedName(cfg.Name),
                 Checked = !cfg.Hidden,
@@ -1360,7 +1352,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _killerInfo.ForeColor = Theme.Dim;
         _killerInfo.Font = Theme.Small;
         _killerInfo.AutoSize = true;
-        _killerInfo.MaximumSize = new Size(520, 0);
+        _killerInfo.MaximumSize = new Size(CardInner, 0);
         box.Controls.Add(_killerInfo);
 
         return box;
@@ -1426,8 +1418,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 Height = 40,
                 ColumnCount = 2,
                 RowCount = 1,
-                Width = 546,
-                Margin = new Padding(0, 2, 0, 4),
+                Width = ContentW,
+                Margin = new Padding(0, Theme.Sp1, 0, 0),
                 BackColor = Theme.Bg,
             };
             addRowBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -1454,19 +1446,19 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             // одно-столбцовый список было неудобно листать.
             if (L.ManualZones.Count > 0)
             {
-                const int cardW = 270; // половина панели: 2 колонки по 270 + 8 зазор
+                const int cardW = (CardInner - Theme.Sp2) / 2; // две колонки с зазором 8
                 var zonesGrid = new TableLayoutPanel
                 {
                     AutoSize = true,
                     AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    Width = 546,
+                    Width = ContentW,
                     ColumnCount = 2,
                     RowCount = 0,
                     Margin = new Padding(0, 4, 0, 0),
                     BackColor = Theme.Bg,
                 };
-                zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
-                zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+                zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW));
+                zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW));
                 for (int i = 0; i < L.ManualZones.Count; i++)
                 {
                     int idx = i;
@@ -2023,7 +2015,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _tooltip.SetToolTip(btn, tooltip);
         btn.Click += (_, _) => ToggleZoneMode(item);
 
-        var vis = new CheckBox
+        var vis = new NeonCheckBox
         {
             Text = Loc.T("рамка"),
             Checked = getVisible(),
@@ -2056,14 +2048,14 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             AutoSize = false,
             Height = 42,
-            Width = 546,
+            Width = ContentW,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 2, 0, 0),
             BackColor = Theme.Card,
         };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         btn.Width = 0;
         btn.Dock = DockStyle.Fill;
@@ -2077,15 +2069,16 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
     private static void StyleZoneButton(Button b, Color accent)
     {
-        b.Width = 546;
-        b.Height = 36;
+        b.Width = ContentW;
+        b.Height = 38;
         b.FlatStyle = FlatStyle.Flat;
         b.BackColor = Theme.InputBg;
         b.ForeColor = Theme.Text;
         b.Cursor = Cursors.Hand;
-        b.Margin = new Padding(0, 2, 0, 2);
+        b.Margin = new Padding(0, 3, 0, 3);
         b.TextAlign = ContentAlignment.MiddleLeft;
-        b.Padding = new Padding(10, 0, 0, 0);
+        b.Padding = new Padding(14, 0, 0, 0);
+        b.Font = Theme.Font;
     }
 
     // ------------------------------------------------------------------ выбор и детали
@@ -2681,7 +2674,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// <summary>Заголовок секции с маленькими квадратными кнопками «копировать/вставить» справа.</summary>
     private Control SectionHeader(string title, string which)
     {
-        var row = new TableLayoutPanel { AutoSize = false, Width = 546, Height = 34, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 8, 0, 2) };
+        var row = new TableLayoutPanel { AutoSize = false, Width = ContentW, Height = 34, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 8, 0, 2) };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
@@ -2751,7 +2744,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             ForeColor = Theme.Text,
             Cursor = Cursors.Hand,
             Font = new Font("Segoe UI", 11f),
-            Margin = new Padding(0, 0, 6, 4), // как у SmallButton — ровный ряд
+            Margin = new Padding(0, 0, Theme.Sp2, Theme.Sp2), // как у SmallButton — ровный ряд
         };
         switch (glyph)
         {
@@ -3599,7 +3592,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     {
         _opacity.Minimum = 0;
         _opacity.Maximum = 100;
-        _opacity.TickStyle = TickStyle.None;
         _opacity.AutoSize = false;
         _opacity.Height = 28;
         _opacity.Width = 160;
@@ -3696,12 +3688,13 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
         _btnPlay.Text = Loc.T("▶ Воспроизвести");
         // На всю ширину блока (как строки настроек выше).
-        _btnPlay.Width = 546;
+        _btnPlay.Width = ContentW;
         _btnPlay.Height = 38;
         _btnPlay.Margin = new Padding(0, 4, 0, 0);
         _btnPlay.FlatStyle = FlatStyle.Flat;
-        _btnPlay.BackColor = Theme.Ok;
-        _btnPlay.ForeColor = Color.Black;
+        _btnPlay.BackColor = Theme.Accent;
+        _btnPlay.ForeColor = Color.White;
+        _btnPlay.Font = Theme.FontBold;
         _btnPlay.Cursor = Cursors.Hand;
         _btnPlay.Click += (_, _) => PlayPreview();
         _tooltip.SetToolTip(_btnPlay, Loc.T("Показать превью анимации объектов по снимку"));
@@ -3712,7 +3705,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             WrapContents = false,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Width = 546,
+            Width = ContentW,
             BackColor = Theme.Card,
             Padding = new Padding(10, 8, 10, 8),
             Margin = new Padding(0, 0, 0, 4),
@@ -3726,7 +3719,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         return stack;
     }
 
-    private static FlowLayoutPanel SliderPair(TrackBar bar, Label value)
+    private static FlowLayoutPanel SliderPair(Control bar, Label value)
     {
         var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         row.Controls.Add(bar);
@@ -3740,7 +3733,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             AutoSize = false,
             Height = 40,
-            Width = 546,
+            Width = ContentW,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, 6),
@@ -3869,7 +3862,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(8, 4, 8, 4),
-            Margin = new Padding(0, 2, 0, 2),
+            Margin = new Padding(0, 0, 0, Theme.Sp2),
             BackColor = Color.FromArgb(52, 52, 70),
         };
 
@@ -6764,7 +6757,7 @@ else if (mi is >= 0 and < 4)
         AutoSize = true,
         Font = Theme.Section,
         ForeColor = Theme.Accent,
-        Margin = new Padding(0, 18, 0, 6),
+        Margin = new Padding(0, Theme.Sp4, 0, Theme.Sp2),
     };
 
     /// <summary>Подзаголовок внутри секции (например, «Появление» / «Исчезание»).</summary>
@@ -6774,20 +6767,20 @@ else if (mi is >= 0 and < 4)
         AutoSize = true,
         Font = new Font("Segoe UI Semibold", 9f),
         ForeColor = Theme.Killer,
-        Margin = new Padding(0, 8, 0, 2),
+        Margin = new Padding(0, Theme.Sp3, 0, Theme.Sp1),
     };
 
     private static Label Hint(string text) => new()
     {
         Text = text,
         AutoSize = true,
-        MaximumSize = new Size(520, 0),
+        MaximumSize = new Size(CardInner, 0),
         ForeColor = Theme.Dim,
         Font = Theme.Small,
-        Margin = new Padding(0, 2, 0, 4),
+        Margin = new Padding(0, Theme.Sp1, 0, 0),
     };
 
-    private static TableLayoutPanel FieldRow(string label, Control input, int width = 546)
+    private static TableLayoutPanel FieldRow(string label, Control input, int width = CardInner)
     {
         if (input is NumericUpDown nud) FieldSkin.ApplyNumeric(nud);
         if (input is NeonCombo combo)
@@ -6800,9 +6793,9 @@ else if (mi is >= 0 and < 4)
                 Width = width,
                 ColumnCount = 2,
                 RowCount = 1,
-                Margin = new Padding(0, 2, 0, 2),
+                Margin = new Padding(0, 0, 0, Theme.Sp2),
             };
-            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width >= 500 ? 130 : 118));
+            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, FieldLabelW));
             quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             quick.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             quick.Controls.Add(new Label
@@ -6827,9 +6820,9 @@ else if (mi is >= 0 and < 4)
             Width = width,
             ColumnCount = 2,
             RowCount = 1,
-            Margin = new Padding(0, 2, 0, 2),
+            Margin = new Padding(0, 0, 0, Theme.Sp2),
         };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width >= 500 ? 130 : 118));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, FieldLabelW));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(new Label
@@ -6875,8 +6868,8 @@ else if (mi is >= 0 and < 4)
     private static Control NeonCard(Control c, int radius = 8)
     {
         c.BackColor = Theme.Card;
-        c.Padding = new Padding(10, 8, 10, 10);
-        c.Margin = new Padding(0, 0, 0, 8);
+        c.Padding = new Padding(CardPad);
+        c.Margin = new Padding(0, 0, 0, Theme.Sp3);
         c.Paint += (_, e) =>
         {
             if (c.Width <= 0 || c.Height <= 0) return;
@@ -6903,7 +6896,7 @@ else if (mi is >= 0 and < 4)
             FlatStyle = FlatStyle.Flat,
             BackColor = primary ? Theme.Accent : Theme.InputBg,
             ForeColor = primary ? Color.White : Theme.Text,
-            Margin = new Padding(0, 0, 6, 4),
+            Margin = new Padding(0, 0, Theme.Sp2, Theme.Sp2),
             Cursor = Cursors.Hand,
         };
         return b;
@@ -7095,23 +7088,6 @@ public sealed class FocusWheel : NumericUpDown
 /// всегда прокручивается панель редактора (ползунки/списки не «задеваются» скроллом).
 /// </summary>
 public sealed class WheelBox : NeonCombo
-{
-    protected override void WndProc(ref Message m)
-    {
-        if (m.Msg == 0x020A)
-        {
-            WheelForward.Forward(this, m);
-            return; // не трогаем значение
-        }
-        base.WndProc(ref m);
-    }
-}
-
-/// <summary>
-/// TrackBar, колесо мыши над которым НИКОГДА не меняет значение:
-/// всегда прокручивается панель редактора.
-/// </summary>
-public sealed class WheelBar : TrackBar
 {
     protected override void WndProc(ref Message m)
     {

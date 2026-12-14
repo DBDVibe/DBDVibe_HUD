@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Windows.Forms;
 
 namespace DBDVibeHud.App;
@@ -11,10 +11,10 @@ public sealed class FrameUi
 {
     // Цвета темы редактора (дублируются из LayoutEditorForm.Theme, чтобы FrameUi был отдельным
     // файлом и не зависел от вложенного private-класса).
-    private static readonly Color TText = Color.FromArgb(235, 235, 242);
-    private static readonly Color TDim = Color.FromArgb(160, 160, 180);
-    private static readonly Color TAccent = Color.FromArgb(110, 145, 255);
-    private static readonly Color TInputBg = Color.FromArgb(46, 46, 60);
+    private static readonly Color TText = Color.FromArgb(243, 243, 247);
+    private static readonly Color TDim = Color.FromArgb(140, 140, 156);
+    private static readonly Color TAccent = Color.FromArgb(224, 58, 58);
+    private static readonly Color TInputBg = Color.FromArgb(28, 28, 38);
 
     public readonly TableLayoutPanel Root = new()
     {
@@ -27,14 +27,14 @@ public sealed class FrameUi
     };
 
     // Подложка.
-    public readonly CheckBox BackdropEnabled = new() { Text = "", AutoSize = true };
+    public readonly CheckBox BackdropEnabled = new NeonCheckBox();
     public readonly Button BackdropColorBtn = SmallButton("", primary: false);
     public readonly FocusWheel BackdropAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel Padding = NewWheel(0, 200, 1);
     public readonly FocusWheel CornerRadius = NewWheel(0, 300, 1);
 
     // Обводка.
-    public readonly CheckBox BorderEnabled = new() { Text = "", AutoSize = true };
+    public readonly CheckBox BorderEnabled = new NeonCheckBox();
     public readonly WheelBox BorderStyle = new();
     public readonly FocusWheel BorderWidth = NewWheel(1, 60, 1);
     public readonly Button BorderColorBtn = SmallButton("", primary: false);
@@ -42,7 +42,7 @@ public sealed class FrameUi
     public readonly FocusWheel BorderOutset = NewWheel(0, 200, 1);
 
     // Тень.
-    public readonly CheckBox ShadowEnabled = new() { Text = "", AutoSize = true };
+    public readonly CheckBox ShadowEnabled = new NeonCheckBox();
     public readonly Button ShadowColorBtn = SmallButton("", primary: false);
     public readonly FocusWheel ShadowAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel ShadowOffsetX = NewWheel(-300, 300, 1);

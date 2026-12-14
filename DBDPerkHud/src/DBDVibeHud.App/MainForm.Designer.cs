@@ -10,16 +10,17 @@ partial class MainForm
     {
         components = new System.ComponentModel.Container();
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(656, 860);
-        MinimumSize = new Size(640, 700);
-        MaximumSize = new Size(760, 1600);
+        ClientSize = new Size(724, 900);
+        MinimumSize = new Size(740, 560);
+        MaximumSize = new Size(764, 1600);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
+        DoubleBuffered = true;
         Text = "DBDVibe HUD";
         ShowInTaskbar = false;
-        BackColor = Color.FromArgb(28, 28, 36);
-        ForeColor = Color.FromArgb(235, 235, 242);
-        Font = new Font("Segoe UI", 10f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Text;
+        Font = Theme.Font;
     }
 }
