@@ -14,7 +14,7 @@
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$csproj = Join-Path $root "DBDPerkHud\src\DBDVibeHud.App\DBDVibeHud.App.csproj"
+$csproj = Join-Path $root "src\DBDVibeHud.App\DBDVibeHud.App.csproj"
 $dotnet = Join-Path $root "..\DBD_OVERLAY\.dotnet\dotnet.exe"
 if (-not (Test-Path $dotnet)) { $dotnet = "dotnet" }
 

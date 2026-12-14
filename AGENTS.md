@@ -33,6 +33,7 @@
 
 - Локального SDK нет (`.dotnet/` игнорируется). Использовать SDK из старого дерева:
   `Y:\Client\MultiTool_Project\DBD_OVERLAY\.dotnet\dotnet.exe`
+  (сборка решения — `dotnet build DBDVibeHud.slnx`)`
 - Релиз: `powershell -ExecutionPolicy Bypass -File build-release.ps1`
 - Артефакты (`dist*`, zip) в git не коммитить.
 

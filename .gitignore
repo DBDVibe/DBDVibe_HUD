@@ -2,6 +2,9 @@
 bin/
 obj/
 dist/
+dist-fd/
+dist-publish/
+*.zip
 
 # Портативный .NET SDK (локальная установка, не в репозиторий)
 .dotnet/
