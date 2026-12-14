@@ -854,6 +854,12 @@ public partial class MainForm
 
     private void ResetSettings()
     {
+        // Защита от двойного вызова (двойной клик по кнопке «Сбросить» тоже шлёт два Click):
+        // второй MessageBox/сброс не должен открываться следом за первым.
+        long now = Environment.TickCount64;
+        if (now - _lastResetTick < ResetCooldownMs)
+            return;
+        _lastResetTick = now;
         if (MessageBox.Show(this,
                 Loc.F("Сбросить все настройки и раскладку к значениям по умолчанию? Профиль «{0}» будет восстановлен.",
                     LayoutProfiles.BaseName),
@@ -918,11 +924,16 @@ public partial class MainForm
     private bool _editorOpen;
     private long _lastEditorOpenTick;
 
+    /// <summary>Кулдаун кнопки «Сбросить настройки» (защита от двойного Click).</summary>
+    private long _lastResetTick;
+    private const int ResetCooldownMs = 1500;
+
     /// <summary>Минимальный интервал между показами координатора (мс). Защита от
-    /// «двойного открытия»: клик по кнопке/трею при уже открытом модальном диалоге
-    /// обрабатывается только ПОСЛЕ закрытия (когда _editorOpen уже сброшен), и диалог
-    /// открывался бы заново сам по себе.</summary>
-    private const int EditorOpenCooldownMs = 1000;
+    /// «двойного открытия». Счётчик обновляется в момент ЗАКРЫТИЯ формы, а не
+    /// открытия: кнопка («Открыть координатор») при двойном клике шлёт два события
+    /// Click, и второе приходит сразу после закрытия первого окна — если отсчитывать
+    /// от открытия, оно проскакивает (см. log: второй вызов через 9мс после Close).</summary>
+    private const int EditorOpenCooldownMs = 1500;
 
     private void OpenLayoutEditor()
     {
@@ -932,7 +943,6 @@ public partial class MainForm
         if (now - _lastEditorOpenTick < EditorOpenCooldownMs)
             return;
         _editorOpen = true;
-        _lastEditorOpenTick = now;
         try
         {
             ShowFromTray();
@@ -950,6 +960,9 @@ public partial class MainForm
         finally
         {
             _editorOpen = false;
+            // Кулдаун от ЗАКРЫТИЯ, а не от открытия: двойной клик по кнопке шлёт второе
+            // событие Click сразу после закрытия — с отсчётом от закрытия оно отсечётся.
+            _lastEditorOpenTick = Environment.TickCount64;
             ApplyHotkeyMode();
             RefreshStatus();
         }
