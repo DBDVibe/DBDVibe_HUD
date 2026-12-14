@@ -913,6 +913,10 @@ public sealed class UiCard : Panel
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int Radius { get; set; }
 
+    /// <summary>Заголовок карточки: рисуется самой карточкой как легенда на верхней границе.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string? Title { get; set; }
+
     /// <summary>Внутренняя колонка строк карточки.</summary>
     public FlowLayoutPanel Body { get; }
 
@@ -973,45 +977,48 @@ public sealed class UiCard : Panel
         using (var ring = Theme.Ring(new RectangleF(0, 0, Width - 1, Height - 1), Radius))
         using (var brush = new SolidBrush(Theme.Line))
             g.FillPath(brush, ring);
+
+        // Заголовок-легенда рисуется самой карточкой поверх её верхней границы: фон
+        // берётся из того же контрола, поэтому никаких «заплаток» чужого цвета не видно.
+        if (!string.IsNullOrEmpty(Title))
+        {
+            var font = Theme.Section;
+            var tw = TextRenderer.MeasureText(Title, font).Width;
+            int x = Theme.Sp4 + 2;
+            int h = 16;
+            using (var bg = new SolidBrush(Theme.Bg))
+                g.FillRectangle(bg, x, 0, tw + 16, h);
+            TextRenderer.DrawText(g, Title, font, new Rectangle(x + 8, 0, tw + 4, h), Theme.Text,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
     }
 }
 
 /// <summary>
-/// Секция: карточка, поверх верхней границы которой «сидит» подпись-капс на отдельной
-/// плашке. Подпись не занимает отдельную строку и не «съедает» вертикальное место,
-/// но чётко выделяется: перекрывает верхнюю границу карточки, скрывая её под собой.
+/// Секция — это карточка с заголовком-легендой на верхней границе. Заголовок рисует
+/// сама карточка (UiCard.Title), отдельного Label поверх нет — фон не ломается.
 /// </summary>
 public sealed class UiSection : Panel
 {
-    private readonly Label _caption;
-
     public UiSection(string caption)
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Theme.Bg;
-        Margin = new Padding(0, 0, 0, 16);
+        Margin = new Padding(0, 0, 0, 8);
         AutoSize = false;
 
-        _caption = new Label
+        Card = new UiCard
         {
-            Text = caption.ToUpperInvariant(),
-            AutoSize = false,
-            Height = 18,
-            ForeColor = Theme.Text,
-            Font = Theme.Section,
-            BackColor = Theme.Bg,
-            TextAlign = ContentAlignment.MiddleLeft,
+            Dock = DockStyle.None,
+            Padding = new Padding(18, 22, 18, 12),
+            Title = caption.ToUpperInvariant(),
         };
-        Controls.Add(_caption);
-
-        Card = new UiCard { Dock = DockStyle.None, Padding = new Padding(Theme.Sp4) };
         Controls.Add(Card);
 
         Card.Resize += (_, _) => Arrange();
         Card.SizeChanged += (_, _) => UpdateHeight();
         Resize += (_, _) => Arrange();
-        Controls.SetChildIndex(_caption, 0);
         Arrange();
     }
 
@@ -1019,19 +1026,13 @@ public sealed class UiSection : Panel
 
     private void Arrange()
     {
-        // Небольшой запас над карточкой, чтобы подпись могла «сидеть» на её верхней границе.
-        const int headroom = 9;
-        int cw = TextRenderer.MeasureText(_caption.Text, _caption.Font).Width + 20;
-        int top = Math.Max(0, headroom - _caption.Height / 2);
-        // Сдвиг за скруглённый угол карточки, чтобы плашка не наезжала на радиус.
-        _caption.SetBounds(Theme.Sp4 + 4, top, cw, _caption.Height);
-        Card.SetBounds(0, headroom, Width, Card.Height);
+        Card.SetBounds(0, 0, Width, Card.Height);
         UpdateHeight();
     }
 
     private void UpdateHeight()
     {
-        int h = (Card.Height + 9) + 4; // 9 — запас сверху под подпись, 4 — снизу
+        int h = Card.Height;
         if (Height != h)
             Height = h;
     }
@@ -1193,7 +1194,7 @@ public static class Fields
             Text = label1,
             AutoSize = false,
             Width = c1.Width,
-            Height = 16,
+            Height = 15,
             Font = Theme.Small,
             ForeColor = Theme.Faint,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -1205,7 +1206,7 @@ public static class Fields
             Text = label2,
             AutoSize = false,
             Width = c2.Width,
-            Height = 16,
+            Height = 15,
             Font = Theme.Small,
             ForeColor = Theme.Faint,
             TextAlign = ContentAlignment.MiddleLeft,
@@ -1215,13 +1216,13 @@ public static class Fields
         var host = new Panel
         {
             BackColor = Theme.Card,
-            Height = 16 + fh,
+            Height = 15 + fh,
             Width = c1.Width + gap + c2.Width,
             Margin = new Padding(0),
         };
-        c1.Location = new Point(0, 16);
+        c1.Location = new Point(0, 15);
         l1.Location = new Point(0, 0);
-        c2.Location = new Point(c1.Width + gap, 16);
+        c2.Location = new Point(c1.Width + gap, 15);
         l2.Location = new Point(c1.Width + gap, 0);
         host.Controls.Add(l1);
         host.Controls.Add(c1);

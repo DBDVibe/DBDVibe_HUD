@@ -16,6 +16,7 @@ public partial class MainForm
     private UiSegmented _segKeys = new();
     private readonly UiInfo _infoZones = new();
     private readonly UiInfo _infoKeys = new();
+    private readonly UiInfo _infoMode = new();
     private UiSegmented _segLang = new();
     private UiSegmented _segZones = new();
 
@@ -85,15 +86,6 @@ public partial class MainForm
         Add(BuildBehaviorSection());
         Add(BuildFooter());
 
-        _savedFlash.Text = Loc.T("Изменения сохранены");
-        _savedFlash.AutoSize = true;
-        _savedFlash.Font = Theme.Small;
-        _savedFlash.ForeColor = Theme.Ok;
-        _savedFlash.BackColor = Theme.Bg;
-        _savedFlash.Margin = new Padding(2, 2, 0, 0);
-        _savedFlash.Visible = false;
-        Add(_savedFlash);
-
         scroll.Controls.Add(host);
         scroll.Resize += (_, _) =>
         {
@@ -129,7 +121,7 @@ public partial class MainForm
         {
             const int padX = 22;
             const int padTop = 12;
-            const int padBottom = 12;
+            const int padBottom = 4;
 
             int width = Math.Max(280, _mainHost.Width - padX * 2);
             int y = padTop;
@@ -210,24 +202,23 @@ public partial class MainForm
                 : RectangleF.Empty;
             g.DrawImage(_wideLogo, dest, src, GraphicsUnit.Pixel);
 
-            // Лозунг и сайт — поверх лого, по центру внизу баннера.
-            const int txtInset = 8;
+            // Лозунг и сайт — поверх лого, по центру ВНИЗУ баннера: лозунг непосредственно над
+            // сайтом-плашкой, оба прижаты к нижнему краю, не перекрываются.
             var sloganText = Loc.T("Твоя игра. Твой экран. Твой вайб.");
-            int sloganY = banner.Height - 34;
-
+            const int pillH = 22;
+            const int pillBottom = 4;
+            int siteY = banner.Height - pillH - pillBottom;
+            int sloganY = siteY - 15 - 4;
             TextRenderer.DrawText(g, sloganText, Theme.Small,
                 new Rectangle(0, sloganY, banner.Width, 15),
                 Theme.Alpha(Color.White, 235),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
-            // Плашка сайта — заметная: высотой 22, с прозрачным запасом вокруг,
-            // чтобы её можно было поймать мышью, даже если клик чуть мимо текста.
+            // Плашка сайта — заметная и отдельная от лозунга: высотой 22, с запасом под клик.
             var siteText = "dbdvibe.com";
-            const int pillH = 22;
             const int pillPadX = 14;
             var siteW = TextRenderer.MeasureText(siteText, Theme.SmallBold).Width + pillPadX * 2 + 12;
             int siteX = (banner.Width - siteW) / 2;
-            int siteY = banner.Height - pillH - 3;
             _siteRect = new Rectangle(siteX, siteY, siteW, pillH);
             using (var bg = new SolidBrush(Theme.Alpha(Theme.Accent, 215)))
             using (var path = Theme.Round(new RectangleF(_siteRect.X, _siteRect.Y, _siteRect.Width, _siteRect.Height), pillH / 2f))
@@ -284,6 +275,7 @@ public partial class MainForm
         status.Controls.Add(_statusDot);
         status.Controls.Add(_statusText);
         status.Controls.Add(_segLang);
+        status.Controls.Add(_savedFlash);
 
         void LayoutHeader()
         {
@@ -306,6 +298,12 @@ public partial class MainForm
             _statusText.MaximumSize = new Size(textW, 0);
             _statusDot.Location = new Point(1, Math.Max(0, (status.Height - _statusDot.Height) / 2));
             _statusText.Location = new Point(18, Math.Max(0, (status.Height - _statusText.Height) / 2));
+            // «Изменения сохранены» — плавающая надпись в строке статуса (позиция при показе).
+            _savedFlash.AutoSize = true;
+            _savedFlash.Font = Theme.Small;
+            _savedFlash.BackColor = Theme.Bg;
+            _savedFlash.ForeColor = Theme.Ok;
+            _savedFlash.Visible = false;
         }
 
         banner.Resize += (_, _) => FitBanner();
@@ -379,7 +377,6 @@ public partial class MainForm
         _infoZones.Info = Loc.T("Область выживших автоматически делится на панели игроков.") +
                           "\n\n" + Loc.T("Свои области задаются вручную — их рисуют в координаторе.");
         _tt.SetToolTip(_infoZones, _infoZones.Info);
-        _tt.SetToolTip(_segZones, Loc.T("Способ разметки областей: панели или фигуры."));
         card.Add(new UiRow(Loc.T("Режим"), Fields.WithInfo(_segZones, _infoZones), 120, gap: 2));
 
         // Регистрация клавиш — сразу под «Режимом»: способ разметки областей и регистрация
@@ -391,29 +388,26 @@ public partial class MainForm
         _infoKeys.Info = Loc.T("Клавиши работают только когда активна игра (не конфликтуют с другими программами).") +
                          "\n\n" + Loc.T("Клавиши работают в любой программе — возможны конфликты.");
         _tt.SetToolTip(_infoKeys, _infoKeys.Info);
-        _tt.SetToolTip(_segKeys, Loc.T("Где работают хоткеи: только в игре или глобально."));
         card.Add(new UiRow(Loc.T("Регистрация"), Fields.WithInfo(_segKeys, _infoKeys), 120, gap: 2));
 
-        // Способ захвата — последним в группе: Зажатие (автозахват по удержанию клавиши меню) / Ручной.
-        _segMode = new UiSegmented { Width = 260, Height = 34 };
+        // Способ захвата — такой же по размеру и с такой же кнопкой «?», как остальные переключатели.
+        _segMode = new UiSegmented { Width = 240, Height = 34 };
         _segMode.SetItems(Loc.T("Зажатие"), Loc.T("Ручной"));
         _segMode.SetSelectedSilent(IsAutoCapture ? 0 : 1);
         _segMode.SelectionChanged += (_, _) => SetCaptureMode(_segMode.SelectedIndex == 0 ? "auto" : "manual");
-
-        _segMode.SetTip(0, Loc.T("Нажмите и удерживайте клавишу меню в игре — снимок снимет себя сам."));
-        _segMode.SetTip(1, Loc.T("Снимок снимается только по вашей клавише захвата."));
-        _tt.SetToolTip(_segMode, Loc.T("Как снимается снимок: авто по удержанию или по клавише."));
-        card.Add(new UiRow(Loc.T("Способ"), _segMode, 120, gap: 2));
+        _infoMode.Info = Loc.T("Как снимается снимок: в «Зажатии» — авто по удержанию клавиши меню, в «Ручном» — по вашей клавише захвата.");
+        _tt.SetToolTip(_infoMode, _infoMode.Info);
+        card.Add(new UiRow(Loc.T("Способ"), Fields.WithInfo(_segMode, _infoMode), 120, gap: 2));
 
         _hotkeyCapture.SetCombo(_settings.HotkeyCapture);
         _hotkeyShow.SetCombo(_settings.HotkeyShow);
         _hotkeyMenu.SetCombo(_settings.MenuKey);
-        _hotkeyCapture.Height = 30;
-        _hotkeyShow.Height = 30;
-        _hotkeyMenu.Height = 30;
-        _hotkeyCapture.Width = 160;
-        _hotkeyShow.Width = 160;
-        _hotkeyMenu.Width = 160;
+        _hotkeyCapture.Height = 26;
+        _hotkeyShow.Height = 26;
+        _hotkeyMenu.Height = 26;
+        _hotkeyCapture.Width = 150;
+        _hotkeyShow.Width = 150;
+        _hotkeyMenu.Width = 150;
 
         _hotkeyCapture.OnComboChanged -= OnCaptureComboChanged;
         _hotkeyShow.OnComboChanged -= OnShowComboChanged;
@@ -440,7 +434,7 @@ public partial class MainForm
         _stepperDelay.Increment = 50;
         _stepperDelay.Suffix = Loc.T("мс");
         _stepperDelay.Width = 150;
-        _stepperDelay.Height = 30;
+        _stepperDelay.Height = 26;
         _stepperDelay.SetValueSilent(Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500));
         _stepperDelay.ValueChanged += (_, _) =>
         {
@@ -564,7 +558,7 @@ public partial class MainForm
         _stepperLimit.Maximum = 50;
         _stepperLimit.Increment = 1;
         _stepperLimit.Width = 130;
-        _stepperLimit.Height = 30;
+        _stepperLimit.Height = 26;
         _stepperLimit.SetValueSilent(Math.Clamp(_settings.ShowLimit, 0, 50));
         _stepperLimit.ValueChanged += (_, _) =>
         {
@@ -654,7 +648,7 @@ public partial class MainForm
         {
             if (_mainRoot == null)
                 return;
-            int content = _mainRoot.Height + 44;
+            int content = _mainRoot.Height + 4;
             // Вписываем окно в рабочую область экрана: на HD (768) и FullHD (1080) — целиком.
             int maxH = (Screen.PrimaryScreen?.WorkingArea.Height ?? 1080) - 40;
             if (int.TryParse(Environment.GetEnvironmentVariable("DBDVIBEHUD_MAXH"), out int forcedH) && forcedH > 0)
@@ -686,7 +680,6 @@ public partial class MainForm
                 _savedFlashVisible = false;
                 _savedFlash.Visible = false;
                 _savedFlashTimer.Stop();
-                RelayoutMain();
                 return;
             }
             int alpha = (int)(255 * (1f - t * t));
@@ -699,9 +692,18 @@ public partial class MainForm
         if (_savedFlash.Parent == null)
             return;
         _savedFlash.Text = Loc.T("Изменения сохранены");
+        _savedFlash.AutoSize = true;
+        // ВАЖНО: после прошлого затухания ForeColor оставался alpha≈0 — надпись была не видна.
+        // Всегда сбрасываем цвет в непрозрачный перед показом.
         _savedFlash.ForeColor = Theme.Ok;
         _savedFlash.Visible = true;
-        RelayoutMain();
+        // Флеш прижат к правому краю строки статуса, перед переключателем языка.
+        int right = Math.Max(0, _savedFlash.Parent.Width - _segLang.Width);
+        int fx = right - _savedFlash.Width - 10;
+        if (fx < 18)
+            fx = 18;
+        int fy = Math.Max(0, (_savedFlash.Parent.Height - _savedFlash.Height) / 2);
+        _savedFlash.Location = new Point(fx, fy);
         _savedFlashFrames = 0;
         _savedFlashVisible = true;
         _savedFlashTimer.Stop();
@@ -860,12 +862,21 @@ public partial class MainForm
     }
 
     private bool _editorOpen;
+    private long _lastEditorOpenTick;
 
     private void OpenLayoutEditor()
     {
+        // Двойной клик по кнопке «Открыть координатор» рождает два события Click подряд.
+        // ShowDialog модален: второй клик обрабатывается только ПОСЛЕ закрытия первой формы,
+        // когда _editorOpen уже сброшен, — и редактор открывался бы заново сам по себе.
+        // Гасим повторный показ в коротком окне после закрытия.
+        long now = Environment.TickCount64;
+        if (now - _lastEditorOpenTick < 400)
+            return;
         if (_editorOpen)
             return;
         _editorOpen = true;
+        _lastEditorOpenTick = now;
         try
         {
             ShowFromTray();
@@ -1004,3 +1015,4 @@ public partial class MainForm
         base.Dispose(disposing);
     }
 }
+
