@@ -34,8 +34,11 @@
 - Локального SDK нет (`.dotnet/` игнорируется). Использовать SDK из старого дерева:
   `Y:\Client\MultiTool_Project\DBD_OVERLAY\.dotnet\dotnet.exe`
   (сборка решения — `dotnet build DBDVibeHud.slnx`)`
-- Релиз: `powershell -ExecutionPolicy Bypass -File build-release.ps1`
-- Артефакты (`dist*`, zip) в git не коммитить.
+- Версии для раздачи: `powershell -ExecutionPolicy Bypass -File src\build-release.ps1`
+  (собирает `version\` — папки `Full_library`, `Portative` и их zip; вне git).
+- Рабочую папку `dist\` (для запуска с этого ПК) агент собирает отдельно:
+  `dotnet publish src\DBDVibeHud.App\DBDVibeHud.App.csproj -c Release -o dist`.
+- Артефакты (`dist*`, `version/`, zip) в git не коммитить.
 
 ## Git
 

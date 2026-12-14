@@ -21,7 +21,9 @@ F4/удержание клавиши меню фиксирует открыты�
   `Y:\Client\MultiTool_Project\DBDVibe_HUD`
 - Код лежит прямо в корне: `src\DBDVibeHud.App` (UI), `src\DBDVibeHud.Core` (захват/хоткеи),
   `src\DBDVibeHud.Overlay` (layered-окно). Решение — `DBDVibeHud.slnx`.
-- Сборка: `build-release.ps1` (пишет в `dist`, `dist-fd`, `dist-publish` и два zip).
+- Сборка версий: `src\build-release.ps1` (пишет в `version\` — папки `Full_library`,
+  `Portative` и их zip, вне git); рабочую `dist\` агент собирает отдельно через
+  `dotnet publish`.
 
 Исторические (устаревшие, НЕ рабочие): `Y:\...\DBD_OVERLAY` (ветка `main`) и
 `Y:\...\DBD_OVERLAY_CONCEPT4` (ветка `concept-4`). Текущие правки идут только в `DBDVibe_HUD`.
@@ -31,8 +33,11 @@ F4/удержание клавиши меню фиксирует открыты�
 - Локальный SDK рядом не хранится (`.dotnet/` в .gitignore). Используй SDK из старого дерева:
   `Y:\Client\MultiTool_Project\DBD_OVERLAY\.dotnet\dotnet.exe`
 - Debug: `dotnet build src\DBDVibeHud.App\DBDVibeHud.App.csproj -c Debug -v q`
-- Релиз: `powershell -ExecutionPolicy Bypass -File build-release.ps1`
-- Артефакты сборки (`dist*`, zip) в git НЕ коммитятся.
+- Версии для раздачи: `powershell -ExecutionPolicy Bypass -File src\build-release.ps1`
+  (в `version\`: папки `Full_library`, `Portative` + их zip; вне git).
+- Рабочая `dist\` — собирается агентом: `dotnet publish src\DBDVibeHud.App\DBDVibeHud.App.csproj
+  -c Release -o dist`.
+- Артефакты сборки (`dist*`, `version/`, zip) в git НЕ коммитятся.
 
 ## Ключевые решения (UI / UX)
 
