@@ -207,12 +207,22 @@ public sealed class UiButton : Control
 }
 
 /// <summary>
-/// Компактная круглая кнопка «?» — показывает пояснение (тултип) по наведению.
-/// Занимает минимум места и не влияет на раскладку.
+/// Компактная круглая кнопка «?» — по НАЖАТИЮ показывает подробную подсказку (Info)
+/// у кнопки. Текст всплывает рядом и висит долго (пока не уведёте мышь/не пройдёт время),
+/// в отличие от обычного hover-тултипа.
 /// </summary>
 public sealed class UiInfo : Control
 {
     private bool _hover;
+    private readonly ToolTip _clickTip = new()
+    {
+        ShowAlways = true,
+        InitialDelay = 0,
+        AutoPopDelay = 60000,
+        ReshowDelay = 0,
+        UseAnimation = true,
+        UseFading = true,
+    };
 
     public UiInfo()
     {
@@ -232,6 +242,16 @@ public sealed class UiInfo : Control
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    /// <summary>Клик по «?» — подробная подсказка рядом с кнопкой (долго висит).</summary>
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(Info))
+        {
+            _clickTip.Show(Info, this, 26, 0, 60000);
+        }
+        base.OnMouseClick(e);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -977,29 +997,23 @@ public sealed class UiCard : Panel
         using (var ring = Theme.Ring(new RectangleF(0, 0, Width - 1, Height - 1), Radius))
         using (var brush = new SolidBrush(Theme.Line))
             g.FillPath(brush, ring);
-
-        // Заголовок-легенда рисуется самой карточкой поверх её верхней границы: фон
-        // берётся из того же контрола, поэтому никаких «заплаток» чужого цвета не видно.
-        if (!string.IsNullOrEmpty(Title))
-        {
-            var font = Theme.Section;
-            var tw = TextRenderer.MeasureText(Title, font).Width;
-            int x = Theme.Sp4 + 2;
-            int h = 16;
-            using (var bg = new SolidBrush(Theme.Bg))
-                g.FillRectangle(bg, x, 0, tw + 16, h);
-            TextRenderer.DrawText(g, Title, font, new Rectangle(x + 8, 0, tw + 4, h), Theme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-        }
+        // Заголовок секции рисует НЕ карточка, а контейнер UiSection (см. там):
+        // без чёрной подложки и с подъёмом над верхней границей.
     }
 }
 
 /// <summary>
-/// Секция — это карточка с заголовком-легендой на верхней границе. Заголовок рисует
-/// сама карточка (UiCard.Title), отдельного Label поверх нет — фон не ломается.
+/// Секция — это карточка с заголовком-легендой ВЫШЕ неё. Заголовок рисует сама секция
+/// (полоса над карточкой на фоне окна): без чёрной подложки и приподнят на 5 px над
+/// верхней границей карточки. Карточка легенду не рисует (см. UiCard.OnPaint).
 /// </summary>
 public sealed class UiSection : Panel
 {
+    private readonly string _caption;
+
+    /// <summary>Высота полосы заголовка над карточкой: 13px текст + 5px подъём.</summary>
+    private const int CaptionBandH = 18;
+
     public UiSection(string caption)
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
@@ -1007,12 +1021,13 @@ public sealed class UiSection : Panel
         BackColor = Theme.Bg;
         Margin = new Padding(0, 0, 0, 8);
         AutoSize = false;
+        _caption = caption.ToUpperInvariant();
 
         Card = new UiCard
         {
             Dock = DockStyle.None,
-            Padding = new Padding(18, 22, 18, 12),
-            Title = caption.ToUpperInvariant(),
+            Padding = new Padding(18, 16, 18, 12),
+            Title = null,
         };
         Controls.Add(Card);
 
@@ -1026,13 +1041,13 @@ public sealed class UiSection : Panel
 
     private void Arrange()
     {
-        Card.SetBounds(0, 0, Width, Card.Height);
+        Card.SetBounds(0, CaptionBandH, Width, Card.Height);
         UpdateHeight();
     }
 
     private void UpdateHeight()
     {
-        int h = Card.Height;
+        int h = CaptionBandH + Card.Height;
         if (Height != h)
             Height = h;
     }
@@ -1041,6 +1056,21 @@ public sealed class UiSection : Panel
     {
         using var brush = new SolidBrush(Theme.Bg);
         e.Graphics.FillRectangle(brush, ClientRectangle);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        // Заголовок: текст в полосе (0..CaptionBandH), дно текста ровно на 5 px выше
+        // верхней границы карточки (CaptionBandH - 5). Без чёрной подложки — читается
+        // прямо на фоне окна.
+        const int textH = 13; // Theme.Section (8pt bold) примерно 13 px высотой
+        int textY = CaptionBandH - 5 - textH;
+        TextRenderer.DrawText(g, _caption, Theme.Section,
+            new Rectangle(Theme.Sp4 + 2, textY, Math.Max(0, Width - Theme.Sp4 - 4), textH),
+            Theme.Text,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
 }
 /// <summary>Строка «подпись слева — контрол справа» с точным выравниванием по центру.</summary>

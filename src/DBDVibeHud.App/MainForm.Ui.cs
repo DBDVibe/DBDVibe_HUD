@@ -47,6 +47,9 @@ public partial class MainForm
     private Panel? _mainScrollHost;
     private Control? _mainRoot;
 
+    /// <summary>Y-координата «под блоком Захват» для всплывающей надписи «Изменения сохранены».</summary>
+    private int _captureAnchorY = 120;
+
     // ==================================================================
     // Сборка окна
     // ==================================================================
@@ -98,6 +101,18 @@ public partial class MainForm
         _mainHost = host;
         _mainRoot = host;
 
+        // «Изменения сохранены» — поверх ВСЕГО окна (после scroll-панели, т.е. выше по z-order).
+        // Позиция — по центру окна, вертикально сразу НАД блоком «Захват» (первая карточка).
+        _savedFlash.AutoSize = true;
+        _savedFlash.Font = Theme.SmallBold;
+        _savedFlash.BackColor = Color.Transparent;
+        _savedFlash.ForeColor = Theme.Ok;
+        _savedFlash.Visible = false;
+        Controls.Add(_savedFlash);
+        Controls.SetChildIndex(_savedFlash, 0);
+
+        _savedFlash.BringToFront();
+
         host.Width = Math.Max(320, scroll.ClientSize.Width);
         RelayoutMain();
 
@@ -136,6 +151,10 @@ public partial class MainForm
                     control.Width = width;
                 y += control.Height + control.Margin.Bottom;
             }
+
+            // Всплывающая надпись «Изменения сохранены» — над блоком «Захват»
+            // (вторая секция в стеке, первая — шапка), поверх всего окна.
+            _captureAnchorY = _stack.Count > 1 ? _stack[1].Top : y;
 
             _mainHost.Height = y + padBottom;
             if (_mainScrollHost != null)
@@ -202,15 +221,36 @@ public partial class MainForm
                 : RectangleF.Empty;
             g.DrawImage(_wideLogo, dest, src, GraphicsUnit.Pixel);
 
-            // Лозунг и сайт — поверх лого, по центру ВНИЗУ баннера: лозунг непосредственно над
-            // сайтом-плашкой, оба прижаты к нижнему краю, не перекрываются.
+            // Лозунг и сайт — поверх лого, по центру ВНИЗУ баннера. Порядок снизу вверх:
+            // СНАЧАЛА лозунг (в самом низу), ПОВЕРХ — плашка сайта (по запросу
+            // «лозунг и сайт поменяй местами»: раньше сайт был ниже, лозунг выше).
             var sloganText = Loc.T("Твоя игра. Твой экран. Твой вайб.");
             const int pillH = 22;
             const int pillBottom = 4;
-            int siteY = banner.Height - pillH - pillBottom;
-            int sloganY = siteY - 15 - 4;
+            int sloganY = banner.Height - 15 - pillBottom;   // лозунг — прижат к низу
+            int siteY = sloganY - pillH - 4;                 // сайт — над лозунгом
+
+            // Лозунг в самом низу, с чёрной тенью, чтобы читался на любом лого.
+            var sloganRect = new Rectangle(0, sloganY, banner.Width, 15);
+            var shadowColor = Color.FromArgb(200, 0, 0, 0);
             TextRenderer.DrawText(g, sloganText, Theme.Small,
-                new Rectangle(0, sloganY, banner.Width, 15),
+                new Rectangle(sloganRect.X, sloganRect.Y + 1, sloganRect.Width, sloganRect.Height),
+                shadowColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, sloganText, Theme.Small,
+                new Rectangle(sloganRect.X, sloganRect.Y - 1, sloganRect.Width, sloganRect.Height),
+                shadowColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, sloganText, Theme.Small,
+                new Rectangle(sloganRect.X - 1, sloganRect.Y, sloganRect.Width, sloganRect.Height),
+                shadowColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, sloganText, Theme.Small,
+                new Rectangle(sloganRect.X + 1, sloganRect.Y, sloganRect.Width, sloganRect.Height),
+                shadowColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, sloganText, Theme.Small,
+                sloganRect,
                 Theme.Alpha(Color.White, 235),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
@@ -275,7 +315,8 @@ public partial class MainForm
         status.Controls.Add(_statusDot);
         status.Controls.Add(_statusText);
         status.Controls.Add(_segLang);
-        status.Controls.Add(_savedFlash);
+        // «Изменения сохранены» НЕ добавляем в строку статуса: надпись живёт на верхнем
+        // контейнере формы поверх всего (см. BuildMainUi и ShowSavedFlash).
 
         void LayoutHeader()
         {
@@ -298,12 +339,6 @@ public partial class MainForm
             _statusText.MaximumSize = new Size(textW, 0);
             _statusDot.Location = new Point(1, Math.Max(0, (status.Height - _statusDot.Height) / 2));
             _statusText.Location = new Point(18, Math.Max(0, (status.Height - _statusText.Height) / 2));
-            // «Изменения сохранены» — плавающая надпись в строке статуса (позиция при показе).
-            _savedFlash.AutoSize = true;
-            _savedFlash.Font = Theme.Small;
-            _savedFlash.BackColor = Theme.Bg;
-            _savedFlash.ForeColor = Theme.Ok;
-            _savedFlash.Visible = false;
         }
 
         banner.Resize += (_, _) => FitBanner();
@@ -374,10 +409,17 @@ public partial class MainForm
         _segZones.SetItems(Loc.T("Панели"), Loc.T("Фигуры"));
         _segZones.SetSelectedSilent(Math.Clamp(_settings.Layout.ZoneMode, 0, 1));
         _segZones.SelectionChanged += (_, _) => SetZoneModeFromMain(_segZones.SelectedIndex);
-        _infoZones.Info = Loc.T("Область выживших автоматически делится на панели игроков.") +
-                          "\n\n" + Loc.T("Свои области задаются вручную — их рисуют в координаторе.");
+        _infoZones.Info = Loc.T("Форма — как раскладывается снимок таблицы на экране.\n\n" +
+                          "• Панели: область выживших автоматически режется на отдельные панели игроков — " +
+                          "по одной панели на каждого игрока (Пользователь, Игрок 2–4). Подходит, когда " +
+                          "в игре обычный счёт с 4 строками. \n\n" +
+                          "• Фигуры: вы сами рисуете области в координаторе (ромб, круг, шестиугольник, " +
+                          "квадрат, прямоугольник). Каждая фигура независимо режет свой кроп и показывает " +
+                          "его на своём месте. Подходит для нестандартных разрешений, стримов и любых " +
+                          "произвольных областей.\n\n" +
+                          "Переключение сохраняется в конфиг и применяется сразу при захвате.");
         _tt.SetToolTip(_infoZones, _infoZones.Info);
-        card.Add(new UiRow(Loc.T("Режим"), Fields.WithInfo(_segZones, _infoZones), 120, gap: 2));
+        card.Add(new UiRow(Loc.T("Форма"), Fields.WithInfo(_segZones, _infoZones), 120, gap: 2));
 
         // Регистрация клавиш — сразу под «Режимом»: способ разметки областей и регистрация
         // клавиш логически идут рядом.
@@ -385,8 +427,13 @@ public partial class MainForm
         _segKeys.SetItems(Loc.T("Только в игре"), Loc.T("Глобальная"));
         _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
         _segKeys.SelectionChanged += (_, _) => SetHotkeyMode(_segKeys.SelectedIndex == 1 ? "global" : "game");
-        _infoKeys.Info = Loc.T("Клавиши работают только когда активна игра (не конфликтуют с другими программами).") +
-                         "\n\n" + Loc.T("Клавиши работают в любой программе — возможны конфликты.");
+        _infoKeys.Info = Loc.T("Регистрация — как программа ловит ваши клавиши.\n\n" +
+                          "• Только в игре: низкоуровневый крючок Windows срабатывает, только когда активно " +
+                          "окно Dead by Daylight. В других программах клавиши остаются свободными — нет конфликтов.\n\n" +
+                          "• Глобальная: клавиши регистрируются системно (RegisterHotKey) и работают в любом " +
+                          "приложении, даже вне игры. Возможны конфликты, если та же комбинация занята другой программой.\n\n" +
+                          "Совет: если клавиша «занята» другой программой — переключитесь на «Только в игре» " +
+                          "или смените комбинацию.");
         _tt.SetToolTip(_infoKeys, _infoKeys.Info);
         card.Add(new UiRow(Loc.T("Регистрация"), Fields.WithInfo(_segKeys, _infoKeys), 120, gap: 2));
 
@@ -395,7 +442,13 @@ public partial class MainForm
         _segMode.SetItems(Loc.T("Зажатие"), Loc.T("Ручной"));
         _segMode.SetSelectedSilent(IsAutoCapture ? 0 : 1);
         _segMode.SelectionChanged += (_, _) => SetCaptureMode(_segMode.SelectedIndex == 0 ? "auto" : "manual");
-        _infoMode.Info = Loc.T("Как снимается снимок: в «Зажатии» — авто по удержанию клавиши меню, в «Ручном» — по вашей клавише захвата.");
+        _infoMode.Info = Loc.T("Способ — как снимается снимок таблицы.\n\n" +
+                          "• Зажатие: в игре откройте таблицу счёта и удерживайте клавишу меню (по умолчанию Tab) " +
+                          "заданное время (150–1500 мс) — снимок снимется сам, как только таблица отрисовалась. " +
+                          "Отпустили раньше — ничего не снимется. Удобно, не нужно тянуться до отдельной клавиши.\n\n" +
+                          "• Ручной: в игре откройте таблицу (Tab) и нажмите клавишу снимка — программа вырежет " +
+                          "панели. Максимальный контроль над моментом снятия.\n\n" +
+                          "В обоих способах клавиша «Показ» показывает запомненный снимок сверху экрана.");
         _tt.SetToolTip(_infoMode, _infoMode.Info);
         card.Add(new UiRow(Loc.T("Способ"), Fields.WithInfo(_segMode, _infoMode), 120, gap: 2));
 
@@ -696,14 +749,15 @@ public partial class MainForm
         // ВАЖНО: после прошлого затухания ForeColor оставался alpha≈0 — надпись была не видна.
         // Всегда сбрасываем цвет в непрозрачный перед показом.
         _savedFlash.ForeColor = Theme.Ok;
-        _savedFlash.Visible = true;
-        // Флеш прижат к правому краю строки статуса, перед переключателем языка.
-        int right = Math.Max(0, _savedFlash.Parent.Width - _segLang.Width);
-        int fx = right - _savedFlash.Width - 10;
-        if (fx < 18)
-            fx = 18;
-        int fy = Math.Max(0, (_savedFlash.Parent.Height - _savedFlash.Height) / 2);
+        // Надпись живёт на ВЕРХНЕМ контейнере формы (поверх скролл-панели). Позиция —
+        // горизонтально по центру окна, вертикально — сразу над блоком «Захват».
+        int areaW = Math.Max(1, _savedFlash.Parent.ClientSize.Width);
+        int fx = Math.Max(0, (areaW - _savedFlash.Width) / 2);
+        int fy = Math.Max(4, Math.Min(ClientSize.Height - _savedFlash.Height - 12,
+            _captureAnchorY - _savedFlash.Height - 8));
         _savedFlash.Location = new Point(fx, fy);
+        _savedFlash.BringToFront();
+        _savedFlash.Visible = true;
         _savedFlashFrames = 0;
         _savedFlashVisible = true;
         _savedFlashTimer.Stop();
@@ -864,16 +918,18 @@ public partial class MainForm
     private bool _editorOpen;
     private long _lastEditorOpenTick;
 
+    /// <summary>Минимальный интервал между показами координатора (мс). Защита от
+    /// «двойного открытия»: клик по кнопке/трею при уже открытом модальном диалоге
+    /// обрабатывается только ПОСЛЕ закрытия (когда _editorOpen уже сброшен), и диалог
+    /// открывался бы заново сам по себе.</summary>
+    private const int EditorOpenCooldownMs = 1000;
+
     private void OpenLayoutEditor()
     {
-        // Двойной клик по кнопке «Открыть координатор» рождает два события Click подряд.
-        // ShowDialog модален: второй клик обрабатывается только ПОСЛЕ закрытия первой формы,
-        // когда _editorOpen уже сброшен, — и редактор открывался бы заново сам по себе.
-        // Гасим повторный показ в коротком окне после закрытия.
         long now = Environment.TickCount64;
-        if (now - _lastEditorOpenTick < 400)
-            return;
         if (_editorOpen)
+            return;
+        if (now - _lastEditorOpenTick < EditorOpenCooldownMs)
             return;
         _editorOpen = true;
         _lastEditorOpenTick = now;

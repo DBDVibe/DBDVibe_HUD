@@ -570,6 +570,7 @@ public static class Loc
             "Shows before the snapshot is cleared. 0 — unlimited.",
         // --- секция «Области» на главном экране
         ["Области"] = "Areas",
+        ["Форма"] = "Form",
         ["Режим"] = "Mode",
         ["Область выживших автоматически режется на панели игроков."] =
             "The survivors area is split into player panels automatically.",
@@ -581,5 +582,48 @@ public static class Loc
             "Figures: draw your own areas by hand in the coordinator.",
         ["Панели: область выживших автоматически делится на панели игроков."] =
             "Panels: the survivors area is split into player panels automatically.",
+        ["Форма — как раскладывается снимок таблицы на экране.\n\n" +
+         "• Панели: область выживших автоматически режется на отдельные панели игроков — " +
+         "по одной панели на каждого игрока (Пользователь, Игрок 2–4). Подходит, когда " +
+         "в игре обычный счёт с 4 строками. \n\n" +
+         "• Фигуры: вы сами рисуете области в координаторе (ромб, круг, шестиугольник, " +
+         "квадрат, прямоугольник). Каждая фигура независимо режет свой кроп и показывает " +
+         "его на своём месте. Подходит для нестандартных разрешений, стримов и любых " +
+         "произвольных областей.\n\n" +
+         "Переключение сохраняется в конфиг и применяется сразу при захвате."] =
+            "Form — how the scoreboard snapshot is laid out on screen.\n\n" +
+            "• Panels: the survivors area is split automatically into separate player panels — " +
+            "one per player (User, Player 2–4). Works when the in-game scoreboard has 4 rows. \n\n" +
+            "• Figures: you draw areas yourself in the coordinator (rhombus, circle, hexagon, " +
+            "square, rectangle). Each figure crops its own area and shows it in its own place. " +
+            "Works for non-standard resolutions, streams and any custom zones.\n\n" +
+            "The switch is saved to the config and applies immediately on capture.",
+        ["Регистрация — как программа ловит ваши клавиши.\n\n" +
+         "• Только в игре: низкоуровневый крючок Windows срабатывает, только когда активно " +
+         "окно Dead by Daylight. В других программах клавиши остаются свободными — нет конфликтов.\n\n" +
+         "• Глобальная: клавиши регистрируются системно (RegisterHotKey) и работают в любом " +
+         "приложении, даже вне игры. Возможны конфликты, если та же комбинация занята другой программой.\n\n" +
+         "Совет: если клавиша «занята» другой программой — переключитесь на «Только в игре» " +
+         "или смените комбинацию."] =
+            "Registration — how the app catches your keys.\n\n" +
+            "• In game only: a Windows low-level hook fires only while the Dead by Daylight " +
+            "window is active. In other apps the keys stay free — no conflicts.\n\n" +
+            "• Global: keys are registered system-wide (RegisterHotKey) and work in any app, " +
+            "even outside the game. Conflicts are possible if another program uses the same combo.\n\n" +
+            "Tip: if a key is “taken” by another program — switch to “In game only” or change the combo.",
+        ["Способ — как снимается снимок таблицы.\n\n" +
+         "• Зажатие: в игре откройте таблицу счёта и удерживайте клавишу меню (по умолчанию Tab) " +
+         "заданное время (150–1500 мс) — снимок снимется сам, как только таблица отрисовалась. " +
+         "Отпустили раньше — ничего не снимется. Удобно, не нужно тянуться до отдельной клавиши.\n\n" +
+         "• Ручной: в игре откройте таблицу (Tab) и нажмите клавишу снимка — программа вырежет " +
+         "панели. Максимальный контроль над моментом снятия.\n\n" +
+         "В обоих способах клавиша «Показ» показывает запомненный снимок сверху экрана."] =
+            "Method — how the scoreboard snapshot is captured.\n\n" +
+            "• Hold: in game open the scoreboard and hold the menu key (Tab by default) for the " +
+            "set time (150–1500 ms) — the snapshot is taken by itself once the scoreboard has " +
+            "rendered. Release early — nothing is captured. Convenient, no separate key needed.\n\n" +
+            "• Manual: in game open the scoreboard (Tab) and press the snapshot key — the app cuts " +
+            "the panels. Full control over the capture moment.\n\n" +
+            "In both methods the “Show” key displays the stored snapshot atop the screen.",
     };
 }

@@ -222,6 +222,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private readonly ToolTip _tooltip = new();
     private readonly Button _btnPlay = new NeonButton();
     private readonly Button _btnSave = new NeonButton();
+    /// <summary>Кнопка «Отмена» (откатить несохранённые правки). Гасится, когда правок нет.
+    /// Заполняется в BuildProfileBar, поэтому не readonly.</summary>
+    private Button _btnCancel = new NeonButton();
     private readonly Button _btnUndo = new NeonButton();
     private readonly Button _btnRedo = new NeonButton();
     private readonly FocusWheel _sizeW = new();
@@ -261,6 +264,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         // иначе редактор сразу считает профиль изменённым и спрашивает при закрытии.
         _savedLayout = _settings.Layout.Clone();
         _dirty = false;
+        RefreshDirty(); // гасим «Сохранить» и «Отмена»: правок при открытии нет
     }
 
     private LayoutSettings L
@@ -346,6 +350,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var btnCancel = Make(Loc.T("Отмена"), (_, _) => RevertProfileChanges());
         _tooltip.SetToolTip(btnCancel, Loc.T("Отменить несохранённые изменения"));
         bar.Controls.Add(btnCancel, 5, 0);
+        _btnCancel = btnCancel;
 
         return bar;
     }
@@ -421,7 +426,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         var zonesBox = BuildZonesAndObjects();
         stack.Controls.Add(NeonCard(zonesBox));
         // Подсветка активного режима и панель ручных зон при первом открытии.
-        SetZoneMode(L.ZoneMode);
+        // НЕ через SetZoneMode: он сохраняет конфиг, добавляет заготовку зоны и ставит
+        // Touch()/_dirty — при открытии редактора «горит» кнопка Сохранить и конфиг
+        // переписывается, хотя пользователь ничего не менял. SyncZoneModeUi только
+        // синхронизирует кнопки/видимость блоков с текущим режимом.
+        SyncZoneModeUi();
 
         // Отображение (прозрачность, длительность показа и кнопка воспроизведения).
         stack.Controls.Add(Section(Loc.T("Отображение")));
@@ -4362,7 +4371,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnRedo.Enabled = _redoStack.Count > 0;
     }
 
-    /// <summary>Обновляет активность кнопки «Сохранить» и статус по dirty-флагу.</summary>
+    /// <summary>Обновляет активность кнопок «Сохранить» и «Отмена» по dirty-флагу.
+    /// При открытии редактора (правок нет) обе кнопки погашены.</summary>
     private void RefreshDirty()
     {
         if (_btnSave == null)
@@ -4370,6 +4380,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnSave.Enabled = _dirty;
         _btnSave.BackColor = _dirty ? Theme.Accent : Theme.InputBg;
         _btnSave.ForeColor = _dirty ? Color.White : Theme.Dim;
+        if (_btnCancel != null)
+        {
+            _btnCancel.Enabled = _dirty;
+            _btnCancel.BackColor = _dirty ? Theme.InputBg : Theme.Card;
+            _btnCancel.ForeColor = _dirty ? Theme.Text : Theme.Faint;
+        }
     }
 
     // ------------------------------------------------------------------ снимок
@@ -6657,7 +6673,6 @@ else if (mi is >= 0 and < 4)
         // «Базовый» не перезаписываем — при отмене просто возвращаем его состояние в памяти.
         if (!LayoutProfiles.IsBase(_settings.ActiveLayout))
             LayoutProfiles.Save(_settings.ActiveLayout, _savedLayout.Clone());
-        LayoutProfiles.EnsureBase(_savedLayout);
         _settings.Layout = _savedLayout.Clone();
         // Непрозрачность/время показа — часть профиля: восстанавливаем из сохранённого профиля.
         _settings.Opacity = _settings.Layout.Opacity;
