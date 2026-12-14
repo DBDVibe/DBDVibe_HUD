@@ -87,6 +87,8 @@ public partial class MainForm : Form
     private readonly System.Windows.Forms.Timer _splashTimer = new();
     private readonly Thread _showSignalThread;
     private readonly AppSettings _settings = AppSettings.Load();
+    /// <summary>Единый источник читаемых «активных биндов» для всех надписей интерфейса.</summary>
+    private readonly ActiveBinds _binds;
 
     // Стартовый сплэш: логотип быстро растворяется в прозрачность.
     private byte[]? _splashBgra;
@@ -146,6 +148,7 @@ public partial class MainForm : Form
     public MainForm(EventWaitHandle showSignal)
     {
         InitializeComponent();
+        _binds = new ActiveBinds(_settings);
         Font = Theme.Font;
         // Иконка окна: заголовок, панель задач, ALT+Tab, а также аудио-микшер Windows
         // (он берёт иконку через WM_SETICON, обычного Icon иногда не хватает).
@@ -189,7 +192,9 @@ public partial class MainForm : Form
         // (логотип, хоткеи, язык, поведение) живёт прямо здесь.
         BuildMainUi();
         InitSavedFlash();
-        ResizeToContent(); // подгоняем размер под контент ещё до первого показа
+        // Размер окна не подгоняем здесь: баннер-шапка привязывается к реальной ширине
+        // только после первого показа, и расчёт из конструктора фиксировал бы слишком
+        // маленькую высоту. Размер задаётся один раз в OnShown (см. _sizedOnce).
 
         // Хоткеи регистрируем ТОЛЬКО после того, как handle окна гарантированно стабилен:
         // обращение к Handle до полной инициализации (или смена Icon) пересоздаёт окно,
@@ -369,11 +374,14 @@ public partial class MainForm : Form
     {
         if (IsDisposed)
             return;
-        ResizeToContent();
+        // Высоту не считаем здесь: баннер-шапка привязывается к реальной ширине окна
+        // только после первого показа. Размер задаётся один раз в OnShown (см. _resizePending).
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
     }
+
+    private bool _sizedOnce;
 
     protected override void OnShown(EventArgs e)
     {
@@ -381,6 +389,17 @@ public partial class MainForm : Form
         // Окно уже скрыто в конструкторе при «запуске в трей» (без мерцания).
         // Этот обработчик срабатывает только когда окно показывают из трея —
         // прятать его повторно не нужно.
+        //
+        // Размер окна рассчитываем ровно ОДИН раз, при первом показе, когда
+        // баннер-шапка уже привязан к реальной ширине и вёрстка стабильна.
+        // Дальше окно не подгоняет высоту само — ни при перетаскивании, ни при
+        // переключении способа (лишний контент уходит в скролл), чтобы не дёргалось.
+        if (!_sizedOnce)
+        {
+            _sizedOnce = true;
+            RelayoutMain();
+            ResizeToContent();
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -420,12 +439,16 @@ public partial class MainForm : Form
                 CaptureKeyText(), ShowKeyText()));
     }
 
-    /// <summary>Пункты меню трея (пересобираются при смене языка).</summary>
+    /// <summary>Пункты меню трея (пересобираются при смене языка или клавиш).</summary>
     private void FillTrayMenu()
     {
         _trayMenu.Items.Clear();
-        _trayMenu.Items.Add(Loc.T("Захват Tab (F4)"), null, (_, _) => CaptureSnapshot());
-        _trayMenu.Items.Add(Loc.T("Показать панель (F2)"), null, (_, _) => ShowSnapshot());
+        _trayMenu.Items.Add(
+            _binds.IsAutoCapture
+                ? Loc.F("Захват меню ({0})", _binds.Menu)
+                : Loc.F("Захват ({0})", _binds.Capture),
+            null, (_, _) => CaptureSnapshot());
+        _trayMenu.Items.Add(Loc.F("Показать панель ({0})", _binds.Show), null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add(Loc.T("Скрыть панель"), null, (_, _) => _overlay.SetVisible(false));
         _trayMenu.Items.Add(Loc.T("Координатор…"), null, (_, _) => OpenLayoutEditor());
         _trayMenu.Items.Add(Loc.T("Открыть окно программы"), null, (_, _) => ShowFromTray());
@@ -450,12 +473,12 @@ public partial class MainForm : Form
         // Если её всё же зарегистрировать и она совпадёт с клавишей меню — будет двойной захват.
         if (includeCapture)
         {
-            AppendHotKeyResult(results, Loc.T("Фиксация (F4)"), _settings.HotkeyCapture,
+            AppendHotKeyResult(results, Loc.F("Фиксация ({0})", _binds.Capture), _settings.HotkeyCapture,
                 _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
         }
         // Клавиша «Показать» срабатывает даже при удержанном Shift (бег в игре) — регистрируем
         // все комбинации модификаторов, сопоставляя по virtual key.
-        AppendHotKeyResult(results, Loc.T("Показать (F2)"), _settings.HotkeyShow,
+        AppendHotKeyResult(results, Loc.F("Показать ({0})", _binds.Show), _settings.HotkeyShow,
             _hotKeys.TryRegisterIgnoringMods("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
             Notify(NotifyTitle(), string.Join("\n", results), ToolTipIcon.Warning);
@@ -498,13 +521,13 @@ public partial class MainForm : Form
     }
 
     /// <summary>Читаемая клавиша захвата (без пробела в начале) для подписей.</summary>
-    private string CaptureKeyText() => KeyText(_settings.HotkeyCapture).Trim();
+    private string CaptureKeyText() => _binds.Capture;
 
     /// <summary>Читаемая клавиша показа (без пробела в начале) для подписей.</summary>
-    private string ShowKeyText() => KeyText(_settings.HotkeyShow).Trim();
+    private string ShowKeyText() => _binds.Show;
 
     /// <summary>Читаемая клавиша меню (без пробела в начале) для подписей.</summary>
-    private string MenuKeyText() => KeyText(_settings.MenuKey).Trim();
+    private string MenuKeyText() => _binds.Menu;
 
     /// <summary>Заголовок уведомления (например «F4») — всегда название программы + сочетания.</summary>
     private string NotifyTitle() => "DBDVibe HUD";

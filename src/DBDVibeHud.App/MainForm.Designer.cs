@@ -10,9 +10,9 @@ partial class MainForm
     {
         components = new System.ComponentModel.Container();
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(724, 900);
-        MinimumSize = new Size(740, 560);
-        MaximumSize = new Size(764, 1600);
+        ClientSize = new Size(520, 700);
+        MinimumSize = new Size(480, 540);
+        MaximumSize = new Size(560, 1200);
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;

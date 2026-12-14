@@ -33,7 +33,7 @@ public static class Theme
     public const int RadiusCard = 16;
     public const int RadiusControl = 10;
     public const int RadiusSmall = 8;
-    public const int Gap = 10;
+    public const int Gap = 8;
 
     /// <summary>Единая шкала отступов: 4 / 8 / 12 / 16 / 24.
     /// Всё в интерфейсе (и главное окно, и редактор) использует только эти шаги.</summary>

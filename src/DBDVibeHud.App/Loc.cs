@@ -33,6 +33,11 @@ public static class Loc
         ["Искры"] = "Sparks",
         ["Дым"] = "Smoke",
 
+        ["Без инжектов: в игре откройте таблицу счёта и удерживайте {0} — снимок снимется сам. {1} покажет перки, предметы и имена сверху экрана."] =
+            "No injections: in game open the scoreboard and hold {0} — the snapshot is taken automatically. {1} shows perks, items and names atop the screen.",
+        ["Без инжектов: в игре откройте таблицу счёта (Tab) и нажмите {0} — программа вырежет перки, предметы и имена. {1} покажет их сверху экрана."] =
+            "No injections: in game open the scoreboard (Tab) and press {0} — the program cuts perks, items and names. {1} shows them atop the screen.",
+
         // --- настройки
         ["Настройки DBDVibe HUD"] = "DBDVibe HUD Settings",
         ["Захват"] = "Capture",
@@ -223,6 +228,9 @@ public static class Loc
         ["DBDVibe HUD"] = "DBDVibe HUD",
         ["Захват Tab (F4)"] = "Capture Tab (F4)",
         ["Показать панель (F2)"] = "Show overlay (F2)",
+        ["Захват меню ({0})"] = "Capture menu ({0})",
+        ["Захват ({0})"] = "Capture ({0})",
+        ["Показать панель ({0})"] = "Show overlay ({0})",
         ["Скрыть панель"] = "Hide overlay",
         ["Координатор…"] = "Coordinator…",
         ["Настройки"] = "Settings",
@@ -374,6 +382,8 @@ public static class Loc
             "Hotkey {0} ({1}) is taken by another app — open Settings and change it.",
         ["Фиксация (F4)"] = "Capture (F4)",
         ["Показать (F2)"] = "Show (F2)",
+        ["Фиксация ({0})"] = "Capture ({0})",
+        ["Показать ({0})"] = "Show ({0})",
         ["(пустая)"] = "(empty)",
 
         // --- стили обводки, наложение, анимации (динамические списки)
@@ -529,6 +539,9 @@ public static class Loc
         ["Очищать снимок после показа"] = "Clear the snapshot after showing",
         ["Уведомления Windows"] = "Windows notifications",
         ["Лимит показов"] = "Show limit",
+        ["Очищать после N показов (20 мин — самочистка)"] = "Clear after N shows (20 min — auto-clear)",
+        ["Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."] =
+            "How many shows before the snapshot clears. 0 — no limit. Also auto-clears 20 minutes after capture.",
         ["Нажмите клавишу…"] = "Press a key…",
         ["Язык интерфейса"] = "Interface language",
         ["Открыть координатор  →"] = "Open coordinator  →",

@@ -206,6 +206,51 @@ public sealed class UiButton : Control
     }
 }
 
+/// <summary>
+/// Компактная круглая кнопка «?» — показывает пояснение (тултип) по наведению.
+/// Занимает минимум места и не влияет на раскладку.
+/// </summary>
+public sealed class UiInfo : Control
+{
+    private bool _hover;
+
+    public UiInfo()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                 ControlStyles.Selectable, true);
+        TabStop = true;
+        Cursor = Cursors.Help;
+        Font = Theme.SmallBold;
+        Width = 22;
+        Height = 22;
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string? Info { get; set; }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Theme.ClearToParentBg(g, this);
+        var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+        using (var path = Theme.Round(rect, Math.Min(Width, Height) / 2f))
+        using (var brush = new SolidBrush(_hover ? Theme.Hover(Theme.InputBg) : Theme.InputBg))
+            g.FillPath(brush, path);
+        using (var ring = Theme.Ring(rect, Math.Min(Width, Height) / 2f))
+        using (var brush = new SolidBrush(Theme.LineHi))
+            g.FillPath(brush, ring);
+        TextRenderer.DrawText(g, "?", Theme.SmallBold,
+            Rectangle.Round(rect), Theme.Dim,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+}
+
 /// <summary>Переключатель в виде дорожки с бегунком. Весь ряд кликабелен, текст слева.</summary>
 public sealed class UiSwitch : Control
 {
@@ -840,7 +885,7 @@ public sealed class UiCard : Panel
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Theme.Card;
-        Padding = new Padding(18, 16, 18, 16);
+        Padding = new Padding(18, 12, 18, 12);
         Margin = new Padding(0);
         AutoSize = false;
         Radius = Theme.RadiusCard;
@@ -932,13 +977,13 @@ public sealed class UiCard : Panel
 }
 
 /// <summary>
-/// Секция: карточка, в правом/левом углу которой поверх лежит подпись-капс с акцентной полоской.
-/// Подпись не занимает отдельную строку и не «съедает» вертикальное место.
+/// Секция: карточка, поверх верхней границы которой «сидит» подпись-капс на отдельной
+/// плашке. Подпись не занимает отдельную строку и не «съедает» вертикальное место,
+/// но чётко выделяется: перекрывает верхнюю границу карточки, скрывая её под собой.
 /// </summary>
 public sealed class UiSection : Panel
 {
     private readonly Label _caption;
-    private int _captionW = 120;
 
     public UiSection(string caption)
     {
@@ -952,10 +997,10 @@ public sealed class UiSection : Panel
         {
             Text = caption.ToUpperInvariant(),
             AutoSize = false,
-            Height = 20,
-            ForeColor = Theme.Dim,
+            Height = 18,
+            ForeColor = Theme.Text,
             Font = Theme.Section,
-            BackColor = Theme.Card,
+            BackColor = Theme.Bg,
             TextAlign = ContentAlignment.MiddleLeft,
         };
         Controls.Add(_caption);
@@ -966,6 +1011,7 @@ public sealed class UiSection : Panel
         Card.Resize += (_, _) => Arrange();
         Card.SizeChanged += (_, _) => UpdateHeight();
         Resize += (_, _) => Arrange();
+        Controls.SetChildIndex(_caption, 0);
         Arrange();
     }
 
@@ -973,31 +1019,27 @@ public sealed class UiSection : Panel
 
     private void Arrange()
     {
-        // Подпись в левом верхнем углу карточки; полоска — слева от текста.
-        _captionW = Math.Max(80, TextRenderer.MeasureText(_caption.Text, _caption.Font).Width + 22);
-        int top = Math.Max(Theme.Sp1, (Theme.Sp4 - _caption.Height) / 2 + 2);
-        _caption.SetBounds(Theme.Sp4 + 4, top, _captionW, _caption.Height);
-        Card.SetBounds(0, 0, Width, Card.Height);
+        // Небольшой запас над карточкой, чтобы подпись могла «сидеть» на её верхней границе.
+        const int headroom = 9;
+        int cw = TextRenderer.MeasureText(_caption.Text, _caption.Font).Width + 20;
+        int top = Math.Max(0, headroom - _caption.Height / 2);
+        // Сдвиг за скруглённый угол карточки, чтобы плашка не наезжала на радиус.
+        _caption.SetBounds(Theme.Sp4 + 4, top, cw, _caption.Height);
+        Card.SetBounds(0, headroom, Width, Card.Height);
         UpdateHeight();
     }
 
     private void UpdateHeight()
     {
-        int h = Card.Height + 12; // 12 — запас, в который попадает свешивающаяся подпись
+        int h = (Card.Height + 9) + 4; // 9 — запас сверху под подпись, 4 — снизу
         if (Height != h)
             Height = h;
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
     {
-        using (var brush = new SolidBrush(Theme.Bg))
-            e.Graphics.FillRectangle(brush, ClientRectangle);
-
-        // Акцентная полоска слева от подписи секции.
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using var bar = Theme.Round(new RectangleF(Theme.Sp4 + 2, 8, 3, 9), 1.5f);
-        using var accent = new SolidBrush(Theme.Accent);
-        e.Graphics.FillPath(accent, bar);
+        using var brush = new SolidBrush(Theme.Bg);
+        e.Graphics.FillRectangle(brush, ClientRectangle);
     }
 }
 /// <summary>Строка «подпись слева — контрол справа» с точным выравниванием по центру.</summary>
@@ -1031,7 +1073,7 @@ public sealed class UiRow : Panel
 
         Controls.Add(_label);
         Controls.Add(control);
-        Height = Math.Max(40, control.Height);
+        Height = Math.Max(34, control.Height);
         if (gap > 0)
             Height += gap;
     }
@@ -1104,7 +1146,7 @@ public static class Ui
             Height = 1,
             Dock = DockStyle.Top,
             BackColor = Theme.Line,
-            Margin = new Padding(0, 4, 0, 12),
+            Margin = new Padding(0, 4, 0, 8),
         };
     }
 
@@ -1115,4 +1157,76 @@ public static class Ui
         BackColor = Theme.Card,
         Margin = new Padding(0),
     };
+}
+
+/// <summary>Мелкие компоновщики для строк карточки.</summary>
+public static class Fields
+{
+    /// <summary>
+    /// Ставит кнопку «?» сразу справа от переключателя (вплотную), возвращая составной
+    /// контрол одинаковой высоты с сегментом — для UiRow. Кнопка не влияет на ширину ряда.
+    /// </summary>
+    public static Control WithInfo(UiSegmented segmented, UiInfo info)
+    {
+        var host = new Control
+        {
+            Width = segmented.Width + info.Width + 6,
+            Height = segmented.Height,
+            BackColor = Theme.Card,
+        };
+        segmented.Location = new Point(0, 0);
+        info.Location = new Point(segmented.Width + 6, (segmented.Height - info.Height) / 2);
+        host.Controls.Add(segmented);
+        host.Controls.Add(info);
+        return host;
+    }
+
+    /// <summary>
+    /// Пара «подпись над полем» слева и справа в одной строке карточки. Оба поля всегда
+    /// видны и не меняют высоту ряда при переключении режима — только гаснут (Enabled).
+    /// </summary>
+    public static Control Pair(string label1, Control c1, string label2, Control c2, int gap = 12)
+    {
+        int fh = Math.Max(c1.Height, c2.Height);
+        var l1 = new Label
+        {
+            Text = label1,
+            AutoSize = false,
+            Width = c1.Width,
+            Height = 16,
+            Font = Theme.Small,
+            ForeColor = Theme.Faint,
+            TextAlign = ContentAlignment.MiddleLeft,
+            BackColor = Theme.Card,
+            Margin = new Padding(0),
+        };
+        var l2 = new Label
+        {
+            Text = label2,
+            AutoSize = false,
+            Width = c2.Width,
+            Height = 16,
+            Font = Theme.Small,
+            ForeColor = Theme.Faint,
+            TextAlign = ContentAlignment.MiddleLeft,
+            BackColor = Theme.Card,
+            Margin = new Padding(0),
+        };
+        var host = new Panel
+        {
+            BackColor = Theme.Card,
+            Height = 16 + fh,
+            Width = c1.Width + gap + c2.Width,
+            Margin = new Padding(0),
+        };
+        c1.Location = new Point(0, 16);
+        l1.Location = new Point(0, 0);
+        c2.Location = new Point(c1.Width + gap, 16);
+        l2.Location = new Point(c1.Width + gap, 0);
+        host.Controls.Add(l1);
+        host.Controls.Add(c1);
+        host.Controls.Add(l2);
+        host.Controls.Add(c2);
+        return host;
+    }
 }

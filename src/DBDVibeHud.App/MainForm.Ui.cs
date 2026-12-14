@@ -14,9 +14,10 @@ public partial class MainForm
 
     private UiSegmented _segMode = new();
     private UiSegmented _segKeys = new();
+    private readonly UiInfo _infoZones = new();
+    private readonly UiInfo _infoKeys = new();
     private UiSegmented _segLang = new();
     private UiSegmented _segZones = new();
-    private Label _zoneHint = new();
 
     private readonly UiSwitch _swStartMin = new();
     private readonly UiSwitch _swHideCapture = new();
@@ -29,13 +30,15 @@ public partial class MainForm
     private readonly UiStepper _stepperLimit = new();
 
     private UiRow? _rowCaptureKey;
-    private UiRow? _rowMenuKey;
     private UiRow? _rowDelay;
     private UiRow? _rowLimit;
 
-    private Label _keyModeHint = new();
     private Label _statusText = new();
     private Label _statusDot = new();
+    /// <summary>Описание текущего режима работы под логотипом (обновляется по биндам)</summary>
+    private Label _introText = new();
+    /// <summary>Зарезервированная высота описания (одинаковая для обоих способов захвата), чтобы переключение Зажатие/Ручной не меняло раскладку.</summary>
+    private int _introReservedH = 0;
 
     private readonly System.Windows.Forms.Timer _statusTimer = new() { Interval = 800 };
 
@@ -111,7 +114,8 @@ public partial class MainForm
         _statusTimer.Start();
         RefreshStatus();
         UpdateCaptureModeUi();
-        UpdateKeyModeHint();
+        if (_segKeys != null && _segKeys.Count == 2)
+            _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
     }
 
     /// <summary>Раскладывает секции сверху вниз с едиными отступами.</summary>
@@ -124,8 +128,8 @@ public partial class MainForm
         try
         {
             const int padX = 22;
-            const int padTop = 20;
-            const int padBottom = 18;
+            const int padTop = 12;
+            const int padBottom = 12;
 
             int width = Math.Max(280, _mainHost.Width - padX * 2);
             int y = padTop;
@@ -145,17 +149,11 @@ public partial class MainForm
             if (_mainScrollHost != null)
                 _mainScrollHost.AutoScrollMinSize = new Size(0, _mainHost.Height);
 
-            // Секции могли изменить высоту после первичной подгонки окна — подгоняем ещё раз.
-            if (IsHandleCreated && !_resizeQueued &&
-                Math.Abs(ClientSize.Height - (_mainHost.Height + 44)) > 4)
-            {
-                _resizeQueued = true;
-                BeginInvoke(new Action(() =>
-                {
-                    _resizeQueued = false;
-                    ResizeToContent();
-                }));
-            }
+            // НЕ подгоняем высоту окна под контент тут: это создаёт порочный круг
+            // (баннер меняет высоту от ширины → контент меняется → снова ресайз),
+            // из-за которого окно «дышит» и дёргается при перетаскивании.
+            // Размер окна задаётся один раз в ResizeToContent по запросу, а не при каждой
+            // перестройке; лишний контент уходит в скролл.
         }
         finally
         {
@@ -170,48 +168,92 @@ public partial class MainForm
         var header = new Panel { BackColor = Theme.Bg, Margin = new Padding(0, 0, 0, Theme.Sp4) };
 
         _wideLogo ??= LoadWideLogo();
-        double aspect = _wideLogo.Width > 0 ? (double)_wideLogo.Height / _wideLogo.Width : 0.43;
-        var logo = new PictureBox
+        // Логотип — самостоятельная широкая шапка на всю ширину окна. Рисуем вручную
+        // (не PictureBox): так широкий логотип не вжимается в высокий бокс и не «съезжает».
+        var banner = new Panel { BackColor = Theme.Bg, Margin = new Padding(0) };
+        Rectangle _siteRect = Rectangle.Empty;
+        void FitBanner()
         {
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Image = _wideLogo,
-            BackColor = Theme.Bg,
-            Margin = new Padding(0),
-        };
-        void FitLogo()
-        {
-            int w = Math.Max(120, logo.Width);
-            int h = Math.Min(180, (int)Math.Round(w * aspect));
-            if (logo.Height != h && w > 0)
-                logo.Height = Math.Max(80, h);
+            if (_wideLogo == null || _wideLogo.Width <= 0 || banner.Width <= 0)
+                return;
+            // Лого рисуется на всю ширину баннера, поэтому высота баннера — строго
+            // пропорциональная полной ширине (без сжатия по высоте, иначе картинка
+            // сузится и перестанет занимать всю ширину).
+            double aspect = (double)_wideLogo.Height / _wideLogo.Width;
+            int h = Math.Max(40, (int)Math.Round(banner.Width * aspect));
+            if (banner.Height != h)
+                banner.Height = h;
         }
-
-        var slogan = new Label
-        {
-            Text = Loc.T("Твоя игра. Твой экран. Твой вайб."),
-            AutoSize = false,
-            Height = 22,
-            ForeColor = Theme.Dim,
-            Font = Theme.Font,
-            BackColor = Theme.Bg,
-            TextAlign = ContentAlignment.MiddleCenter,
-        };
-        var site = new Label
-        {
-            Text = "dbdvibe.com",
-            AutoSize = false,
-            Height = 18,
-            ForeColor = Theme.Accent,
-            Font = Theme.SmallBold,
-            BackColor = Theme.Bg,
-            TextAlign = ContentAlignment.MiddleCenter,
-            Cursor = Cursors.Hand,
-        };
-        site.Click += (_, _) =>
+        void OpenSite()
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://dbdvibe.com") { UseShellExecute = true }); }
             catch { }
+        }
+        banner.SizeChanged += (_, _) => FitBanner();
+        banner.Paint += (_, e) =>
+        {
+            if (_wideLogo == null || banner.Width <= 0 || banner.Height <= 0)
+                return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+            double imgAspect = (double)_wideLogo.Height / _wideLogo.Width;
+            int imgW = Math.Max(40, banner.Width);
+            int imgH = (int)Math.Round(imgW * imgAspect);
+            // Во всю ширину, а лишнюю высоту (если баннер ниже пропорции) отрезаем из
+            // центра исходника, чтобы лого занимало ровно всю ширину без сужения.
+            var dest = new RectangleF(0, 1, imgW, Math.Max(1, banner.Height - 2));
+            var src = _wideLogo.Width > 0 && _wideLogo.Height > 0
+                ? new RectangleF(0, (float)(_wideLogo.Height - Math.Min(_wideLogo.Height, dest.Height * _wideLogo.Width / dest.Width)) / 2f,
+                    _wideLogo.Width, Math.Min(_wideLogo.Height, dest.Height * _wideLogo.Width / dest.Width))
+                : RectangleF.Empty;
+            g.DrawImage(_wideLogo, dest, src, GraphicsUnit.Pixel);
+
+            // Лозунг и сайт — поверх лого, по центру внизу баннера.
+            const int txtInset = 8;
+            var sloganText = Loc.T("Твоя игра. Твой экран. Твой вайб.");
+            int sloganY = banner.Height - 34;
+
+            TextRenderer.DrawText(g, sloganText, Theme.Small,
+                new Rectangle(0, sloganY, banner.Width, 15),
+                Theme.Alpha(Color.White, 235),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+
+            // Плашка сайта — заметная: высотой 22, с прозрачным запасом вокруг,
+            // чтобы её можно было поймать мышью, даже если клик чуть мимо текста.
+            var siteText = "dbdvibe.com";
+            const int pillH = 22;
+            const int pillPadX = 14;
+            var siteW = TextRenderer.MeasureText(siteText, Theme.SmallBold).Width + pillPadX * 2 + 12;
+            int siteX = (banner.Width - siteW) / 2;
+            int siteY = banner.Height - pillH - 3;
+            _siteRect = new Rectangle(siteX, siteY, siteW, pillH);
+            using (var bg = new SolidBrush(Theme.Alpha(Theme.Accent, 215)))
+            using (var path = Theme.Round(new RectangleF(_siteRect.X, _siteRect.Y, _siteRect.Width, _siteRect.Height), pillH / 2f))
+                g.FillPath(bg, path);
+            TextRenderer.DrawText(g, siteText, Theme.SmallBold,
+                _siteRect,
+                Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         };
+        banner.MouseClick += (_, e) =>
+        {
+            if (_siteRect.Contains(e.Location))
+                OpenSite();
+        };
+        banner.Cursor = Cursors.Hand;
+
+        _introText = new Label
+        {
+            AutoSize = false,
+            AutoEllipsis = false,
+            ForeColor = Theme.Dim,
+            Font = Theme.Small,
+            BackColor = Theme.Bg,
+            TextAlign = ContentAlignment.MiddleCenter,
+        };
+        UpdateIntroText();
 
         _segLang = new UiSegmented { Width = 118, Height = 32 };
         _segLang.SetItems("RU", "EN");
@@ -236,9 +278,8 @@ public partial class MainForm
         };
         var status = new Panel { Height = 32, BackColor = Theme.Bg };
 
-        header.Controls.Add(logo);
-        header.Controls.Add(slogan);
-        header.Controls.Add(site);
+        header.Controls.Add(banner);
+        header.Controls.Add(_introText);
         header.Controls.Add(status);
         status.Controls.Add(_statusDot);
         status.Controls.Add(_statusText);
@@ -247,11 +288,15 @@ public partial class MainForm
         void LayoutHeader()
         {
             int w = Math.Max(160, header.Width);
-            FitLogo();
-            logo.SetBounds(0, 0, w, logo.Height);
-            slogan.SetBounds(0, logo.Bottom + 6, w, slogan.Height);
-            site.SetBounds(0, slogan.Bottom + 2, w, site.Height);
-            int sy = site.Bottom + 4;
+            FitBanner();
+            banner.SetBounds(0, 0, w, banner.Height);
+            int iy = banner.Bottom + 4;
+            // Высота описания — фиксированная (резерв обоих вариантов), чтобы
+            // переключение способа захвата не меняло высоту шапки и окно не пересобиралось.
+            int introH = _introReservedH > 0 ? _introReservedH : Math.Max(Theme.Font.Height, Theme.Small.Height + 2);
+            _introText.Height = introH;
+            _introText.SetBounds(0, iy, w, introH);
+            int sy = _introText.Bottom + 4;
             status.SetBounds(0, sy, w, status.Height);
             header.Height = sy + status.Height;
 
@@ -263,13 +308,44 @@ public partial class MainForm
             _statusText.Location = new Point(18, Math.Max(0, (status.Height - _statusText.Height) / 2));
         }
 
-        logo.Resize += (_, _) => FitLogo();
-        logo.HandleCreated += (_, _) => FitLogo();
+        banner.Resize += (_, _) => FitBanner();
+        banner.HandleCreated += (_, _) => FitBanner();
         header.Resize += (_, _) => LayoutHeader();
         header.Layout += (_, _) => LayoutHeader();
         LayoutHeader();
 
         return header;
+    }
+
+    /// <summary>
+    /// Актуальное описание режима работы под логотипом. Все клавиши берутся из единого
+    /// источника активных биндов (_binds) — при смене клавиш/способа текст обновляется.
+    /// Высота пересчитывается в LayoutHeader по фактической ширине шапки.
+    /// </summary>
+    private void UpdateIntroText()
+    {
+        if (_introText == null || _introText.IsDisposed)
+            return;
+        string show = _binds.Show;
+        string auto = Loc.F("Без инжектов: в игре откройте таблицу счёта и удерживайте {0} — снимок снимется сам. {1} покажет перки, предметы и имена сверху экрана.",
+            _binds.Menu, show);
+        string manual = Loc.F("Без инжектов: в игре откройте таблицу счёта (Tab) и нажмите {0} — программа вырежет перки, предметы и имена. {1} покажет их сверху экрана.",
+            _binds.Capture, show);
+
+        int w = Math.Max(160, _mainRoot != null ? _mainRoot.Width - 16 : 200);
+        var sz = TextRenderer.MeasureText(_introText.Text, Theme.Small, new Size(w, 0), TextFormatFlags.WordBreak);
+        foreach (var t in (string[])[auto, manual])
+        {
+            var ts = TextRenderer.MeasureText(t, Theme.Small, new Size(w, 0), TextFormatFlags.WordBreak);
+            if (ts.Height > sz.Height)
+                sz = ts;
+        }
+        // Резервируем максимальную высоту обоих вариантов: так переключение способа не
+        // меняет высоту шапки и не перерисовывает всё окно.
+        _introReservedH = Math.Max(Theme.Font.Height, sz.Height + 2);
+
+        _introText.Text = _binds.IsAutoCapture ? auto : manual;
+        // Не вызываем RelayoutMain: высота уже зарезервирована и не меняется.
     }
 
     private void OnStatusTick(object? sender, EventArgs e) => RefreshStatus();
@@ -294,21 +370,50 @@ public partial class MainForm
     {
         var section = Ui.Section(Loc.T("Захват"), out var card);
 
-        _segMode = new UiSegmented { Width = 300 };
+        // Режим областей — отдельной группой вверху: способ разметки областей
+        // идёт раньше способа захвата и регистрации клавиш (по запросу пользователя).
+        _segZones = new UiSegmented { Width = 240, Height = 34 };
+        _segZones.SetItems(Loc.T("Панели"), Loc.T("Фигуры"));
+        _segZones.SetSelectedSilent(Math.Clamp(_settings.Layout.ZoneMode, 0, 1));
+        _segZones.SelectionChanged += (_, _) => SetZoneModeFromMain(_segZones.SelectedIndex);
+        _infoZones.Info = Loc.T("Область выживших автоматически делится на панели игроков.") +
+                          "\n\n" + Loc.T("Свои области задаются вручную — их рисуют в координаторе.");
+        _tt.SetToolTip(_infoZones, _infoZones.Info);
+        _tt.SetToolTip(_segZones, Loc.T("Способ разметки областей: панели или фигуры."));
+        card.Add(new UiRow(Loc.T("Режим"), Fields.WithInfo(_segZones, _infoZones), 120, gap: 2));
+
+        // Регистрация клавиш — сразу под «Режимом»: способ разметки областей и регистрация
+        // клавиш логически идут рядом.
+        _segKeys = new UiSegmented { Width = 240, Height = 34 };
+        _segKeys.SetItems(Loc.T("Только в игре"), Loc.T("Глобальная"));
+        _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
+        _segKeys.SelectionChanged += (_, _) => SetHotkeyMode(_segKeys.SelectedIndex == 1 ? "global" : "game");
+        _infoKeys.Info = Loc.T("Клавиши работают только когда активна игра (не конфликтуют с другими программами).") +
+                         "\n\n" + Loc.T("Клавиши работают в любой программе — возможны конфликты.");
+        _tt.SetToolTip(_infoKeys, _infoKeys.Info);
+        _tt.SetToolTip(_segKeys, Loc.T("Где работают хоткеи: только в игре или глобально."));
+        card.Add(new UiRow(Loc.T("Регистрация"), Fields.WithInfo(_segKeys, _infoKeys), 120, gap: 2));
+
+        // Способ захвата — последним в группе: Зажатие (автозахват по удержанию клавиши меню) / Ручной.
+        _segMode = new UiSegmented { Width = 260, Height = 34 };
         _segMode.SetItems(Loc.T("Зажатие"), Loc.T("Ручной"));
         _segMode.SetSelectedSilent(IsAutoCapture ? 0 : 1);
         _segMode.SelectionChanged += (_, _) => SetCaptureMode(_segMode.SelectedIndex == 0 ? "auto" : "manual");
 
-        _segMode.Click += (_, _) => SetCaptureMode(_segMode.SelectedIndex == 0 ? "auto" : "manual");
-
-
         _segMode.SetTip(0, Loc.T("Нажмите и удерживайте клавишу меню в игре — снимок снимет себя сам."));
         _segMode.SetTip(1, Loc.T("Снимок снимается только по вашей клавише захвата."));
-        card.Add(new UiRow(Loc.T("Способ"), _segMode, 150, gap: 4));
+        _tt.SetToolTip(_segMode, Loc.T("Как снимается снимок: авто по удержанию или по клавише."));
+        card.Add(new UiRow(Loc.T("Способ"), _segMode, 120, gap: 2));
 
         _hotkeyCapture.SetCombo(_settings.HotkeyCapture);
         _hotkeyShow.SetCombo(_settings.HotkeyShow);
         _hotkeyMenu.SetCombo(_settings.MenuKey);
+        _hotkeyCapture.Height = 30;
+        _hotkeyShow.Height = 30;
+        _hotkeyMenu.Height = 30;
+        _hotkeyCapture.Width = 160;
+        _hotkeyShow.Width = 160;
+        _hotkeyMenu.Width = 160;
 
         _hotkeyCapture.OnComboChanged -= OnCaptureComboChanged;
         _hotkeyShow.OnComboChanged -= OnShowComboChanged;
@@ -321,16 +426,21 @@ public partial class MainForm
         _tt.SetToolTip(_hotkeyShow, Loc.T("Хоткей показа: показать запомненный снимок сверху экрана."));
         _tt.SetToolTip(_hotkeyMenu, Loc.T("Клавиша меню в игре: при её удержании снимок снимается сам (по умолчанию Tab)."));
 
-        _rowCaptureKey = new UiRow(Loc.T("Клавиша снимка"), _hotkeyCapture, 150);
-        _rowMenuKey = new UiRow(Loc.T("Клавиша меню"), _hotkeyMenu, 150);
-        card.Add(_rowCaptureKey);
-        card.Add(_rowMenuKey);
+        _hotkeyCapture.Width = 150;
+        _hotkeyShow.Width = 150;
+        _hotkeyMenu.Width = 150;
+
+        // Два фиксированных ряда-пары. Ничего не скрывается: при «Зажатии» активны меню
+        // и задержка, при «Ручном» — снимок и показ. Ряд всегда один и тот же по составу,
+        // поэтому переключение Способа не меняет высоту карточки (ни перерендера, ни
+        // пустого резерва).
 
         _stepperDelay.Minimum = 150;
         _stepperDelay.Maximum = 1500;
         _stepperDelay.Increment = 50;
         _stepperDelay.Suffix = Loc.T("мс");
-        _stepperDelay.Width = 130;
+        _stepperDelay.Width = 150;
+        _stepperDelay.Height = 30;
         _stepperDelay.SetValueSilent(Math.Clamp(_settings.AutoCaptureDelayMs, 150, 1500));
         _stepperDelay.ValueChanged += (_, _) =>
         {
@@ -339,60 +449,24 @@ public partial class MainForm
             SaveAndApply();
         };
         _tt.SetToolTip(_stepperDelay, Loc.T("Сколько держать клавишу меню, чтобы снимок снялся (150–1500 мс)."));
-        _rowDelay = new UiRow(Loc.T("Задержка"), _stepperDelay, 150);
+
+        _rowCaptureKey = new UiRow(Loc.T(""), Fields.Pair(Loc.T("Клавиша снимка"), _hotkeyCapture,
+            Loc.T("Клавиша показа"), _hotkeyShow, 14), 120, stretch: false, gap: 2);
+
+        _rowDelay = new UiRow(Loc.T(""), Fields.Pair(Loc.T("Клавиша меню"), _hotkeyMenu,
+            Loc.T("Задержка"), _stepperDelay, 14), 120, stretch: false, gap: 6);
+
+        card.Add(_rowCaptureKey);
         card.Add(_rowDelay);
 
-        card.Add(new UiRow(Loc.T("Клавиша показа"), _hotkeyShow, 150, gap: 6));
-
         card.Add(Ui.Divider(), 14);
-
-        _segKeys = new UiSegmented { Width = 300 };
-        _segKeys.SetItems(Loc.T("Только в игре"), Loc.T("Глобальная"));
-        _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
-        _segKeys.SelectionChanged += (_, _) => SetHotkeyMode(_segKeys.SelectedIndex == 1 ? "global" : "game");
-        _segKeys.Click += (_, _) => SetHotkeyMode(_segKeys.SelectedIndex == 1 ? "global" : "game");
-        card.Add(new UiRow(Loc.T("Регистрация"), _segKeys, 150, gap: 2));
-
-        _keyModeHint = new Label
-        {
-            AutoSize = true,
-            ForeColor = Theme.Faint,
-            Font = Theme.Small,
-            BackColor = Theme.Card,
-            MaximumSize = new Size(596, 0),
-        };
-        card.Add(_keyModeHint, 8);
-        UpdateKeyModeHint();
-
-        // Режим областей — той же карточкой, одной строкой с остальными.
-        _segZones = new UiSegmented { Width = 300 };
-        _segZones.SetItems(Loc.T("Панели"), Loc.T("Фигуры"));
-        _segZones.SetSelectedSilent(Math.Clamp(_settings.Layout.ZoneMode, 0, 1));
-        _segZones.SelectionChanged += (_, _) => SetZoneModeFromMain(_segZones.SelectedIndex);
-        _segZones.Click += (_, _) => SetZoneModeFromMain(_segZones.SelectedIndex);
-        _segZones.SetTip(0, Loc.T("Область выживших автоматически режется на панели игроков."));
-        _segZones.SetTip(1, Loc.T("Свои области задаются вручную — их рисуют в координаторе."));
-        _tt.SetToolTip(_segZones, Loc.T("Способ разметки областей: панели или фигуры."));
-        card.Add(new UiRow(Loc.T("Режим"), _segZones, 150, gap: 4));
-
-        _zoneHint = new Label
-        {
-            AutoSize = true,
-            ForeColor = Theme.Faint,
-            Font = Theme.Small,
-            BackColor = Theme.Card,
-            MaximumSize = new Size(596, 0),
-            Margin = new Padding(0),
-        };
-        card.Add(_zoneHint, 10);
-        UpdateZoneHint();
 
         var open = new UiButton
         {
             Text = Loc.T("Открыть координатор  →"),
             Kind = UiKind.Primary,
             Dock = DockStyle.Top,
-            Height = 42,
+            Height = 36,
             Font = Theme.FontBold,
         };
         open.Click += (_, _) => OpenLayoutEditor();
@@ -403,23 +477,14 @@ public partial class MainForm
     }
 
     // ----- секция «Поведение» -----------------------------------------
-    /// <summary>Текст-пояснение под переключателем режима областей.</summary>
-    private void UpdateZoneHint()
-    {
-        if (_zoneHint == null || _zoneHint.IsDisposed)
-            return;
-        _zoneHint.Text = _settings.Layout.ZoneMode == 1
-            ? Loc.T("Фигуры: свои области рисуются вручную в координаторе.")
-            : Loc.T("Панели: область выживших автоматически делится на панели игроков.");
-    }
-
     /// <summary>Переключает режим областей с главного экрана и сохраняет выбор в профиле и конфиге.</summary>
     private void SetZoneModeFromMain(int mode)
     {
         mode = Math.Clamp(mode, 0, 1);
         if (_settings.Layout.ZoneMode == mode && _settings.ZoneModePreference == mode)
         {
-            UpdateZoneHint();
+            if (_segZones != null)
+                _segZones.SetSelectedSilent(mode);
             return;
         }
 
@@ -428,7 +493,6 @@ public partial class MainForm
         _settings.Save();
         if (_segZones != null)
             _segZones.SetSelectedSilent(mode);
-        UpdateZoneHint();
         ShowSavedFlash();
     }
 
@@ -500,6 +564,7 @@ public partial class MainForm
         _stepperLimit.Maximum = 50;
         _stepperLimit.Increment = 1;
         _stepperLimit.Width = 130;
+        _stepperLimit.Height = 30;
         _stepperLimit.SetValueSilent(Math.Clamp(_settings.ShowLimit, 0, 50));
         _stepperLimit.ValueChanged += (_, _) =>
         {
@@ -507,8 +572,8 @@ public partial class MainForm
             _settings.Save();
             ShowSavedFlash();
         };
-        _tt.SetToolTip(_stepperLimit, Loc.T("Сколько показов до очистки снимка. 0 — без ограничения."));
-        _rowLimit = new UiRow(Loc.T("Лимит показов"), _stepperLimit, 150);
+        _tt.SetToolTip(_stepperLimit, Loc.T("Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."));
+        _rowLimit = new UiRow(Loc.T("Очищать после N показов (20 мин — самочистка)"), _stepperLimit, 150);
         card.Add(_rowLimit);
 
         card.Add(Ui.Divider(), 12);
@@ -524,7 +589,7 @@ public partial class MainForm
     private static void StyleSwitch(UiSwitch sw, string text, bool value)
     {
         sw.Text = text;
-        sw.Height = 34;
+        sw.Height = 28;
         sw.SetCheckedSilent(value);
     }
 
@@ -532,22 +597,29 @@ public partial class MainForm
     {
         if (_rowLimit == null)
             return;
-        _stepperLimit.Enabled = _swClear.Checked;
-        _rowLimit.Enabled = _swClear.Checked;
-        _rowLimit.Label.ForeColor = _swClear.Checked ? Theme.Dim : Theme.Faint;
+        bool on = _swClear.Checked;
+        _stepperLimit.Enabled = on;
+        // Ряд «Лимит показов» показываем только когда очистка включена — иначе под
+        // переключателем болтается лишняя толстая строка с непонятной функцией.
+        if (_rowLimit.Visible != on)
+        {
+            _rowLimit.Visible = on;
+            RelayoutMain();
+        }
+        _rowLimit.Label.ForeColor = on ? Theme.Dim : Theme.Faint;
     }
 
     // ----- подвал -----------------------------------------------------
     private Control BuildFooter()
     {
-        var row = new Panel { Height = 44, BackColor = Theme.Bg, Margin = new Padding(0) };
+        var row = new Panel { Height = 40, BackColor = Theme.Bg, Margin = new Padding(0) };
 
         var reset = new UiButton
         {
             Text = Loc.T("Сбросить настройки"),
             Kind = UiKind.Danger,
             Width = 190,
-            Height = 42,
+            Height = 38,
         };
         reset.Click += (_, _) => ResetSettings();
         _tt.SetToolTip(reset, Loc.T("Вернуть все настройки и раскладку к значениям по умолчанию."));
@@ -557,7 +629,7 @@ public partial class MainForm
             Text = Loc.T("Свернуть в трей"),
             Kind = UiKind.Secondary,
             Width = 180,
-            Height = 42,
+            Height = 38,
             Font = Theme.FontBold,
         };
         close.Click += (_, _) => Hide();
@@ -583,7 +655,8 @@ public partial class MainForm
             if (_mainRoot == null)
                 return;
             int content = _mainRoot.Height + 44;
-            int maxH = (Screen.PrimaryScreen?.WorkingArea.Height ?? 1080) - 48;
+            // Вписываем окно в рабочую область экрана: на HD (768) и FullHD (1080) — целиком.
+            int maxH = (Screen.PrimaryScreen?.WorkingArea.Height ?? 1080) - 40;
             if (int.TryParse(Environment.GetEnvironmentVariable("DBDVIBEHUD_MAXH"), out int forcedH) && forcedH > 0)
                 maxH = forcedH;
             int target = Math.Clamp(content, 480, Math.Max(480, maxH));
@@ -651,7 +724,9 @@ public partial class MainForm
         RefreshStatus();
     }
 
-    /// <summary>Показывает поля, относящиеся к выбранному способу захвата.</summary>
+    /// <summary>Показывает поля, относящиеся к выбранному способу захвата.
+    /// Оба ряда-пары всегда видны; в «Зажатии» активны меню и задержка, в «Ручном» —
+    /// снимок и показ. Высота карточки не меняется — переключение без перерендера.</summary>
     private void UpdateCaptureModeUi()
     {
         bool auto = IsAutoCapture;
@@ -659,67 +734,46 @@ public partial class MainForm
         if (_segMode != null && _segMode.Count == 2)
             _segMode.SetSelectedSilent(auto ? 0 : 1);
 
-        if (_rowCaptureKey != null)
-            _rowCaptureKey.Visible = !auto;
-        if (_rowMenuKey != null)
-            _rowMenuKey.Visible = auto;
-        if (_rowDelay != null)
-            _rowDelay.Visible = auto;
+        _hotkeyCapture.Enabled = !auto;
+        _hotkeyShow.Enabled = true;
+        _hotkeyMenu.Enabled = auto;
+        _stepperDelay.Enabled = auto;
 
         RefreshStatus();
-        if (IsHandleCreated)
-            BeginInvoke(new Action(ResizeToContent));
+        UpdateIntroText();
+        // Раскладка не меняется — окно не пересобираем и размер не подгоняем.
     }
 
     private void SetHotkeyMode(string mode)
     {
         if (string.Equals(_settings.HotkeyMode, mode, StringComparison.OrdinalIgnoreCase))
         {
-            UpdateKeyModeHint();
+            if (_segKeys != null && _segKeys.Count == 2)
+                _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
             return;
         }
         _settings.HotkeyMode = mode;
         _settings.Save();
         ApplyHotkeyMode();
-        UpdateKeyModeHint();
-        ShowSavedFlash();
-    }
-
-    private void UpdateKeyModeHint()
-    {
-        if (_keyModeHint == null)
-            return;
-
         if (_segKeys != null && _segKeys.Count == 2)
             _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
-
-        string show = ShowKeyText();
-        string cap = CaptureKeyText();
-        _keyModeHint.Text = IsGameMode
-            ? Loc.F(
-                "Клавиши работают только в окне Dead by Daylight, в других программах {0} и {1} остаются свободными.",
-                show, cap)
-            : Loc.F(
-                "Клавиши работают в любой программе и могут конфликтовать с другими приложениями. Сейчас: {0} и {1}.",
-                show, cap);
+        ShowSavedFlash();
     }
-
-    private void RefreshKeyRegistrationTexts() => UpdateKeyModeHint();
 
     private void OnCaptureComboChanged(string combo)
     {
         _settings.HotkeyCapture = combo;
         SaveAndApply();
-        RefreshKeyRegistrationTexts();
         RefreshStatus();
+        UpdateIntroText();
     }
 
     private void OnShowComboChanged(string combo)
     {
         _settings.HotkeyShow = combo;
         SaveAndApply();
-        RefreshKeyRegistrationTexts();
         RefreshStatus();
+        UpdateIntroText();
     }
 
     private void OnMenuComboChanged(string combo)
@@ -727,6 +781,7 @@ public partial class MainForm
         _settings.MenuKey = combo;
         SaveAndApply();
         RefreshStatus();
+        UpdateIntroText();
     }
 
     private void OnLanguageSelected(string lang)
@@ -804,12 +859,17 @@ public partial class MainForm
         ResizeToContent();
     }
 
+    private bool _editorOpen;
+
     private void OpenLayoutEditor()
     {
-        ShowFromTray();
-        _hotKeys.UnregisterAll();
+        if (_editorOpen)
+            return;
+        _editorOpen = true;
         try
         {
+            ShowFromTray();
+            _hotKeys.UnregisterAll();
             using var form = new LayoutEditorForm(_settings, ApplySettings, PlayPreview);
             form.ShowDialog(this);
 
@@ -819,10 +879,10 @@ public partial class MainForm
                 _segZones.SetSelectedSilent(Math.Clamp(_settings.Layout.ZoneMode, 0, 1) == _segZones.SelectedIndex
                     ? _segZones.SelectedIndex
                     : Math.Clamp(_settings.Layout.ZoneMode, 0, 1));
-            UpdateZoneHint();
         }
         finally
         {
+            _editorOpen = false;
             ApplyHotkeyMode();
             RefreshStatus();
         }
