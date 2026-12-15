@@ -1,0 +1,7 @@
+# Настройка статистики языков GitHub (Linguist): в панели Languages
+# показываем только C#; JSON, XML, Markdown остаются в репозитории,
+# но в подсчёт языков не входят.
+*.json linguist-detectable=false
+*.csproj linguist-detectable=false
+*.slnx linguist-detectable=false
+*.md linguist-detectable=false

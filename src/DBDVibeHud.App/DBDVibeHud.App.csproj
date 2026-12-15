@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationColorMode>Dark</ApplicationColorMode>
+    <AssemblyName>DBDVibeHud</AssemblyName>
+    <RootNamespace>DBDVibeHud.App</RootNamespace>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DBDVibeHud.Core\DBDVibeHud.Core.csproj" />
+    <ProjectReference Include="..\DBDVibeHud.Overlay\DBDVibeHud.Overlay.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\logo.png" />
+    <EmbeddedResource Include="Resources\logo_wide.png" />
+    <EmbeddedResource Include="Resources\base_slot.png" />
+    <EmbeddedResource Include="Resources\startup.mp3" />
+    <EmbeddedResource Include="Resources\app.ico" />
+    <EmbeddedResource Include="Resources\base_layout.json" />
+    <EmbeddedResource Include="Resources\Emoji\*.png" LogicalName="emoji.%(Filename).png" />
+  </ItemGroup>
+
+</Project>
