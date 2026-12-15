@@ -4276,6 +4276,21 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// </summary>
     private void Touch()
     {
+        // ВРЕМЕННАЯ ДИАГНОСТИКА (пользователь: «Отмена активируется без изменений»):
+        // логируем каждый вызов Touch() со стеком, чтобы найти ложный dirty.
+        try
+        {
+            var st = new System.Diagnostics.StackTrace(1, true);
+            var fr = st.GetFrame(0);
+            var called = fr != null ? $"{System.IO.Path.GetFileName(fr.GetFileName())}:{fr.GetFileLineNumber()}" : "?";
+            System.IO.File.AppendAllText(
+                System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dbdvibe_touch.log"),
+                $"{DateTime.Now:HH:mm:ss.fff} Touch from {called}\n");
+        }
+        catch (Exception)
+        {
+            // лог не критичен
+        }
         _dirty = true;
         RefreshDirty();
         // Любое изменение раскладки делает ранее вырезанные кропы ручных зон неактуальными

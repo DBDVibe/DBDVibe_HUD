@@ -302,10 +302,13 @@ public partial class MainForm
         };
         _statusText = new Label
         {
-            AutoSize = true,
+            AutoSize = false,
+            AutoEllipsis = true,
             ForeColor = Theme.Dim,
             Font = Theme.Small,
             BackColor = Theme.Bg,
+            TextAlign = ContentAlignment.MiddleLeft,
+            UseMnemonic = false,
         };
         var status = new Panel { Height = 32, BackColor = Theme.Bg };
 
@@ -335,10 +338,9 @@ public partial class MainForm
 
             int right = Math.Max(0, status.Width - _segLang.Width);
             _segLang.SetBounds(right, (status.Height - _segLang.Height) / 2, _segLang.Width, _segLang.Height);
-            int textW = Math.Max(0, right - Theme.Sp4);
-            _statusText.MaximumSize = new Size(textW, 0);
+            int textW = Math.Max(0, right - Theme.Sp4 - 18);
+            _statusText.SetBounds(18, 0, textW, status.Height);
             _statusDot.Location = new Point(1, Math.Max(0, (status.Height - _statusDot.Height) / 2));
-            _statusText.Location = new Point(18, Math.Max(0, (status.Height - _statusText.Height) / 2));
         }
 
         banner.Resize += (_, _) => FitBanner();
@@ -620,7 +622,9 @@ public partial class MainForm
             ShowSavedFlash();
         };
         _tt.SetToolTip(_stepperLimit, Loc.T("Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."));
-        _rowLimit = new UiRow(Loc.T("Очищать после N показов (20 мин — самочистка)"), _stepperLimit, 150);
+        // Короткий заголовок ряда, чтобы не переносился и не вылазил в карточке.
+        // Пояснение про самочистку — в тултипе выше.
+        _rowLimit = new UiRow(Loc.T("Очищать после N показов"), _stepperLimit, 150);
         card.Add(_rowLimit);
 
         card.Add(Ui.Divider(), 12);
