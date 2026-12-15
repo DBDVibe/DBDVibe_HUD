@@ -783,19 +783,35 @@ public partial class MainForm
         RefreshStatus();
     }
 
-    /// <summary>Показывает поля, относящиеся к выбранному способу захвата.
-    /// Оба ряда-пары всегда видны; в «Зажатии» активны меню и задержка, в «Ручном» —
-    /// снимок и показ. Высота карточки не меняется — переключение без перерендера.</summary>
+    /// <summary>Подсвечивает поля клавиш по текущей комбинации «Способ × Регистрация»:
+    /// активны ровно те бинды, которые реально работают (см. таблицу в ApplyHotkeyMode).
+    /// Оба ряда всегда видны — переключение не меняет высоту карточки (без перерендера).</summary>
     private void UpdateCaptureModeUi()
     {
         bool auto = IsAutoCapture;
+        bool global = string.Equals(_settings.HotkeyMode, "global", StringComparison.OrdinalIgnoreCase);
 
         if (_segMode != null && _segMode.Count == 2)
             _segMode.SetSelectedSilent(auto ? 0 : 1);
 
-        _hotkeyCapture.Enabled = !auto;
-        _hotkeyShow.Enabled = true;
-        _hotkeyMenu.Enabled = auto;
+        // Какие клавиши задействованы:
+        //  • Клавиша снимка — только в «Ручном» (в «Зажатии» снимок делает удержание меню).
+        //  • Клавиша показа — всегда (в любом способе и при любой регистрации).
+        //  • Клавиша меню — только в «Зажатии» И только при регистрации «Только в игре»:
+        //    удержание одиночной клавиши (Tab) глобально перехватывать нельзя — RegisterHotKey
+        //    её не берёт, а крючок без фильтра отнимал бы Tab у всех программ. При «Глобальной»
+        //    поле меню гаснет (зажатие работает только в игре).
+        bool captureActive = !auto;
+        bool showActive = true;
+        bool menuActive = auto && !global;
+
+        _hotkeyCapture.Active = captureActive;
+        _hotkeyShow.Active = showActive;
+        _hotkeyMenu.Active = menuActive;
+
+        _hotkeyCapture.Enabled = captureActive;
+        _hotkeyShow.Enabled = showActive;
+        _hotkeyMenu.Enabled = menuActive;
         _stepperDelay.Enabled = auto;
 
         RefreshStatus();
@@ -814,6 +830,7 @@ public partial class MainForm
         _settings.HotkeyMode = mode;
         _settings.Save();
         ApplyHotkeyMode();
+        UpdateCaptureModeUi();
         if (_segKeys != null && _segKeys.Count == 2)
             _segKeys.SetSelectedSilent(IsGameMode ? 0 : 1);
         ShowSavedFlash();

@@ -15,6 +15,10 @@ public sealed class HotkeyBox : Control
     private bool _hoverClear;
     private string _combo = "";
 
+    /// <summary>Актуальна ли клавиша в текущей комбинации «Регистрация × Способ».
+    /// Неактуальные поля затемняются (текст и рамка тусклые) и не реагируют на клик.</summary>
+    private bool _active = true;
+
     private const int ClearW = 34;
 
     public HotkeyBox()
@@ -29,6 +33,23 @@ public sealed class HotkeyBox : Control
         Height = 40;
 
         LostFocus += (_, _) => { if (_capturing) StopCapture(false); };
+    }
+
+    /// <summary>Показывает актуальность клавиши: true — работает в текущей комбинации,
+    /// false — не задействована (затемнена, клик игнорируется).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active == value)
+                return;
+            _active = value;
+            if (!_active && _capturing)
+                StopCapture(false);
+            Invalidate();
+        }
     }
 
     /// <summary>Комбинация в формате HotKeyManager: «f4», «ctrl+shift+f2».</summary>
@@ -80,8 +101,8 @@ public sealed class HotkeyBox : Control
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        bool h = !_capturing && _combo.Length > 0 && ClearRect.Contains(e.Location);
-        bool any = ClientRectangle.Contains(e.Location);
+        bool h = _active && !_capturing && _combo.Length > 0 && ClearRect.Contains(e.Location);
+        bool any = _active && ClientRectangle.Contains(e.Location);
         if (h != _hoverClear || any != _hover)
         {
             _hoverClear = h;
@@ -104,7 +125,7 @@ public sealed class HotkeyBox : Control
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        if (e.Button != MouseButtons.Left)
+        if (e.Button != MouseButtons.Left || !_active)
         {
             base.OnMouseUp(e);
             return;
@@ -178,9 +199,15 @@ public sealed class HotkeyBox : Control
 
         var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
         Color border = _capturing ? Theme.Accent : _hover ? Theme.LineHi : Theme.Line;
+        // Неактуальная клавиша — приглушённая рамка и заливка, текст тусклый.
+        if (!_active)
+        {
+            border = Theme.Line;
+        }
 
         using (var path = Theme.Round(rect, Theme.RadiusControl))
-        using (var brush = new SolidBrush(_capturing ? Theme.Alpha(Theme.Accent, 22) : Theme.InputBg))
+        using (var brush = new SolidBrush(_capturing ? Theme.Alpha(Theme.Accent, 22)
+            : _active ? Theme.InputBg : Theme.Alpha(Theme.InputBg, 70)))
             g.FillPath(brush, path);
         using (var ring = Theme.Ring(rect, Theme.RadiusControl))
         using (var brush = new SolidBrush(border))
@@ -188,6 +215,9 @@ public sealed class HotkeyBox : Control
 
         bool hasCombo = !string.IsNullOrWhiteSpace(_combo);
         var textRect = new Rectangle(14, 0, Math.Max(0, Width - (hasCombo && !_capturing ? ClearW + 16 : 20)), Height);
+        // Текст и крестик у неактуальной клавиши — заметно тусклее.
+        Color textColor = !_active ? Theme.Faint : Theme.Text;
+        Color crossColor = !_active ? Theme.Alpha(Theme.Faint, 120) : Theme.Faint;
 
         if (_capturing)
         {
@@ -201,19 +231,19 @@ public sealed class HotkeyBox : Control
 
         if (hasCombo)
         {
-            TextRenderer.DrawText(g, Pretty(_combo), Theme.FontBold, textRect, Theme.Text,
+            TextRenderer.DrawText(g, Pretty(_combo), Theme.FontBold, textRect, textColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
                 TextFormatFlags.EndEllipsis);
-            DrawCross(g, ClearRect, _hoverClear);
+            DrawCross(g, ClearRect, _hoverClear, crossColor);
         }
         else
         {
-            TextRenderer.DrawText(g, Loc.T("не задано — нажмите"), Theme.Font, textRect, Theme.Faint,
+            TextRenderer.DrawText(g, Loc.T("не задано — нажмите"), Theme.Font, textRect, textColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
 
-    private static void DrawCross(Graphics g, Rectangle area, bool hot)
+    private static void DrawCross(Graphics g, Rectangle area, bool hot, Color color)
     {
         if (hot)
         {
@@ -225,7 +255,7 @@ public sealed class HotkeyBox : Control
         int cx = area.X + area.Width / 2;
         int cy = area.Y + area.Height / 2;
         int s = 5;
-        using var pen = new Pen(hot ? Theme.Danger : Theme.Faint, 1.6f)
+        using var pen = new Pen(hot ? Theme.Danger : color, 1.6f)
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round,

@@ -558,12 +558,19 @@ public partial class MainForm : Form
         {
             try
             {
-                // «Глобальная» — крючок без фильтра по процессу: удержание клавиши меню должно
-                // работать в любой программе. «Только в игре» — фильтр по процессу DBD
-                // (проверено тестом: с фильтром вне игры крючок не получает ни одного события).
+                // Фильтр по процессу для крючка:
+                //  • «Только в игре» — фильтр по DBD (клавиши не трогают другие программы).
+                //  • «Глобальная» при РУЧНОМ способе — крючок без фильтра (показ снимка
+                //    в любой программе; но клавиша захвата в глобальном регистрируется
+                //    через RegisterHotKey, см. ниже).
+                //  • «Глобальная» при ЗАЖАТИИ — удержание одиночной клавиши (Tab) глобально
+                //    перехватывать нельзя: RegisterHotKey её не берёт, а крючок без фильтра
+                //    отнимал бы Tab у всех программ. Поэтому даже в «Глобальной» зажатие
+                //    остаётся только в игре (фильтр по DBD), а поле «Клавиша меню» в UI гаснет.
+                bool filterByGame = !global || IsAutoCapture;
                 _llHook = new LowLevelKeyboardHook
                 {
-                    GetAllowedProcesses = () => global ? Array.Empty<string>() : GameProcessNames(),
+                    GetAllowedProcesses = () => filterByGame ? GameProcessNames() : Array.Empty<string>(),
                 };
                 _llHook.KeyPressed += OnLowLevelKeyPressed;
                 _llHook.KeyReleased += OnLowLevelKeyReleased;
@@ -624,7 +631,10 @@ public partial class MainForm : Form
                 {
                     BeginAutoCapture();
                 }
-                // В global захват/показ приходят из RegisterHotKey — крючок их не дублирует.
+                // Удержание меню в «Зажатии» НЕ может быть глобальным (Tab нельзя через
+                // RegisterHotKey, а крючок без фильтра отнял бы её у всех программ) — крючок
+                // в этом режиме всегда фильтруется по игре. Показ же при «Глобальной»
+                // регистрируется глобально, и крючок не должен звать его второй раз:
                 if (global)
                     return;
             }
@@ -634,6 +644,8 @@ public partial class MainForm : Form
                 return;
             }
 
+            // Показ: при «Только в игре» его ловит крючок; при «Глобальной» — глобальный
+            // RegisterHotKey (в WndProc). Ветка ниже срабатывает только в game-режиме.
             if (!global && vkCode == showVk)
                 BeginInvoke(ShowSnapshot);
         }
