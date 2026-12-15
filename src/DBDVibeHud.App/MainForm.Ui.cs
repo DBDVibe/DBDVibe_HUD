@@ -701,7 +701,10 @@ public partial class MainForm
         {
             if (_mainRoot == null)
                 return;
-            int content = _mainRoot.Height + 4;
+            // Контент + запас: границы окна и (если добавится) вертикальный скроллбар съедают
+            // несколько пикселей от ClientSize. Без запаса контент оказывался на 1–4 px выше окна
+            // и WinForms показывал ненужный скроллбар (probe: _mainRoot.Height=938, ClientSize=935).
+            int content = _mainRoot.Height + 4 + 24;
             // Вписываем окно в рабочую область экрана: на HD (768) и FullHD (1080) — целиком.
             int maxH = (Screen.PrimaryScreen?.WorkingArea.Height ?? 1080) - 40;
             if (int.TryParse(Environment.GetEnvironmentVariable("DBDVIBEHUD_MAXH"), out int forcedH) && forcedH > 0)
