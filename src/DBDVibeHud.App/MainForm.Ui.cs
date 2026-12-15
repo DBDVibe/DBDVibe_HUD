@@ -32,7 +32,7 @@ public partial class MainForm
 
     private UiRow? _rowCaptureKey;
     private UiRow? _rowDelay;
-    private UiRow? _rowLimit;
+    private Panel? _rowLimit;
 
     private Label _statusText = new();
     private Label _statusDot = new();
@@ -622,9 +622,31 @@ public partial class MainForm
             ShowSavedFlash();
         };
         _tt.SetToolTip(_stepperLimit, Loc.T("Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."));
-        // Короткий заголовок ряда, чтобы не переносился и не вылазил в карточке.
-        // Пояснение про самочистку — в тултипе выше.
-        _rowLimit = new UiRow(Loc.T("Очищать после N показов"), _stepperLimit, 150);
+        // Ряд в одну строку: заголовок слева, числовое поле у правой границы карточки —
+        // там же, где правые края переключателей (UiSwitch рисует тумблер c отступом 5).
+        // Пояснение про 0/20 минут — в тултипе выше (как у остальных элементов).
+        _rowLimit = new Panel { BackColor = Theme.Card, Height = 34, Margin = new Padding(0, 0, 0, Theme.Gap) };
+        var limitLabel = new Label
+        {
+            Text = Loc.T("Очищать после показов"),
+            AutoSize = false,
+            Height = 34,
+            ForeColor = Theme.Dim,
+            Font = Theme.Font,
+            BackColor = Theme.Card,
+            TextAlign = ContentAlignment.MiddleLeft,
+            UseMnemonic = false,
+        };
+        const int limitFieldW = 130;
+        _stepperLimit.Width = limitFieldW;
+        _rowLimit.Controls.Add(limitLabel);
+        _rowLimit.Controls.Add(_stepperLimit);
+        _rowLimit.Resize += (_, _) =>
+        {
+            limitLabel.SetBounds(0, 0, Math.Max(0, _rowLimit.Width - limitFieldW - 8), 34);
+            _stepperLimit.SetBounds(Math.Max(0, _rowLimit.Width - limitFieldW - 5), (34 - _stepperLimit.Height) / 2, limitFieldW, _stepperLimit.Height);
+        };
+        _rowLimit.Resize += (_, _) => _rowLimit.PerformLayout();
         card.Add(_rowLimit);
 
         card.Add(Ui.Divider(), 12);
@@ -657,7 +679,6 @@ public partial class MainForm
             _rowLimit.Visible = on;
             RelayoutMain();
         }
-        _rowLimit.Label.ForeColor = on ? Theme.Dim : Theme.Faint;
     }
 
     // ----- подвал -----------------------------------------------------

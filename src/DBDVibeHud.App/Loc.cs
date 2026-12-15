@@ -540,6 +540,7 @@ public static class Loc
         ["Уведомления Windows"] = "Windows notifications",
         ["Лимит показов"] = "Show limit",
         ["Очищать после N показов (20 мин — самочистка)"] = "Clear after N shows (20 min — auto-clear)",
+        ["Очищать после показов"] = "Clear after shows",
         ["Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."] =
             "How many shows before the snapshot clears. 0 — no limit. Also auto-clears 20 minutes after capture.",
         ["Нажмите клавишу…"] = "Press a key…",
