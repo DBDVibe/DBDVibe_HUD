@@ -616,7 +616,10 @@ public partial class MainForm : Form
             // чтобы модификаторы не были зажаты (Alt+Tab не должен считаться открытием меню).
             if (IsAutoCapture)
             {
-                var menu = HotKeyManager.Parse(_settings.MenuKey);
+                // ParseRaw (а не Parse): клавиша меню в «Зажатии» обычно Tab, а Parse
+                // намеренно возвращает null для «unsafe» клавиш (нельзя глобальной
+                // регистрацией занимать у игры) — это ломало авто-захват.
+                var menu = HotKeyManager.ParseRaw(_settings.MenuKey);
                 if (menu is { } m && vkCode == m.Vk && LowLevelKeyboardHook.ModifiersMatch(m.Mods))
                 {
                     BeginAutoCapture();
@@ -647,7 +650,7 @@ public partial class MainForm : Form
         {
             if (!IsAutoCapture)
                 return;
-            uint menuVk = HotKeyManager.Parse(_settings.MenuKey)?.Vk ?? 0;
+            uint menuVk = HotKeyManager.ParseRaw(_settings.MenuKey)?.Vk ?? 0;
             if (menuVk != 0 && vkCode == menuVk)
             {
                 _menuHeld = false;

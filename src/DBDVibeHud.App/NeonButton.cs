@@ -21,6 +21,8 @@ public sealed class NeonButton : Button
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        // NeonButton наследует системный Button: Click генерирует сам Button по StandardClick,
+        // ручного OnClick здесь нет — отключать StandardClick нельзя (клик пропадёт совсем).
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
         UseVisualStyleBackColor = false;

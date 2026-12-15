@@ -60,6 +60,35 @@ public sealed class HotKeyManager : IDisposable
         return (mods, vk);
     }
 
+    /// <summary>Разбор комбинации БЕЗ блокировки "unsafe" клавиш: tab/esc/пробел/enter.
+    /// Нужен для сравнения vk в низкоуровневом крючке (клавиша меню в «Зажатии» — Tab),
+    /// где RegisterHotKey не участвует и клавиша ничего не перехватывает у игры.
+    /// </summary>
+    public static (uint Mods, uint Vk)? ParseRaw(string combo)
+    {
+        if (string.IsNullOrWhiteSpace(combo))
+            return null;
+        string[] parts = combo.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        uint mods = 0;
+        string key = "";
+        foreach (string p in parts)
+        {
+            switch (p.ToLowerInvariant())
+            {
+                case "ctrl": case "control": mods |= MOD_CONTROL; break;
+                case "alt": mods |= MOD_ALT; break;
+                case "shift": mods |= MOD_SHIFT; break;
+                default: key = p; break;
+            }
+        }
+        if (key.Length == 0)
+            return null;
+        uint vk = KeyNameToVk(key);
+        if (vk == 0)
+            return null;
+        return (mods, vk);
+    }
+
     /// <summary>Клавиши, которые нельзя перехватывать глобально без модификаторов:
     /// Tab (меню), Esc, пробел, Enter и системные — иначе «всей системы» ломает игру/ОС.</summary>
     private static bool IsUnsafeBareKey(uint vk) =>

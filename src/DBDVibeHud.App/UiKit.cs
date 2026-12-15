@@ -23,6 +23,11 @@ public sealed class UiButton : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                  ControlStyles.Selectable, true);
+        // StandardClick ВКЛЮЧЁН по умолчанию: система сама вызывала бы OnClick при WM_LBUTTONUP,
+        // и вместе с ручным OnClick в OnMouseUp кнопка давала ДВА события Click на один физический
+        // клик (второй «застревает» и срабатывал после закрытия модального ShowDialog — двойное
+        // открытие координатора/двойной сброс). Отключаем системный клик — остаётся только наш.
+        SetStyle(ControlStyles.StandardClick, false);
         TabStop = true;
         Cursor = Cursors.Hand;
         Font = Theme.Font;
@@ -284,6 +289,8 @@ public sealed class UiSwitch : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                  ControlStyles.Selectable, true);
+        // Переключение делаем сами в OnMouseUp (системный Click не нужен).
+        SetStyle(ControlStyles.StandardClick, false);
         TabStop = true;
         Cursor = Cursors.Hand;
         Font = Theme.Font;
@@ -429,6 +436,9 @@ public sealed class UiSegmented : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                  ControlStyles.Selectable, true);
+        // Клик обрабатываем сами в OnMouseUp; системный StandardClick не нужен (событие Click
+        // никто не подписывает, но оно дублировало бы выбор при стандартной генерации).
+        SetStyle(ControlStyles.StandardClick, false);
         TabStop = true;
         Cursor = Cursors.Hand;
         Font = Theme.Font;
@@ -602,6 +612,8 @@ public sealed class UiStepper : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                  ControlStyles.Selectable, true);
+        // Значение меняем сами в OnMouseUp (системный Click не нужен, чтобы не задваивать).
+        SetStyle(ControlStyles.StandardClick, false);
         TabStop = true;
         Cursor = Cursors.Hand;
         Font = Theme.Font;
@@ -757,6 +769,8 @@ public sealed class UiSlider : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                  ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                  ControlStyles.Selectable, true);
+        // Значение меняем сами в OnMouseDown/OnMouseMove (системный Click не нужен).
+        SetStyle(ControlStyles.StandardClick, false);
         TabStop = true;
         Cursor = Cursors.Hand;
         Height = 28;
