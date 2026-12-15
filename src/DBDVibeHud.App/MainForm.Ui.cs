@@ -17,6 +17,7 @@ public partial class MainForm
     private readonly UiInfo _infoZones = new();
     private readonly UiInfo _infoKeys = new();
     private readonly UiInfo _infoMode = new();
+    private readonly UiInfo _infoLimit = new();
     private UiSegmented _segLang = new();
     private UiSegmented _segZones = new();
 
@@ -622,15 +623,20 @@ public partial class MainForm
             ShowSavedFlash();
         };
         _tt.SetToolTip(_stepperLimit, Loc.T("Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."));
-        // Ряд в одну строку: заголовок слева, числовое поле у правой границы карточки —
-        // там же, где правые края переключателей (UiSwitch рисует тумблер c отступом 5).
-        // Пояснение про 0/20 минут — в тултипе выше (как у остальных элементов).
-        _rowLimit = new Panel { BackColor = Theme.Card, Height = 34, Margin = new Padding(0, 0, 0, Theme.Gap) };
+        _infoLimit.Info = Loc.T("Очистка снимка после показа.\n\n" +
+                          "• 0 — без лимита: снимок можно показывать сколько угодно раз.\n" +
+                          "• N — снимок очистится после N показов.\n" +
+                          "Дополнительно снимок автоматически очищается через 20 минут после захвата.");
+        _tt.SetToolTip(_infoLimit, _infoLimit.Info);
+        // Ряд в одну строку (высота как у переключателей): заголовок + кнопка «?» слева,
+        // числовое поле у правой границы карточки (там же, где правые края тумблеров).
+        // Подробности про 0/20 минут — во всплывающей подсказке по «?».
+        _rowLimit = new Panel { BackColor = Theme.Card, Height = 28, Margin = new Padding(0, 0, 0, Theme.Gap) };
         var limitLabel = new Label
         {
             Text = Loc.T("Очищать после показов"),
             AutoSize = false,
-            Height = 34,
+            Height = 28,
             ForeColor = Theme.Dim,
             Font = Theme.Font,
             BackColor = Theme.Card,
@@ -640,11 +646,14 @@ public partial class MainForm
         const int limitFieldW = 130;
         _stepperLimit.Width = limitFieldW;
         _rowLimit.Controls.Add(limitLabel);
+        _rowLimit.Controls.Add(_infoLimit);
         _rowLimit.Controls.Add(_stepperLimit);
         _rowLimit.Resize += (_, _) =>
         {
-            limitLabel.SetBounds(0, 0, Math.Max(0, _rowLimit.Width - limitFieldW - 8), 34);
-            _stepperLimit.SetBounds(Math.Max(0, _rowLimit.Width - limitFieldW - 5), (34 - _stepperLimit.Height) / 2, limitFieldW, _stepperLimit.Height);
+            int labelW = Math.Max(50, _rowLimit.Width - limitFieldW - 8 - _infoLimit.Width - 6);
+            limitLabel.SetBounds(0, 0, labelW, 28);
+            _infoLimit.SetBounds(labelW + 6, (28 - _infoLimit.Height) / 2, _infoLimit.Width, _infoLimit.Height);
+            _stepperLimit.SetBounds(Math.Max(0, _rowLimit.Width - limitFieldW - 5), (28 - _stepperLimit.Height) / 2, limitFieldW, _stepperLimit.Height);
         };
         _rowLimit.Resize += (_, _) => _rowLimit.PerformLayout();
         card.Add(_rowLimit);
@@ -678,6 +687,9 @@ public partial class MainForm
         {
             _rowLimit.Visible = on;
             RelayoutMain();
+            // Включение «Очищать» добавляет строку лимита: контент растёт выше окна,
+            // появлялся вертикальный скроллбар. Подгоняем окно под новый контент.
+            ResizeToContent();
         }
     }
 

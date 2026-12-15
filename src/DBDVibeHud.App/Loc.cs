@@ -541,6 +541,8 @@ public static class Loc
         ["Лимит показов"] = "Show limit",
         ["Очищать после N показов (20 мин — самочистка)"] = "Clear after N shows (20 min — auto-clear)",
         ["Очищать после показов"] = "Clear after shows",
+        ["Очистка снимка после показа.\n\n• 0 — без лимита: снимок можно показывать сколько угодно раз.\n• N — снимок очистится после N показов.\nДополнительно снимок автоматически очищается через 20 минут после захвата."] =
+            "Clearing the snapshot after showing.\n\n• 0 — no limit: the snapshot can be shown any number of times.\n• N — the snapshot clears after N shows.\nAdditionally, the snapshot auto-clears 20 minutes after capture.",
         ["Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."] =
             "How many shows before the snapshot clears. 0 — no limit. Also auto-clears 20 minutes after capture.",
         ["Нажмите клавишу…"] = "Press a key…",
