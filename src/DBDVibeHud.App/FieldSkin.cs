@@ -82,8 +82,7 @@ public static class FieldSkin
             if (host.Width <= 0 || host.Height <= 0) return;
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var back = new SolidBrush(host.Parent?.BackColor ?? Color.FromArgb(20, 20, 28)))
-                g.FillRectangle(back, host.ClientRectangle);
+            Theme.FillRectExact(g, host.Parent?.BackColor ?? Color.FromArgb(20, 20, 28), host.ClientRectangle);
             using var path = NeonButton.RoundPath(host.Width, host.Height, 6);
             using var ring = NeonButton.RingPath(host.Width, host.Height, 6);
             using (var fill = new SolidBrush(InputBg))
@@ -113,7 +112,9 @@ public static class FieldSkin
                 int nudW = Math.Max(24, right - host.Padding.Left);
                 nud.SetBounds(host.Padding.Left,
                     Math.Max(0, (host.ClientSize.Height - nud.Height) / 2), nudW, nud.Height);
-                spin.SetBounds(right - spin.Width, 4, spin.Width, Math.Max(14, host.ClientSize.Height - 8));
+                // Спиннер перекрывает всю высоту поля (от 2 до H-2), а не только 4..H-4:
+                // верхняя/нижняя полосы над стрелками тоже перерисовываются его кистью.
+                spin.SetBounds(right - spin.Width, 2, spin.Width, Math.Max(14, host.ClientSize.Height - 4));
                 spin.BringToFront();
             }
 

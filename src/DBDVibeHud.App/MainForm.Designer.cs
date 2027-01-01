@@ -11,11 +11,10 @@ partial class MainForm
         components = new System.ComponentModel.Container();
         AutoScaleMode = AutoScaleMode.Font;
         ClientSize = new Size(520, 700);
-        MinimumSize = new Size(480, 540);
-        MaximumSize = new Size(560, 1200);
+        MinimumSize = new Size(536, 580);
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        MaximizeBox = false;
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
         DoubleBuffered = true;
         Text = "DBDVibe HUD";
         ShowInTaskbar = false;

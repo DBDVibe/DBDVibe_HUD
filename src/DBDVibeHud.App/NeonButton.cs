@@ -15,6 +15,16 @@ public sealed class NeonButton : Button
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     [Browsable(false)]
     public bool CustomPaint { get; set; }
+
+    /// <summary>Цвет тонкой рамки кнопки; null — обычная рамка темы (яркая заливка — рамка по заливке).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    [Browsable(false)]
+    public Color? BorderColor { get; set; }
+
+    /// <summary>Дополнительная отрисовка поверх кнопки (иконки) внутри скруглённого контура.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    [Browsable(false)]
+    public Action<Graphics>? PaintOverlay { get; set; }
     private const int Radius = 6;
 
     public NeonButton()
@@ -53,8 +63,7 @@ public sealed class NeonButton : Button
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         // Сначала закрываем площадь родительским фоном — углы остаются прозрачными.
-        using (var back = new SolidBrush(Parent?.BackColor ?? Color.FromArgb(20, 20, 28)))
-            g.FillRectangle(back, ClientRectangle);
+        Theme.FillRectExact(g, Parent?.BackColor ?? Color.FromArgb(20, 20, 28), ClientRectangle);
 
         int rad = Math.Min(Radius, Math.Min(Width, Height) / 2);
         // Путь строим на 1 px меньше размеров: правый и нижний край вне клипа GDI+,
@@ -69,7 +78,8 @@ public sealed class NeonButton : Button
 
         bool bright = BackColor.GetBrightness() > 0.25f;
         // У ярких (красных) кнопок рамку не подсвечиваем — иначе она читается как отдельный контур.
-        Color border = bright ? fill : (Enabled ? Color.FromArgb(38, 38, 51) : Color.FromArgb(52, 52, 66));
+        // Явный BorderColor (кнопки зон) задаёт рамку своего цвета независимо от заливки.
+        Color border = BorderColor ?? (bright ? fill : (Enabled ? Color.FromArgb(38, 38, 51) : Color.FromArgb(52, 52, 66)));
         using (var ring = RingPath(Width, Height, rad)) using (var bp = new SolidBrush(border)) g.FillPath(bp, ring);
 
         // Everything below (glow, text, icon) is clipped to the rounded shape:
@@ -110,6 +120,8 @@ public sealed class NeonButton : Button
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.DrawImage(Image, target);
         }
+
+        PaintOverlay?.Invoke(g);
 
         g.Clip = saved;
     }

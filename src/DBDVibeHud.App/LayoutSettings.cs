@@ -1,3 +1,5 @@
+using System.Drawing;
+
 namespace DBDVibeHud.App;
 
 /// <summary>Типы анимаций появления/исчезания.</summary>
@@ -145,6 +147,33 @@ public static class AreaShape
     public const int Circle = 2;       // круг
     public const int Hexagon = 3;      // шестиугольник
     public const int Square = 4;       // квадрат (1:1)
+
+    /// <summary>Отношение ширины к высоте правильного стоячего шестиугольника (√3/2).</summary>
+    public const float HexRatio = 0.8660254f;
+
+    /// <summary>Правильное отношение ширины к высоте формы; 0 — прямоугольник (любое).</summary>
+    public static float Aspect(int shape) => shape switch
+    {
+        Rhombus or Circle or Square => 1f,
+        Hexagon => HexRatio,
+        _ => 0f,
+    };
+
+    /// <summary>Вписывает в rect центрированный прямоугольник с правильными пропорциями формы.
+    /// Используется при переключении формы: зона подгоняется под новый вид (круг/квадрат/ромб —
+    /// 1:1, гекс — 0.866×H), чтобы форма не искажалась исходным прямоугольником. Для Rectangle
+    /// возвращает rect как есть. При ресайзе форма меняется свободно вместе с прямоугольником
+    /// зоны (Shift сохраняет идеальные пропорции).</summary>
+    public static RectangleF Fit(int shape, RectangleF rect)
+    {
+        float aspect = Aspect(shape);
+        if (aspect <= 0f || rect.Width <= 0 || rect.Height <= 0)
+            return rect;
+        float h = Math.Min(rect.Height, rect.Width / aspect);
+        float w = h * aspect;
+        return new RectangleF(rect.X + (rect.Width - w) / 2f,
+            rect.Y + (rect.Height - h) / 2f, w, h);
+    }
 }
 
 /// <summary>Отдельная прямоугольная область снимка (например, подношение киллера).</summary>
@@ -153,11 +182,12 @@ public sealed class AreaConfig
     /// <summary>Форма области: AreaShape (0=прямоугольник, 1=ромб, 2=круг, 3=шестиугольник, 4=квадрат).</summary>
     public int Shape { get; set; }
 
-    /// <summary>Количество ромбов, создаваемых кнопкой «Создать ряд» (для новых зон-ромбов).</summary>
-    public int RowCount { get; set; } = 4;
-
     /// <summary>Имя области (для ручных зон; уникальное, редактируется пользователем).</summary>
     public string Name { get; set; } = "";
+
+    /// <summary>Зона создана в режиме «Панели» (true) или в «Фигурах» (false). Зоны каждого
+    /// режима видны и выводятся только в своём режиме — списки не смешиваются.</summary>
+    public bool PanelMode { get; set; }
 
     /// <summary>Считывать и показывать область.</summary>
     public bool Enabled { get; set; }
@@ -237,8 +267,8 @@ public sealed class AreaConfig
     public AreaConfig Clone() => new()
     {
         Shape = Shape,
-        RowCount = RowCount,
         Name = Name,
+        PanelMode = PanelMode,
         Enabled = Enabled,
         ShowOutput = ShowOutput,
         CaptLeft = CaptLeft, CaptTop = CaptTop, CaptWidth = CaptWidth, CaptHeight = CaptHeight,
@@ -370,6 +400,40 @@ public sealed class LayoutSettings
     {
         int i = manualIndex;
         return ManualZones != null && i >= 0 && i < ManualZones.Count ? ManualZones[i] : null;
+    }
+
+    /// <summary>Есть ли в раскладке хотя бы одна ручная зона «Фигур» (PanelMode=false).</summary>
+    public bool HasFigureZone => ManualZones != null && ManualZones.Any(z => !z.PanelMode);
+
+    /// <summary>Новая ручная зона со стандартной геометрией (как кнопка «+ Создать зону»).</summary>
+    public static AreaConfig NewManualZone(int number, bool panelMode) => new()
+    {
+        Name = Loc.T("Зона") + " " + number,
+        PanelMode = panelMode,
+        Enabled = true,
+        ShowOutput = true,
+        CaptLeft = 0.4f,
+        CaptTop = 0.4f,
+        CaptWidth = 0.2f,
+        CaptHeight = 0.12f,
+        X = 0.62f,
+        Y = 0.5f,
+        Scale = 1f,
+        AnimShow = AnimKind.Slide,
+        AnimHide = AnimKind.Fade,
+        Frame = new FrameStyle { BackdropEnabled = false },
+    };
+
+    /// <summary>Добавляет заготовку зоны, если выбран ручной режим «Фигуры», а зон «Фигур» нет.
+    /// Иначе профиль в «Фигурах» пустой: на холсте и при воспроизведении ничего нет.
+    /// Возвращает true, если зона добавлена.</summary>
+    public bool EnsureFigureZone()
+    {
+        if (ZoneMode != 1 || HasFigureZone)
+            return false;
+        ManualZones ??= new List<AreaConfig>();
+        ManualZones.Add(NewManualZone(ManualZones.Count + 1, panelMode: false));
+        return true;
     }
 
     public static List<PanelConfig> DefaultPanels() => new()
@@ -543,7 +607,6 @@ public sealed class LayoutSettings
             z.CaptScale = Math.Clamp(z.CaptScale <= 0 ? 1f : z.CaptScale, 0.25f, 4f);
             z.OutW = Math.Clamp(z.OutW, 0, 4000);
             z.OutH = Math.Clamp(z.OutH, 0, 4000);
-            z.RowCount = Math.Clamp(z.RowCount < 1 ? 4 : z.RowCount, 1, 16);
             if (string.IsNullOrWhiteSpace(z.Name))
                 z.Name = "Зона";
             z.Frame ??= new FrameStyle();

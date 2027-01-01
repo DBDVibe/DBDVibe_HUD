@@ -24,8 +24,6 @@ public static class Loc
 
         // --- бренд
         ["Твоя игра. Твой экран. Твой вайб."] = "Your game. Your screen. Your vibe.",
-        ["Очищать снимок после показа (для повторного показа — снова {0})"] = "Clear the snapshot after showing (to show it again, press {0})",
-        ["После автоскрытия панели очистить снимок — повторный {0} ничего не покажет, пока снова не нажать {1}."] = "After the panel hides, the snapshot is cleared: {0} will show nothing until you capture again with {1}.",
 
         // --- AnimKind
         ["Нет (мгновенно)"] = "None (instant)",
@@ -37,6 +35,63 @@ public static class Loc
             "No injections: in game open the scoreboard and hold {0} — the snapshot is taken automatically. {1} shows perks, items and names atop the screen.",
         ["Без инжектов: в игре откройте таблицу счёта (Tab) и нажмите {0} — программа вырежет перки, предметы и имена. {1} покажет их сверху экрана."] =
             "No injections: in game open the scoreboard (Tab) and press {0} — the program cuts perks, items and names. {1} shows them atop the screen.",
+        ["Клавиша снимка недоступна:\n" +
+         "в способе «Зажатие» снимок делается сам —\n" +
+         "удержанием клавиши меню.\n\n" +
+         "Переключите «Способ» на «Ручной»,\n" +
+         "чтобы назначить клавишу снимка."] =
+            "Capture key is unavailable:\n" +
+            "in Hold mode the snapshot is taken automatically —\n" +
+            "by holding the menu key.\n\n" +
+            "Switch Mode to Manual to assign the capture key.",
+        ["Клавиша меню недоступна:\n" +
+         "при регистрации «Глобальная» удержание клавиши\n" +
+         "невозможно — его нельзя перехватывать во всей\n" +
+         "системе, оно работает только в игре.\n\n" +
+         "Выберите «Только в игре» или способ «Ручной»."] =
+            "Menu key is unavailable:\n" +
+            "with Global registration a key hold cannot be\n" +
+            "captured system-wide — it works only in game.\n\n" +
+            "Choose In game only or Manual mode.",
+        ["Клавиша меню недоступна:\n" +
+         "она используется только в способе «Зажатие» —\n" +
+         "удержанием клавиши меню снимается снимок.\n\n" +
+         "Переключите «Способ» на «Зажатие»,\n" +
+         "чтобы её изменить."] =
+            "Menu key is unavailable:\n" +
+            "it is used only in Hold mode — holding the menu key\n" +
+            "takes the snapshot.\n\n" +
+            "Switch Mode to Hold to change it.",
+        ["Клавиша снимка — мышь:\n" +
+         "она работает только при регистрации «Только в игре».\n\n" +
+         "Выберите «Только в игре» или назначьте клавишу\n" +
+         "клавиатуры — поле само примет только клавиатуру."] =
+            "Capture key is a mouse button:\n" +
+            "it works only with In game only registration.\n\n" +
+            "Choose In game only or assign a keyboard key —\n" +
+            "the field accepts keyboard only in Global mode.",
+        ["Клавиша снимка ({0}) — мышь работает только при регистрации «Только в игре»; выберите её или смените клавишу."] =
+            "Capture key ({0}) — mouse works only with In game only registration; choose it or change the key.",
+        ["Клавиша показа ({0}) — мышь работает только при регистрации «Только в игре»; выберите её или смените клавишу."] =
+            "Show key ({0}) — mouse works only with In game only registration; choose it or change the key.",
+
+        // --- мышь (подписи комбинаций)
+        ["ЛКМ"] = "LMB",
+        ["ПКМ"] = "RMB",
+        ["СКМ"] = "MMB",
+        ["Мышь 4"] = "Mouse 4",
+        ["Мышь 5"] = "Mouse 5",
+        ["Колесо вверх"] = "Wheel up",
+        ["Колесо вниз"] = "Wheel down",
+        ["Наклон влево"] = "Tilt left",
+        ["Наклон вправо"] = "Tilt right",
+        ["Плей/пауза"] = "Play/Pause",
+        ["Стоп"] = "Stop",
+        ["Следующий трек"] = "Next track",
+        ["Предыдущий трек"] = "Previous track",
+        ["Громкость +"] = "Volume +",
+        ["Громкость −"] = "Volume −",
+        ["Без звука"] = "Mute",
 
         // --- настройки
         ["Настройки DBDVibe HUD"] = "DBDVibe HUD Settings",
@@ -110,8 +165,6 @@ public static class Loc
         ["Режим регистрации клавиш. Сейчас: захват {0}, показ {1}."] =
             "Hotkey registration mode. Now: capture {0}, show {1}.",
         ["Скрывать панель от записи (OBS, стрим)"] = "Hide overlay from capture (OBS, stream)",
-        ["Очищать снимок после показа (для повторного показа — снова F4)"] =
-            "Clear snapshot after showing (press F4 again to re-show)",
         ["Запись и память"] = "Recording and memory",
         ["Нажмите клавишу…  (Esc — отмена)"] = "Press a key…  (Esc to cancel)",
         ["не задано — нажмите"] = "not set — click",
@@ -196,6 +249,7 @@ public static class Loc
         ["Режим области: зажмите и растяните рамку."] = "Area mode: drag a rectangle on the snapshot.",
         ["Обведите область на снимке… (Esc)"] = "Draw the area on the snapshot… (Esc)",
         ["Область задана."] = "Area set.",
+        ["Область не изменена."] = "Area unchanged.",
         ["Слишком маленькая область — обведите ещё раз."] = "Area is too small — draw it again.",
         ["Режим области отменён."] = "Area mode cancelled.",
         ["Загружен сохранённый снимок."] = "Saved snapshot loaded.",
@@ -237,7 +291,7 @@ public static class Loc
         ["Выход"] = "Exit",
         ["Все файлы"] = "All files",
         ["Открыть скриншот с открытым Tab"] = "Open a screenshot with Tab open",
-        ["Открыть окно программы"] = "Open app window",
+        ["Нормализовать окно программы"] = "Normalize app window",
         ["Свернуть в трей"] = "Minimize to tray",
         ["Сбросить настройки"] = "Reset settings",
         ["Сбросить все настройки и раскладку к значениям по умолчанию? Профиль «{0}» будет восстановлен."] =
@@ -313,10 +367,6 @@ public static class Loc
             "The base slot cannot be deleted.",
         ["Снимки загружены."] = "Snapshots loaded.",
         ["Слот {0} пуст."] = "Slot {0} is empty.",
-        ["Очищать снимок после показов:"] = "Clear snapshot after shows:",
-        ["Очищать снимок после показа (и через 20 мин):"] = "Clear snapshot after showing (and after 20 min):",
-        ["Если включено: снимок удаляется после автоскрытия панели и автоматически через 20 минут после захвата. Повторный {0} ничего не покажет, пока снова не нажать {1}."] =
-            "When enabled: the snapshot is deleted after the overlay auto-hides and automatically 20 minutes after capture. Pressing {0} again shows nothing until you press {1}.",
         ["0 — выкл"] = "0 — off",
         ["рамка"] = "frame",
         ["Показывать рамку зоны на холсте (не влияет на показ в игре)"] =
@@ -422,7 +472,6 @@ public static class Loc
         ["Буфер захвата пуст."] = "The capture buffer is empty.",
         ["В профиле есть несохранённые изменения. Сохранить их перед закрытием?"] =
             "The profile has unsaved changes. Save them before closing?",
-        ["В ряду:"] = "Per row:",
         ["В, px:"] = "H, px:",
         ["Ш, px:"] = "W, px:",
         ["Вернуть все настройки и раскладку к значениям по умолчанию."] =
@@ -467,6 +516,12 @@ public static class Loc
         ["Масштабирование:"] = "Scaling:",
         ["Метод резкости:"] = "Sharpen method:",
         ["Наложение:"] = "Blend:",
+        ["Наложение"] = "Blend",
+        ["Подложка"] = "Backdrop",
+        ["Обводка"] = "Border",
+        ["Тень"] = "Shadow",
+        ["Включить:"] = "Enabled:",
+        ["Цвет:"] = "Color:",
         ["Не показывать в записи OBS/стрима (Windows Display Affinity)."] =
             "Hide from OBS/stream recording (Windows Display Affinity).",
         ["Не удалось открыть файл: "] = "Could not open the file: ",
@@ -538,13 +593,6 @@ public static class Loc
         ["Регистрация"] = "Registration",
         ["Очищать снимок после показа"] = "Clear the snapshot after showing",
         ["Уведомления Windows"] = "Windows notifications",
-        ["Лимит показов"] = "Show limit",
-        ["Очищать после N показов (20 мин — самочистка)"] = "Clear after N shows (20 min — auto-clear)",
-        ["Очищать после показов"] = "Clear after shows",
-        ["Очистка снимка после показа.\n\n• 0 — без лимита: снимок можно показывать сколько угодно раз.\n• N — снимок очистится после N показов.\nДополнительно снимок автоматически очищается через 20 минут после захвата."] =
-            "Clearing the snapshot after showing.\n\n• 0 — no limit: the snapshot can be shown any number of times.\n• N — the snapshot clears after N shows.\nAdditionally, the snapshot auto-clears 20 minutes after capture.",
-        ["Сколько показов до очистки снимка. 0 — без лимита. Помимо этого — самочистка через 20 минут после захвата."] =
-            "How many shows before the snapshot clears. 0 — no limit. Also auto-clears 20 minutes after capture.",
         ["Нажмите клавишу…"] = "Press a key…",
         ["Язык интерфейса"] = "Interface language",
         ["Открыть координатор  →"] = "Open coordinator  →",
@@ -555,8 +603,33 @@ public static class Loc
             "Keys work only in the Dead by Daylight window; in other apps {0} and {1} stay free.",
         ["Клавиши работают в любой программе и могут конфликтовать с другими приложениями. Сейчас: {0} и {1}."] =
             "Keys work in any app and may conflict with other software. Now: {0} and {1}.",
-        ["Снимок удаляется после автоскрытия панели и через 20 минут после захвата."] =
-            "The snapshot is cleared after the panel hides and 20 minutes after capture.",
+        ["Очистка снимка при включённом переключателе\n" +
+         "«Очищать снимок после показа».\n\n" +
+         "• Показов — лимит показов:\n" +
+         "  0 — без лимита, N — очистка после N показов.\n" +
+         "• Таймер — очистка по времени, в минутах:\n" +
+         "  0 — без таймера, N — очистка через N минут\n" +
+         "  после захвата."] =
+            "Snapshot clearing when the toggle is on:\n" +
+            "«Clear the snapshot after showing».\n\n" +
+            "• Shows — show limit:\n" +
+            "  0 — no limit, N — clear after N shows.\n" +
+            "• Timer — time-based clearing, in minutes:\n" +
+            "  0 — no timer, N — clear N minutes after capture.",
+        ["Сколько раз показать снимок до очистки. 0 — без лимита."] =
+            "How many times to show the snapshot before clearing. 0 — no limit.",
+        ["Через сколько минут после захвата очистить снимок. 0 — без таймера."] =
+            "How many minutes after capture to clear the snapshot. 0 — no timer.",
+        ["Снимок очистится по лимиту показов и по таймеру (в минутах) ниже."] =
+            "The snapshot clears by the show limit and the timer (in minutes) below.",
+        ["Показов"] = "Shows",
+        ["Таймер"] = "Timer",
+        ["мин"] = "min",
+        ["Профиль раскладки: выбор сразу загружает его зоны и форму «Панели/Фигуры»."] =
+            "Layout profile: choosing one loads its areas and the Panels/Figures form right away.",
+        ["Воспроизвести: показать панели по сохранённому снимку."] =
+            "Play: show the panels from the saved snapshot.",
+        ["демо"] = "demo",
         ["Всплывающие уведомления Windows о захвате и ошибках."] =
             "Windows balloon notifications about capture and errors.",
         ["Редактор раскладки: области вырезки, перки, подношения, анимации."] =
@@ -585,48 +658,59 @@ public static class Loc
             "Figures: draw your own areas by hand in the coordinator.",
         ["Панели: область выживших автоматически делится на панели игроков."] =
             "Panels: the survivors area is split into player panels automatically.",
-        ["Форма — как раскладывается снимок таблицы на экране.\n\n" +
-         "• Панели: область выживших автоматически режется на отдельные панели игроков — " +
-         "по одной панели на каждого игрока (Пользователь, Игрок 2–4). Подходит, когда " +
-         "в игре обычный счёт с 4 строками. \n\n" +
-         "• Фигуры: вы сами рисуете области в координаторе (ромб, круг, шестиугольник, " +
-         "квадрат, прямоугольник). Каждая фигура независимо режет свой кроп и показывает " +
-         "его на своём месте. Подходит для нестандартных разрешений, стримов и любых " +
-         "произвольных областей.\n\n" +
-         "Переключение сохраняется в конфиг и применяется сразу при захвате."] =
-            "Form — how the scoreboard snapshot is laid out on screen.\n\n" +
-            "• Panels: the survivors area is split automatically into separate player panels — " +
-            "one per player (User, Player 2–4). Works when the in-game scoreboard has 4 rows. \n\n" +
-            "• Figures: you draw areas yourself in the coordinator (rhombus, circle, hexagon, " +
-            "square, rectangle). Each figure crops its own area and shows it in its own place. " +
-            "Works for non-standard resolutions, streams and any custom zones.\n\n" +
-            "The switch is saved to the config and applies immediately on capture.",
+        ["Форма — как раскладывается снимок таблицы.\n\n" +
+         "• Панели: таблица режется на панели игроков.\n" +
+         "  Подходит для обычного счёта из 4 строк.\n" +
+         "• Фигуры: области рисуете сами — ромб, круг,\n" +
+         "  шестиугольник, квадрат, прямоугольник.\n" +
+         "  Каждая фигура показывает свой кроп на своём месте.\n\n" +
+         "Выбор сохраняется в профиль и применяется сразу."] =
+            "Form — how the scoreboard snapshot is laid out.\n\n" +
+            "• Panels: the table is cut into player panels.\n" +
+            "  Works for a standard 4-row scoreboard.\n" +
+            "• Figures: you draw the areas yourself — rhombus, circle,\n" +
+            "  hexagon, square, rectangle.\n" +
+            "  Each figure shows its own crop in its place.\n\n" +
+            "The choice is saved to the profile and applied right away.",
         ["Регистрация — как программа ловит ваши клавиши.\n\n" +
-         "• Только в игре: низкоуровневый крючок Windows срабатывает, только когда активно " +
-         "окно Dead by Daylight. В других программах клавиши остаются свободными — нет конфликтов.\n\n" +
-         "• Глобальная: клавиши регистрируются системно (RegisterHotKey) и работают в любом " +
-         "приложении, даже вне игры. Возможны конфликты, если та же комбинация занята другой программой.\n\n" +
-         "Совет: если клавиша «занята» другой программой — переключитесь на «Только в игре» " +
+         "• Только в игре: клавиши работают, только когда\n" +
+         "  открыто окно Dead by Daylight. В других\n" +
+         "  программах они свободны.\n" +
+         "• Глобальная: клавиши работают в любой программе,\n" +
+         "  даже вне игры. Возможны конфликты, если\n" +
+         "  комбинацию заняла другая программа.\n\n" +
+         "Совет: если клавиша занята — включите «Только в игре»\n" +
          "или смените комбинацию."] =
-            "Registration — how the app catches your keys.\n\n" +
-            "• In game only: a Windows low-level hook fires only while the Dead by Daylight " +
-            "window is active. In other apps the keys stay free — no conflicts.\n\n" +
-            "• Global: keys are registered system-wide (RegisterHotKey) and work in any app, " +
-            "even outside the game. Conflicts are possible if another program uses the same combo.\n\n" +
-            "Tip: if a key is “taken” by another program — switch to “In game only” or change the combo.",
+            "Registration — how the program catches your keys.\n\n" +
+            "• In game only: the keys work only while the\n" +
+            "  Dead by Daylight window is active. In other\n" +
+            "  apps they stay free.\n" +
+            "• Global: the keys work in any app, even outside\n" +
+            "  the game. Conflicts are possible if another\n" +
+            "  program has taken the combo.\n\n" +
+            "Tip: if a key is taken — switch to In game only\n" +
+            "or change the combo.",
         ["Способ — как снимается снимок таблицы.\n\n" +
-         "• Зажатие: в игре откройте таблицу счёта и удерживайте клавишу меню (по умолчанию Tab) " +
-         "заданное время (150–1500 мс) — снимок снимется сам, как только таблица отрисовалась. " +
-         "Отпустили раньше — ничего не снимется. Удобно, не нужно тянуться до отдельной клавиши.\n\n" +
-         "• Ручной: в игре откройте таблицу (Tab) и нажмите клавишу снимка — программа вырежет " +
-         "панели. Максимальный контроль над моментом снятия.\n\n" +
-         "В обоих способах клавиша «Показ» показывает запомненный снимок сверху экрана."] =
+         "• Зажатие: откройте таблицу счёта и держите\n" +
+         "  клавишу меню (по умолчанию Tab) заданное\n" +
+         "  время (150–1500 мс). Снимок снимется сам,\n" +
+         "  когда таблица отрисуется.\n" +
+         "  Отпустили раньше — снимка не будет.\n" +
+         "• Ручной: откройте таблицу и нажмите клавишу\n" +
+         "  снимка — программа вырежет панели.\n" +
+         "  Больше контроля над моментом снятия.\n\n" +
+         "В обоих способах клавиша показа показывает\n" +
+         "запомненный снимок сверху экрана."] =
             "Method — how the scoreboard snapshot is captured.\n\n" +
-            "• Hold: in game open the scoreboard and hold the menu key (Tab by default) for the " +
-            "set time (150–1500 ms) — the snapshot is taken by itself once the scoreboard has " +
-            "rendered. Release early — nothing is captured. Convenient, no separate key needed.\n\n" +
-            "• Manual: in game open the scoreboard (Tab) and press the snapshot key — the app cuts " +
-            "the panels. Full control over the capture moment.\n\n" +
-            "In both methods the “Show” key displays the stored snapshot atop the screen.",
+            "• Hold: open the scoreboard and hold the menu\n" +
+            "  key (Tab by default) for the set time\n" +
+            "  (150–1500 ms). The snapshot is taken by itself\n" +
+            "  as soon as the scoreboard is drawn.\n" +
+            "  Released early — nothing is taken.\n" +
+            "• Manual: open the scoreboard and press the\n" +
+            "  capture key — the program cuts the panels.\n" +
+            "  More control over when to capture.\n\n" +
+            "In both methods the show key displays the saved\n" +
+            "snapshot over the game.",
     };
 }

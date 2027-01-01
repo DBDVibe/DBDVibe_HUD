@@ -122,8 +122,31 @@ public static class Theme
         return ring;
     }
 
-    public static Region RoundRegion(Size size, float radius) =>
-        new(Round(new RectangleF(0, 0, size.Width, size.Height), radius));
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr hObject);
+
+    /// <summary>Скруглённая область-регион (для Control.Region). Через Win32
+    /// CreateRoundRectRgn — в разы быстрее, чем Region(GraphicsPath) с дугами: этот вызов
+    /// идёт на каждом шаге ресайза окна (UiCard.ApplyRegion) и GDI+-путь заметно тормозил.</summary>
+    public static Region RoundRegion(Size size, float radius)
+    {
+        int w = Math.Max(1, size.Width);
+        int h = Math.Max(1, size.Height);
+        int d = (int)Math.Round(radius * 2f);
+        d = Math.Max(1, Math.Min(d, Math.Min(w, h)));
+        IntPtr hrgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+        try
+        {
+            return Region.FromHrgn(hrgn);
+        }
+        finally
+        {
+            DeleteObject(hrgn);
+        }
+    }
 
     public static Color Mix(Color a, Color b, double t)
     {
@@ -141,12 +164,27 @@ public static class Theme
     public static Color Hover(Color c) => Mix(c, Color.White, 0.10);
     public static Color Press(Color c) => Mix(c, Color.Black, 0.12);
 
-    /// <summary>Заливка фона родителя — чтобы скруглённые углы были прозрачными.</summary>
-    public static void ClearToParentBg(Graphics g, Control control)
+    /// <summary>Полная заливка прямоугольника без антиалиасинга: GDI+ при SmoothingMode.AntiAlias
+    /// недозаливает крайние строку/столбец (граница прямоугольника сглаживается) — остаётся
+    /// полупрозрачная кромка со старым содержимым буфера/экрана (цветные линии по краям).</summary>
+    public static void FillRectExact(Graphics g, Color color, Rectangle rect)
     {
-        using var brush = new SolidBrush(ParentBg(control));
-        g.FillRectangle(brush, control.ClientRectangle);
+        var oldMode = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        try
+        {
+            using var brush = new SolidBrush(color);
+            g.FillRectangle(brush, rect);
+        }
+        finally
+        {
+            g.SmoothingMode = oldMode;
+        }
     }
+
+    /// <summary>Заливка фона родителя — чтобы скруглённые углы были прозрачными.</summary>
+    public static void ClearToParentBg(Graphics g, Control control) =>
+        FillRectExact(g, ParentBg(control), control.ClientRectangle);
 
     public static Color ParentBg(Control control)
     {

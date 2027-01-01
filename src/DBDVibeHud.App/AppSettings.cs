@@ -40,6 +40,8 @@ public sealed class AppSettings
     /// Минимум 1 (0 больше не используется — «без лимита» задаётся снятым чекбоксом очистки).
     /// </summary>
     public int ShowLimit { get; set; } = 0;
+    /// <summary>Через сколько минут после захвата автоматически очищать снимок (0 — без таймера).</summary>
+    public int AutoClearMinutes { get; set; } = 20;
 
     /// <summary>Показывать уведомления Windows (всплывающие подсказки трея).</summary>
     public bool ShowNotifications { get; set; } = true;
@@ -55,9 +57,11 @@ public sealed class AppSettings
     /// <summary>Имя активного профиля раскладки (файл в %APPDATA%\DBDVibeHud\layouts).</summary>
     public string ActiveLayout { get; set; } = LayoutProfiles.BaseName;
 
-    /// <summary>Выбранный режим областей (0 — панели, 1 — фигуры). Хранится отдельно от профиля:
-    /// базовый профиль перезаписывать нельзя, а выбор режима должен запоминаться.</summary>
-    public int ZoneModePreference { get; set; } = -1; // -1 = не задано (взять из профиля)
+    /// <summary>Устаревшее глобальное предпочтение «Панели/Фигуры» (до того, как режим стал частью
+    /// профиля). Читается один раз при загрузке для переноса в Layout.ZoneMode активного профиля;
+    /// после переноса = null и в конфиг больше не пишется.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ZoneModePreference { get; set; }
 
     /// <summary>Последний выбранный PNG для редактора раскладки (чтобы не выбирать заново).</summary>
     public string LastLayoutPng { get; set; } = "";
@@ -132,6 +136,8 @@ public sealed class AppSettings
             settings.MenuKey = "tab";
 
         // Лимит показов — минимум 1 (старое значение 0 больше не поддерживается).
+        // Таймер автоочистки снимка — от 0 (выключен) до 240 минут.
+        settings.AutoClearMinutes = Math.Clamp(settings.AutoClearMinutes, 0, 240);
 
         // «Базовый» создаётся из текущего (legacy) Layout при первом запуске.
         LayoutProfiles.EnsureBase(settings.Layout);
@@ -151,11 +157,18 @@ public sealed class AppSettings
                 settings.Layout = fallback;
         }
 
-        // Режим областей — пользовательская настройка, а не свойство профиля:
-        // профиль при загрузке перезаписывает Layout, и без этого выбор с главного экрана терялся.
-        if (settings.ZoneModePreference is < 0 or > 1)
-            settings.ZoneModePreference = settings.Layout.ZoneMode;
-        settings.Layout.ZoneMode = settings.ZoneModePreference;
+        // Режим областей («Панели»/«Фигуры») — часть профиля: settings.Layout уже загружен
+        // из файла активного профиля вместе со своим ZoneMode. Старое глобальное предпочтение
+        // (если осталось в конфиге от прошлых версий) один раз переносим в активный профиль
+        // и убираем из конфига.
+        if (settings.ZoneModePreference is 0 or 1)
+        {
+            settings.Layout.ZoneMode = settings.ZoneModePreference.Value;
+            settings.Layout.Normalize();
+            LayoutProfiles.SaveZoneMode(settings.ActiveLayout, settings.Layout.ZoneMode);
+            settings.ZoneModePreference = null;
+            settings.Save();
+        }
 
         // Профиль — источник непрозрачности и времени показа (deserialization может их не иметь).
         if (settings.Layout.Opacity <= 0)

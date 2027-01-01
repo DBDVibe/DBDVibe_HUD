@@ -23,14 +23,23 @@ public sealed class LayoutEditorForm : Form
     private const int SelMap = 10;
 
     // ----- единая геометрическая сетка редактора ----------------------
-    // Панель 640 → поле 16 → карточка с внутренним отступом 14.
+    // Колонка контента 608 + поле 16 слева/справа + постоянный резерв 17 под
+    // вертикальный скроллбар справа. Раньше панель была 640, скроллбар съедал 17 px
+    // и край карточек (636/608) обрезался. Теперь контент всегда ровно ContentW.
     // Все ширины и отступы кратны шкале Theme.Sp1..Sp5.
-    private const int SideWidth = 640;
     private const int SidePad = Theme.Sp4;
-    private const int ContentW = SideWidth - SidePad * 2;      // 608
+    private const int ContentW = 608;
+    private const int ScrollBarReserve = 17;
+    private const int SideWidth = ContentW + SidePad * 2 + ScrollBarReserve; // 657
     private const int CardPad = 14;
     private const int CardInner = ContentW - CardPad * 2;      // 580
     private const int FieldLabelW = 140;
+    // Две равные колонки (секции «Захват | Вывод» и «Появление | Исчезание»):
+    // 300 + зазор 8 + 300 = 608; внутренняя ширина карточки 272.
+    private const int TwoColGap = 8;
+    private const int HalfCardW = (ContentW - TwoColGap) / 2;  // 300
+    private const int HalfCardInner = HalfCardW - CardPad * 2; // 272
+    private const int HalfLabelW = 118;
 
     private static string SourcePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -59,6 +68,10 @@ public sealed class LayoutEditorForm : Form
 
     private Bitmap? _image;
     private float _zoom = 1f;
+
+    /// <summary>Подписи объектов на холсте: при малом масштабе (маленький холст) они
+    /// сливаются в кашу, поэтому показываем только подпись выбранного объекта.</summary>
+    private bool CanvasLabelsFit => _imgW * _zoom >= 1100f;
     private PointF _offset;
     private int _imgW, _imgH;
     // Поколение снимка: растёт при каждой замене _image; входит в ключ кэша кропов,
@@ -87,6 +100,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private bool _dragging;          // идёт перетаскивание: состояние для отмены берём один раз
     private bool _undoPushed;        // состояние для отмены уже зафиксировано
     private bool _undoPendingOnMouseUp; // запись сделана на клике-старте, убрать её, если движения не было
+    private bool _gestureChanged;    // в текущем жесте мыши реально что-то изменилось (Touch с изменением)
     private Point _dragStart;
     private PointF _dragPosStart;
     private Rectangle _dragRectStart;
@@ -182,7 +196,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private readonly List<(float X, float Y, float Scale, int OutW, int OutH)> _outClipboard = new();
     private readonly FocusWheel _scaleBox = new();
     private readonly FocusWheel _scaleBoxManual = new();
-    private readonly FocusWheel _rowCount = new(); // устаревшее поле «Количество в ряду» (скрыто, оставлено для совместимости)
     private readonly FocusWheel _posX = new();
     private readonly FocusWheel _posY = new();
     // Колонка «Захват» (для ручных зон): позиция/размер зоны захвата в px.
@@ -200,12 +213,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     // Обычный блок «Позиция и масштаб» (для авто-объектов) — скрывается для ручных зон,
     // вместо него показывается _detailsGrid.
     private FlowLayoutPanel? _posFieldsPanel;
-    // Таблица двухколоночной раскладки «Захват | Вывод» (скрывается для объектов без захвата).
-    private TableLayoutPanel? _detailsGrid;
+    // Две колонки «Захват | Вывод» (скрываются для объектов без захвата).
+    private FlowLayoutPanel? _detailsGrid;
     private Label? _capTitleLabel;
     private Label? _outTitleLabel;
-    // Таблица двухколоночной раскладки «Появление | Исчезание».
-    private TableLayoutPanel? _animGrid;
+    // Две колонки «Появление | Исчезание».
+    private FlowLayoutPanel? _animGrid;
     private Label? _animShowTitle;
     private Label? _animHideTitle;
     // Ряд маленьких кнопок-форм выбранной зоны (круг/ромб/шестиугольник/квадрат).
@@ -244,10 +257,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _playPreview = playPreview;
 
         _settings.Layout.Normalize();
-        // Базовый профиль нельзя перезаписать, поэтому выбранный режим областей
-        // храним в конфиге и применяем к раскладке при открытии.
-        if (LayoutProfiles.IsBase(_settings.ActiveLayout))
-            _settings.Layout.ZoneMode = _settings.ZoneModePreference;
+        // Режим областей («Панели»/«Фигуры») — часть профиля: он уже загружен вместе с
+        // раскладкой активного профиля, отдельного глобального предпочтения больше нет.
         _savedLayout = _settings.Layout.Clone();
 
         Text = Loc.T("Координатор");
@@ -255,11 +266,25 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         ForeColor = Theme.Text;
         Font = Theme.Font;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1400, 940);
-        MinimumSize = new Size(1040, 720);
+        // Окно подстраивается под рабочую область экрана: на ноутбуках (1366×768 и т.п.)
+        // не вылезает за экран. Минимум — чтобы поместились холст и боковая панель.
+        MinimumSize = new Size(1000, 600);
+        var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+        int initW = Math.Min(1416, wa.Width);
+        int initH = Math.Min(979, wa.Height);
+        Size = new Size(Math.Max(MinimumSize.Width, initW), Math.Max(MinimumSize.Height, initH));
 
         Build();
         LoadStartupImage();
+        // Открытый профиль в «Фигурах» без зон выглядит пустым — даём заготовку зоны
+        // (как при переключении на «Фигуры») и сохраняем её в профиль.
+        if (_settings.Layout.EnsureFigureZone())
+        {
+            if (!LayoutProfiles.IsBase(_settings.ActiveLayout))
+                LayoutProfiles.Save(_settings.ActiveLayout, _settings.Layout.Clone());
+            RebuildManualZonesPanel();
+            _canvas.Invalidate();
+        }
         // Инициализация UI может нормализовать значения — фиксируем их как сохранённые,
         // иначе редактор сразу считает профиль изменённым и спрашивает при закрытии.
         _savedLayout = _settings.Layout.Clone();
@@ -282,15 +307,19 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             Dock = DockStyle.Top,
             Height = 50,
-            ColumnCount = 6,
+            ColumnCount = 8,
             RowCount = 1,
             BackColor = Theme.Card,
             Padding = new Padding(14, 10, 14, 10),
             Margin = new Padding(0),
         };
+        // Слева: фиксированная колонка профиля (276) и вплотную справа от него красная
+        // «▶ Воспроизвести» (132). Затем растяжка и прижатые вправо кнопки профиля (5×108).
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 276));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
         bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 5; i++)
-            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i == 1 ? 128 : 108));
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108));
         bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         bar.Paint += (_, e) =>
         {
@@ -299,8 +328,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         };
 
         _profileCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-        _profileCombo.Dock = DockStyle.Left;
-        _profileCombo.Width = 280;
+        _profileCombo.Dock = DockStyle.Fill;
         _profileCombo.BackColor = Theme.InputBg;
         _profileCombo.ForeColor = Theme.Text;
         _profileCombo.FlatStyle = FlatStyle.Flat;
@@ -324,13 +352,18 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             return b;
         }
 
+        // Предпросмотр анимации по снимку — вплотную справа от выбранного профиля, красная.
+        var btnPlayTop = Make(Loc.T("▶ Воспроизвести"), (_, _) => PlayPreview(), primary: true);
+        _tooltip.SetToolTip(btnPlayTop, Loc.T("Показать превью анимации объектов по снимку"));
+        bar.Controls.Add(btnPlayTop, 1, 0);
+
         var btnNew = Make(Loc.T("Создать"), (_, _) => CreateNewProfile());
         _tooltip.SetToolTip(btnNew, Loc.T("Создать новый профиль раскладки"));
-        bar.Controls.Add(btnNew, 1, 0);
+        bar.Controls.Add(btnNew, 3, 0);
 
         var btnRename = Make(Loc.T("Переименовать"), (_, _) => RenameProfile());
         _tooltip.SetToolTip(btnRename, Loc.T("Переименовать текущий профиль (или двойной клик по списку)"));
-        bar.Controls.Add(btnRename, 2, 0);
+        bar.Controls.Add(btnRename, 4, 0);
 
         _btnSave.Text = Loc.T("Сохранить");
         _btnSave.Dock = DockStyle.Fill;
@@ -341,15 +374,15 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _btnSave.Margin = new Padding(4, 0, 0, 0);
         _btnSave.Click += (_, _) => SaveProfile();
         _tooltip.SetToolTip(_btnSave, Loc.T("Сохранить изменения профиля"));
-        bar.Controls.Add(_btnSave, 3, 0);
+        bar.Controls.Add(_btnSave, 5, 0);
 
         var btnDelete = Make(Loc.T("Удалить"), (_, _) => DeleteProfile());
         _tooltip.SetToolTip(btnDelete, Loc.T("Удалить текущий профиль"));
-        bar.Controls.Add(btnDelete, 4, 0);
+        bar.Controls.Add(btnDelete, 6, 0);
 
         var btnCancel = Make(Loc.T("Отмена"), (_, _) => RevertProfileChanges());
         _tooltip.SetToolTip(btnCancel, Loc.T("Отменить несохранённые изменения"));
-        bar.Controls.Add(btnCancel, 5, 0);
+        bar.Controls.Add(btnCancel, 7, 0);
         _btnCancel = btnCancel;
 
         return bar;
@@ -421,6 +454,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         stack.Controls.Add(Section(Loc.T("Режим областей")));
         stack.Controls.Add(NeonCard(BuildZoneModeSection()));
 
+        // Отображение (прозрачность, длительность показа и кнопка воспроизведения) —
+        // сразу под «Режимом областей».
+        stack.Controls.Add(Section(Loc.T("Отображение")));
+        stack.Controls.Add(NeonCard(BuildDisplaySection()));
+
         // Области + объекты — одна компактная секция (по 2 в ряд).
         stack.Controls.Add(Section(Loc.T("Области и объекты")));
         var zonesBox = BuildZonesAndObjects();
@@ -432,15 +470,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         // синхронизирует кнопки/видимость блоков с текущим режимом.
         SyncZoneModeUi();
 
-        // Отображение (прозрачность, длительность показа и кнопка воспроизведения).
-        stack.Controls.Add(Section(Loc.T("Отображение")));
-        stack.Controls.Add(NeonCard(BuildDisplaySection()));
-
         // Детали выбранного.
         stack.Controls.Add(Section(Loc.T("Выбранный объект")));
         _detailsTitle.ForeColor = Theme.Text;
         _detailsTitle.AutoSize = true;
         _detailsTitle.Font = new Font("Segoe UI Semibold", 9.75f);
+        _detailsTitle.Margin = new Padding(0, 0, 0, 4);
         stack.Controls.Add(_detailsTitle);
 
         // Форма выбранной зоны: маленькие кнопки-фигуры (круг/ромб/шестиугольник/квадрат).
@@ -460,7 +495,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             var b = SmallSquareBtn("", theme: false);
             b.Width = 34;
             b.Height = 30;
-            b.Paint += (s, e) => PaintShapeButton(s, e, sh);
+            // NeonButton рисует себя сам и не вызывает base.OnPaint, поэтому Paint += … не работает.
+            // Иконку формы рисуем через PaintOverlay внутри скруглённого контура кнопки.
+            if (b is NeonButton nbShape)
+                nbShape.PaintOverlay = g => PaintShapeButton(b, g, sh);
             _tooltip.SetToolTip(b, tip);
             b.Click += (_, _) => SetZoneShape(sh);
             _shapeButtons[sh] = b;
@@ -490,6 +528,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _copiedInfo.Font = Theme.Small;
         _copiedInfo.AutoSize = true;
         _copiedInfo.MaximumSize = new Size(CardInner, 0);
+        _copiedInfo.Margin = new Padding(0, 0, 0, 4);
         _copiedInfo.Text = _copied == null ? Loc.T("Настройки не скопированы.") : Loc.T("Скопировано: {0}.");
         stack.Controls.Add(_copiedInfo);
 
@@ -556,14 +595,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _capScaleBox.BackColor = Theme.InputBg;
         _capScaleBox.ForeColor = Theme.Text;
         _capScaleBox.ValueChanged += (_, _) => ApplyDetails();
-
-        _rowCount.Minimum = 1;
-        _rowCount.Maximum = 16;
-        _rowCount.Increment = 1;
-        _rowCount.Width = 90;
-        _rowCount.BackColor = Theme.InputBg;
-        _rowCount.ForeColor = Theme.Text;
-        _rowCount.ValueChanged += (_, _) => ApplyDetails();
 
         _sizeW.Minimum = 1;
         _sizeW.Maximum = 4000;
@@ -661,31 +692,27 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             BackColor = Theme.Bg,
             Margin = new Padding(0),
         };
-        _posFieldsPanel.Controls.Add(SectionHeader(Loc.T("Позиция и масштаб"), "pos"));
+        _posFieldsPanel.Controls.Add(SectionHeader(Loc.T("Позиция и масштаб"), "pos", CardInner));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Позиция X:"), _posX));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Позиция Y:"), _posY));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _sizeW));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Высота, px:"), _sizeH));
         _posFieldsPanel.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBox));
-        _posFieldsPanel.Controls.Add(FieldRow(Loc.T("В ряду:"), _rowCount));
         stack.Controls.Add(NeonCard(_posFieldsPanel));
 
-        // --- Захват | Вывод: две колонки в одной карточке, поля равной ширины ---
-        _detailsGrid = new TableLayoutPanel
+        // --- Захват | Вывод: две равные карточки 300 + зазор 8 + 300 = 608 ---
+        _detailsGrid = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2,
-            RowCount = 1,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
             Margin = new Padding(0),
             BackColor = Theme.Bg,
             Visible = false,
         };
-        _detailsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        _detailsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        _detailsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var capPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card, Dock = DockStyle.Fill };
+        var capPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card };
         capPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var capTitleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4), BackColor = Theme.Card };
         _capTitleLabel = new Label { Text = Loc.T("Захват"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Warn, Margin = new Padding(0, 6, 8, 0) };
@@ -705,13 +732,13 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         capTitleRow.Controls.Add(capCopy);
         capTitleRow.Controls.Add(capPaste);
         capPanel.Controls.Add(capTitleRow);
-        capPanel.Controls.Add(FieldRow(Loc.T("X:"), _capX, 253));
-        capPanel.Controls.Add(FieldRow(Loc.T("Y:"), _capY, 253));
-        capPanel.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _capW, 253));
-        capPanel.Controls.Add(FieldRow(Loc.T("Высота, px:"), _capH, 253));
-        capPanel.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _capScaleBox, 253));
+        capPanel.Controls.Add(FieldRow(Loc.T("X:"), _capX, HalfCardInner, HalfLabelW));
+        capPanel.Controls.Add(FieldRow(Loc.T("Y:"), _capY, HalfCardInner, HalfLabelW));
+        capPanel.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _capW, HalfCardInner, HalfLabelW));
+        capPanel.Controls.Add(FieldRow(Loc.T("Высота, px:"), _capH, HalfCardInner, HalfLabelW));
+        capPanel.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _capScaleBox, HalfCardInner, HalfLabelW));
 
-        var outPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card, Dock = DockStyle.Fill };
+        var outPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card };
         outPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var outTitleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 4), BackColor = Theme.Card };
         _outTitleLabel = new Label { Text = Loc.T("Вывод"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Accent, Margin = new Padding(0, 6, 8, 0) };
@@ -731,48 +758,53 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         outTitleRow.Controls.Add(outCopy);
         outTitleRow.Controls.Add(outPaste);
         outPanel.Controls.Add(outTitleRow);
-        outPanel.Controls.Add(FieldRow(Loc.T("X:"), _outX, 253));
-        outPanel.Controls.Add(FieldRow(Loc.T("Y:"), _outY, 253));
-        outPanel.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _outW, 253));
-        outPanel.Controls.Add(FieldRow(Loc.T("Высота, px:"), _outH, 253));
-        outPanel.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBoxManual, 253));
-        _detailsGrid.Controls.Add(NeonCard(capPanel), 0, 0);
-        _detailsGrid.Controls.Add(NeonCard(outPanel), 1, 0);
+        outPanel.Controls.Add(FieldRow(Loc.T("X:"), _outX, HalfCardInner, HalfLabelW));
+        outPanel.Controls.Add(FieldRow(Loc.T("Y:"), _outY, HalfCardInner, HalfLabelW));
+        outPanel.Controls.Add(FieldRow(Loc.T("Ширина, px:"), _outW, HalfCardInner, HalfLabelW));
+        outPanel.Controls.Add(FieldRow(Loc.T("Высота, px:"), _outH, HalfCardInner, HalfLabelW));
+        outPanel.Controls.Add(FieldRow(Loc.T("Масштаб, %:"), _scaleBoxManual, HalfCardInner, HalfLabelW));
+        var capCard = NeonCard(capPanel);
+        capCard.Margin = new Padding(0, 0, TwoColGap, Theme.Sp3);
+        var outCard = NeonCard(outPanel);
+        outCard.Margin = new Padding(0, 0, 0, Theme.Sp3);
+        _detailsGrid.Controls.Add(capCard);
+        _detailsGrid.Controls.Add(outCard);
         stack.Controls.Add(_detailsGrid);
 
-        // --- Появление | Исчезание: две колонки в одной карточке ---
-        _animGrid = new TableLayoutPanel
+        // --- Появление | Исчезание: две равные карточки 300 + зазор 8 + 300 = 608 ---
+        _animGrid = new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 2,
-            RowCount = 1,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
             Margin = new Padding(0),
             BackColor = Theme.Bg,
         };
-        _animGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        _animGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        _animGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var showPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card, Dock = DockStyle.Fill };
+        var showPanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card };
         showPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _animShowTitle = new Label { Text = Loc.T("Появление"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Accent, Margin = new Padding(0, 0, 0, Theme.Sp3) };
         showPanel.Controls.Add(_animShowTitle);
-        showPanel.Controls.Add(FieldRow(Loc.T("Тип:"), _animShow, 253));
-        showPanel.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _showDur, 253));
-        showPanel.Controls.Add(FieldRow(Loc.T("Скорость:"), _showSpd, 253));
-        showPanel.Controls.Add(FieldRow(Loc.T("Slide из:"), _slideCombo, 253));
+        showPanel.Controls.Add(FieldRow(Loc.T("Тип:"), _animShow, HalfCardInner, HalfLabelW));
+        showPanel.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _showDur, HalfCardInner, HalfLabelW));
+        showPanel.Controls.Add(FieldRow(Loc.T("Скорость:"), _showSpd, HalfCardInner, HalfLabelW));
+        showPanel.Controls.Add(FieldRow(Loc.T("Slide из:"), _slideCombo, HalfCardInner, HalfLabelW));
 
-        var hidePanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card, Dock = DockStyle.Fill };
+        var hidePanel = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1, BackColor = Theme.Card };
         hidePanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         _animHideTitle = new Label { Text = Loc.T("Исчезание"), AutoSize = true, Font = Theme.Section, ForeColor = Theme.Killer, Margin = new Padding(0, 0, 0, Theme.Sp3) };
         hidePanel.Controls.Add(_animHideTitle);
-        hidePanel.Controls.Add(FieldRow(Loc.T("Тип:"), _animHide, 253));
-        hidePanel.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _hideDur, 253));
-        hidePanel.Controls.Add(FieldRow(Loc.T("Скорость:"), _hideSpd, 253));
-        hidePanel.Controls.Add(FieldRow(Loc.T("Slide из:"), _hideSlideCombo, 253));
-        _animGrid.Controls.Add(NeonCard(showPanel), 0, 0);
-        _animGrid.Controls.Add(NeonCard(hidePanel), 1, 0);
+        hidePanel.Controls.Add(FieldRow(Loc.T("Тип:"), _animHide, HalfCardInner, HalfLabelW));
+        hidePanel.Controls.Add(FieldRow(Loc.T("Длит., мс:"), _hideDur, HalfCardInner, HalfLabelW));
+        hidePanel.Controls.Add(FieldRow(Loc.T("Скорость:"), _hideSpd, HalfCardInner, HalfLabelW));
+        hidePanel.Controls.Add(FieldRow(Loc.T("Slide из:"), _hideSlideCombo, HalfCardInner, HalfLabelW));
+        var showCard = NeonCard(showPanel);
+        showCard.Margin = new Padding(0, 0, TwoColGap, Theme.Sp3);
+        var hideCard = NeonCard(hidePanel);
+        hideCard.Margin = new Padding(0, 0, 0, Theme.Sp3);
+        _animGrid.Controls.Add(showCard);
+        _animGrid.Controls.Add(hideCard);
         stack.Controls.Add(_animGrid);
         // Кнопки «+ Эффект» — под своими колонками: слева у «Появления», справа у «Исчезания».
         showPanel.Controls.Add(BuildExtrasMini(_extrasPanel));
@@ -837,18 +869,35 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// <summary>Ряд кнопок секции «Снимок»: 3 слота, захват, открыть PNG, сброс зума, сетка, очистка/папка.</summary>
     private Control BuildSnapshotRow()
     {
-        var srcRow = new FlowLayoutPanel { AutoSize = true, Width = ContentW, WrapContents = true, Margin = new Padding(0, 0, 0, Theme.Sp1) };
+        // Строки карточки фиксированы по ширине CardInner (580), чтобы карточка «Снимок»
+        // была ровно ContentW (608) — как и все остальные.
+        var srcRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, Theme.Sp1),
+        };
 
         // Снимки: слева группа «Захват» (жёлтая) — источник содержимого областей захвата,
         // справа «Воспроизведение» (синяя) — снимок, открытый в редакторе и используемый Play.
-        var groupsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, Theme.Sp1) };
+        var groupsRow = new FlowLayoutPanel
+        {
+            AutoSize = false,
+            Width = CardInner,
+            Height = 42,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, Theme.Sp1),
+        };
 
         groupsRow.Controls.Add(new Label
         {
             Text = Loc.T("Захват"),
             ForeColor = Theme.Warn,
             AutoSize = true,
-            Margin = new Padding(0, 8, 6, 0),
+            // 6 px сверху: подпись ровно по центру 34-пиксельных кнопок слота (было 8 — ниже на 2 px).
+            Margin = new Padding(0, 6, 6, 0),
         });
         for (int i = 0; i < SlotCount; i++)
         {
@@ -871,7 +920,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Text = Loc.T("Воспроизведение"),
             ForeColor = Theme.Accent,
             AutoSize = true,
-            Margin = new Padding(12, 8, 6, 0),
+            Margin = new Padding(12, 6, 6, 0),
         });
         for (int i = 0; i < SlotCount; i++)
         {
@@ -889,12 +938,19 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             groupsRow.Controls.Add(b);
         }
         srcRow.Controls.Add(groupsRow);
-        srcRow.SetFlowBreak(groupsRow, true);
 
+        var btnsRow = new FlowLayoutPanel
+        {
+            AutoSize = false,
+            Width = CardInner,
+            Height = 42,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, 2),
+        };
         var btnCapture = SmallButton(Loc.T("Снять экран"));
         btnCapture.Click += (_, _) => CaptureScreen();
         _tooltip.SetToolTip(btnCapture, Loc.T("Снять текущий экран (игра с открытым Tab) в активный слот"));
-        srcRow.Controls.Add(btnCapture);
+        btnsRow.Controls.Add(btnCapture);
         // Кнопка-скрепка открывает PNG/JPEG-скриншот (квадратная, компактная).
         var btnOpen = SmallSquareBtn("");
         btnOpen.Width = 34;
@@ -902,7 +958,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         Emoji.Apply(btnOpen, "paperclip", 16);
         _tooltip.SetToolTip(btnOpen, Loc.T("Открыть свой скриншот Tab в активный слот"));
         btnOpen.Click += (_, _) => OpenPng();
-        srcRow.Controls.Add(btnOpen);
+        btnsRow.Controls.Add(btnOpen);
         // «Сбросить зум» — квадратная кнопка с лупой и минусом (иконка), в ряду со скрепкой и «?».
         var btnResetView = SmallSquareBtn("");
         btnResetView.Width = 34;
@@ -910,14 +966,14 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         Emoji.Apply(btnResetView, "search", 16);
         _tooltip.SetToolTip(btnResetView, Loc.T("Сбросить зум и вписать снимок в окно"));
         btnResetView.Click += (_, _) => FitZoomButton();
-        srcRow.Controls.Add(btnResetView);
+        btnsRow.Controls.Add(btnResetView);
         var btnHelp = SmallSquareBtn("");
         btnHelp.Width = 34;
         btnHelp.Height = 34;
         Emoji.Apply(btnHelp, "question", 16);
         _tooltip.SetToolTip(btnHelp, Loc.T("Показать/скрыть справку по управлению"));
         btnHelp.Click += (_, _) => ToggleHelp();
-        srcRow.Controls.Add(btnHelp);
+        btnsRow.Controls.Add(btnHelp);
         // Кнопка «Сетка» — квадратная с рисунком сетки 3×3 (без текста и внешних рамок).
         var btnGrid = SmallSquareBtn("");
         btnGrid.Width = 34;
@@ -932,7 +988,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             btnGrid.Invalidate();
             _canvas.Invalidate();
         };
-        srcRow.Controls.Add(btnGrid);
+        btnsRow.Controls.Add(btnGrid);
         // Очистить активный слот (с подтверждением) — квадратная с корзиной.
         var btnClearSlot = SmallSquareBtn("");
         btnClearSlot.Width = 34;
@@ -940,7 +996,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         Emoji.Apply(btnClearSlot, "trash", 16);
         _tooltip.SetToolTip(btnClearSlot, Loc.T("Очистить снимок в активном слоте (с подтверждением)"));
         btnClearSlot.Click += (_, _) => DeleteSavedSnapshot(ask: true);
-        srcRow.Controls.Add(btnClearSlot);
+        btnsRow.Controls.Add(btnClearSlot);
+        srcRow.Controls.Add(btnsRow);
         // Подпись «где хранится» — на отдельной строке, рядом маленькая кнопка-папка.
         var pathLabel = new Label
         {
@@ -951,12 +1008,21 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Margin = new Padding(0, 0, 0, Theme.Sp2),
             MaximumSize = new Size(480, 0),
         };
-        var pathRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
+        // Авто-высота: путь может перенестись на 2 строки (длинный профиль пользователя) —
+        // фиксированная высота 28 обрезала вторую строку снизу.
+        var pathRow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            Margin = new Padding(0, 0, 0, 2),
+        };
         pathRow.Controls.Add(pathLabel);
         // Маленькая кнопка-папка открывает папку со снимком.
         var btnOpenFolder = SmallSquareBtn("");
         btnOpenFolder.Width = 22;
         btnOpenFolder.Height = 22;
+        btnOpenFolder.Margin = new Padding(4, 0, 0, 0);
         Emoji.Apply(btnOpenFolder, "folder", 14);
         _tooltip.SetToolTip(btnOpenFolder, Loc.T("Открыть папку, где хранится снимок (layout_source.png)"));
         btnOpenFolder.Click += (_, _) =>
@@ -973,7 +1039,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             }
         };
         pathRow.Controls.Add(btnOpenFolder);
-        srcRow.SetFlowBreak(pathRow, true);
         srcRow.Controls.Add(pathRow);
         RefreshSlotChecks();
         return srcRow;
@@ -1142,30 +1207,27 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Width = 568,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = Theme.Card,
-            Padding = new Padding(10, 8, 10, 8),
             Margin = new Padding(0, 0, 0, 4),
         };
 
         var hint = new Label
         {
             Text = Loc.T("Панели — область выживших нарезается автоматически, Фигуры — свои области вручную."),
-            AutoSize = false,
-            Width = 548,
-            Height = 30,
+            AutoSize = true,
+            MaximumSize = new Size(CardInner, 0),
             ForeColor = Theme.Dim,
             Font = Theme.Small,
-            Margin = new Padding(0, 0, 0, 4),
+            Margin = new Padding(0, 0, 0, 6),
         };
         box.Controls.Add(hint);
 
         var modeRow = new TableLayoutPanel
         {
             AutoSize = false,
-            Width = 548,
+            Width = CardInner,
             Height = 34,
             ColumnCount = 2,
             RowCount = 1,
@@ -1200,11 +1262,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Width = 568,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = Theme.Card,
-            Padding = new Padding(10, 8, 10, 8),
             Margin = new Padding(0, 0, 0, 4),
         };
 
@@ -1256,17 +1316,18 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         box.Controls.Add(_manualZonesPanel);
         RebuildManualZonesPanel();
 
-        // Чекбоксы объектов в 2 колонки.
+        // Чекбоксы объектов в 2 колонки на всю ширину карточки (колонки равные, 290 px).
         var grid = new TableLayoutPanel
         {
             AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
             RowCount = 4,
             Margin = new Padding(0, 6, 0, 0),
             BackColor = Theme.Card,
         };
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, CardInner / 2));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, CardInner / 2));
         for (int r = 0; r < 4; r++)
             grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         autoBlock.Controls.Add(grid);
@@ -1362,6 +1423,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _killerInfo.Font = Theme.Small;
         _killerInfo.AutoSize = true;
         _killerInfo.MaximumSize = new Size(CardInner, 0);
+        _killerInfo.Visible = false; // пустая подпись не должна занимать строку в карточке
         box.Controls.Add(_killerInfo);
 
         return box;
@@ -1372,9 +1434,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     {
         if (_sync) return;
         L.ZoneMode = mode;
-        // Запоминаем выбор в конфиге: базовый профиль перезаписать нельзя,
-        // поэтому режим хранится отдельно от файла профиля.
-        _settings.ZoneModePreference = mode;
+        // Режим — часть профиля: применяется сразу и пишется в файл профиля (только поле
+        // режима, остальные правки раскладки остаются несохранёнными до «Сохранить»).
+        // _savedLayout держим в том же режиме, чтобы переключатель не помечал профиль
+        // изменённым и отмена не возвращала старый режим.
+        _savedLayout.ZoneMode = mode;
+        LayoutProfiles.SaveZoneMode(_settings.ActiveLayout, mode);
         _settings.Save();
         if (_btnZoneAuto != null && _btnZoneManual != null)
         {
@@ -1399,12 +1464,17 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         bool manual = mode == 1;
         if (_autoZoneBlock != null)
             _autoZoneBlock.Visible = !manual;
-        // Чтобы экран не был пустым при первом переключении в ручной режим —
-        // создаём заготовку зоны (кроп+вывод), если ручных зон ещё нет.
-        if (manual && L.ManualZones.Count == 0)
+        // Чтобы экран не был пустым при переключении в «Фигуры» — создаём заготовку зоны
+        // (кроп+вывод), если зон «Фигур» ещё нет (зоны «Панелей» не считаются: у режимов
+        // свои наборы, и в «Фигурах» без фигур профиль выглядел бы пустым).
+        if (manual && !L.HasFigureZone)
             AddManualZone();
         RebuildManualZonesPanel();
-        Touch();
+        // Переключатель «Панели/Фигуры» применяется сразу и пишется в профиль (только поле
+        // режима) — _savedLayout обновлён в том же режиме, поэтому сам переключатель НЕ
+        // помечает профиль несохранённым (иначе при закрытии редактор спрашивал
+        // «сохранить изменения?» без единой правки). Если в ручном режиме создана
+        // заготовка зоны — dirty уже поставил AddManualZone.
         _canvas.Invalidate();
     }
 
@@ -1417,61 +1487,77 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _manualZonesPanel.Controls.Clear();
         _manualZoneButtons.Clear();
         _manualZoneCards.Clear();
-        _manualZonesPanel.Visible = L.ZoneMode == 1;
-        if (L.ZoneMode == 1)
+        // Панель ручных зон видна в обоих режимах, но содержимое раздельное:
+        // «Фигуры» — «+ Создать зону» + «+ Создать ряд» + список своих зон;
+        // «Панели» — только «+ Создать зону» и свои доп. зоны (список зон «Фигур» сюда не попадает).
+        _manualZonesPanel.Visible = true;
+        bool panelMode = L.ZoneMode != 1;
         {
-            // Кнопки «Создать зону» и «Создать ряд» — две равные колонки на всю ширину.
-            var addRowBtns = new TableLayoutPanel
-            {
-                AutoSize = false,
-                Height = 40,
-                ColumnCount = 2,
-                RowCount = 1,
-                Width = ContentW,
-                Margin = new Padding(0, Theme.Sp1, 0, 0),
-                BackColor = Theme.Bg,
-            };
-            addRowBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            addRowBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            addRowBtns.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             var addBtn = SmallButton("+ " + Loc.T("Создать зону"), primary: false);
-            addBtn.Dock = DockStyle.Fill;
-            addBtn.Margin = new Padding(0, 0, 4, 0);
             addBtn.Click += (_, _) => AddManualZone();
             _btnAddManualZone = addBtn;
-            addRowBtns.Controls.Add(addBtn, 0, 0);
-
-            var addRowBtn = SmallButton("+ " + Loc.T("Создать ряд"), primary: false);
-            addRowBtn.Dock = DockStyle.Fill;
-            addRowBtn.Margin = new Padding(4, 0, 0, 0);
-            _tooltip.SetToolTip(addRowBtn, Loc.T("Создать зону-ряд: N фигур в ряд из колонок кропа"));
-            addRowBtn.Click += (_, _) => AddRowZone();
-            _btnAddRowZone = addRowBtn;
-            addRowBtns.Controls.Add(addRowBtn, 1, 0);
-            _manualZonesPanel.Controls.Add(addRowBtns);
-
-            // Список зон — сеткой в 2 столбца: компактная карточка на каждую зону
-            // (кнопка-форма, «Захват/Вывод», ✎, ✕). Строка полной ширины убрана — длинный
-            // одно-столбцовый список было неудобно листать.
-            if (L.ManualZones.Count > 0)
+            _btnAddRowZone = null;
+            if (panelMode)
             {
-                const int cardW = (CardInner - Theme.Sp2) / 2; // две колонки с зазором 8
+                // В «Панелях» — одна кнопка на всю ширину: «Создать ряд» там не нужен.
+                addBtn.Width = CardInner;
+                addBtn.Margin = new Padding(0, Theme.Sp1, 0, 0);
+                _manualZonesPanel.Controls.Add(addBtn);
+            }
+            else
+            {
+                // Кнопки «Создать зону» и «Создать ряд» — две равные колонки на всю ширину.
+                var addRowBtns = new TableLayoutPanel
+                {
+                    AutoSize = false,
+                    Height = 40,
+                    ColumnCount = 2,
+                    RowCount = 1,
+                    Width = CardInner,
+                    Margin = new Padding(0, Theme.Sp1, 0, 0),
+                    BackColor = Theme.Bg,
+                };
+                addRowBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                addRowBtns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                addRowBtns.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                addBtn.Dock = DockStyle.Fill;
+                addBtn.Margin = new Padding(0, 0, 4, 0);
+                addRowBtns.Controls.Add(addBtn, 0, 0);
+
+                var addRowBtn = SmallButton("+ " + Loc.T("Создать ряд"), primary: false);
+                addRowBtn.Dock = DockStyle.Fill;
+                addRowBtn.Margin = new Padding(4, 0, 0, 0);
+                _tooltip.SetToolTip(addRowBtn, Loc.T("Создать зону-ряд: N фигур в ряд из колонок кропа"));
+                addRowBtn.Click += (_, _) => AddRowZone();
+                _btnAddRowZone = addRowBtn;
+                addRowBtns.Controls.Add(addRowBtn, 1, 0);
+                _manualZonesPanel.Controls.Add(addRowBtns);
+            }
+
+            // Список зон текущего режима — сеткой в 2 столбца: компактная карточка на каждую зону
+            // (кнопка-форма, «Захват/Вывод», ✎, ✕). Зоны другого режима сюда не попадают.
+            {
+                const int cardW = (CardInner - TwoColGap) / 2; // 286 — две равные колонки с зазором 8
                 var zonesGrid = new TableLayoutPanel
                 {
                     AutoSize = true,
                     AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    Width = ContentW,
                     ColumnCount = 2,
                     RowCount = 0,
                     Margin = new Padding(0, 4, 0, 0),
                     BackColor = Theme.Bg,
                 };
+                // Левая колонка шире на зазор: карточка 286 + margin справа 8 = ячейка 294,
+                // правая — 286. Итого 580 = ширина внутренней области карточки.
+                zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW + TwoColGap));
                 zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW));
-                zonesGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, cardW));
+                int shown = 0;
                 for (int i = 0; i < L.ManualZones.Count; i++)
                 {
                     int idx = i;
                     var z = L.ManualZones[i];
+                    if (!ZoneInMode(z))
+                        continue;
                     var name = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (idx + 1) : LocalizedName(z.Name);
                     // Карточка зоны: кнопка-фигура, переключатели «Захват/Вывод», ✎, ✕.
                     var card = new TableLayoutPanel
@@ -1481,15 +1567,18 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                         Height = 40,
                         ColumnCount = 5,
                         RowCount = 1,
-                        Margin = new Padding(0, 2, (idx % 2 == 0 ? 4 : 0), 0),
+                        Margin = new Padding(0, 2, (shown % 2 == 0 ? TwoColGap : 0), 0),
                         BackColor = Theme.Card,
                     };
-                    // Колонки фиксированные (не Relative): текст «Захват»/«Вывод» не обрезается.
+                    // Колонки в сумме ровно ширина карточки: фигура 52, переключатели делят
+                    // остаток поровну (по 89), кнопки ✎/✕ — по 28. Раньше колонки были
+                    // фиксированные (52/82/82/26/26 = 268 < 286), и весь остаток уходил
+                    // последней колонке — кнопка ✕ разъезжалась (38–42 px вместо 26).
                     card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
-                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
-                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
-                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 26));
-                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 26));
+                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
+                    card.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 28));
                     card.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
                     // Номер зоны — порядок в списке (создание), подпись кнопки — её имя.
@@ -1575,18 +1664,24 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     card.Controls.Add(del, 4, 0);
                     _manualZoneCards[idx] = card;
 
-                    int gridRow = idx / 2;
+                    int gridRow = shown / 2;
                     if (zonesGrid.RowStyles.Count <= gridRow)
                         zonesGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
                     zonesGrid.RowCount = gridRow + 1;
-                    zonesGrid.Controls.Add(card, idx % 2, gridRow);
+                    zonesGrid.Controls.Add(card, shown % 2, gridRow);
+                    shown++;
                 }
-                _manualZonesPanel.Controls.Add(zonesGrid);
+                if (shown > 0)
+                    _manualZonesPanel.Controls.Add(zonesGrid);
             }
         }
         _manualZonesPanel.ResumeLayout(true);
         RefreshSelectionHighlights();
     }
+
+    /// <summary>Зона относится к текущему режиму: созданные в «Фигурах» (PanelMode=false)
+    /// видны и выводятся только в «Фигурах», созданные в «Панелях» (PanelMode=true) — только в «Панелях».</summary>
+    private bool ZoneInMode(AreaConfig z) => z.PanelMode == (L.ZoneMode != 1);
 
     /// <summary>Подсвечивает выбранный объект в панелях «Области» и «Объекты» и прокручивает к нему список.</summary>
     private void RefreshSelectionHighlights()
@@ -1631,6 +1726,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     // сверяем актуальность (позиция/размер/форма могли поменяться) и пересчитываем только
     // при несовпадении — это быстрее, чем сбрасывать весь кэш в Touch() на каждом шаге.
     private readonly Dictionary<int, (float L, float T, float W, float H, int Shape, int ImgW, int ImgH, int Gen, Bitmap Bmp)> _zoneCropCache = new();
+    // Запомненная свободная геометрия зоны (до подгонки под форму): чтобы возврат из
+    // круга/квадрата/ромба/гекса в «Прямоугольник» восстановил прежний прямоугольник.
+    private readonly Dictionary<AreaConfig, (float L, float T, float W, float H, bool OutExplicit, int OutW, int OutH)> _freeZoneGeom = new();
 
     /// <summary>Сбрасывает кэш кропов ручных зон (снимок или раскладка изменились).</summary>
     private void ClearZoneCropCache()
@@ -1716,8 +1814,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     /// не искажались на неквадратной кнопке.</summary>
     private static void PaintShapeButton(object sender, PaintEventArgs e, int shape)
     {
-        var b = (Button)sender;
-        var g = e.Graphics;
+        if (sender is Button btn)
+            PaintShapeButton(btn, e.Graphics, shape);
+    }
+
+    private static void PaintShapeButton(Button b, Graphics g, int shape)
+    {
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         using var pen = new Pen(b.ForeColor, 1.7f);
         // Квадрат по центру кнопки: фигура должна оставаться правильной (1:1).
@@ -1744,7 +1846,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             case AreaShape.Hexagon:
                 {
                     // Вертикальный гекс: ширина 0.866 × высоты (как в HexagonPoints/рендере).
-                    float nrx = side * 0.866f / 2f;
+                    float nrx = side * AreaShape.HexRatio / 2f;
                     var pts = new[]
                     {
                         new PointF(cx, r.Y),
@@ -1758,10 +1860,17 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 }
                 break;
             case AreaShape.Square:
+                // Квадрат — 1:1.
                 g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
                 break;
             default:
-                g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+                // Прямоугольник — заметно шире, чем выше (раньше рисовался таким же
+                // квадратом, как «Квадрат», и кнопки были неразличимы).
+                {
+                    float rw = Math.Min(b.Width - 8f, side + 8f);
+                    float rh = Math.Max(8f, rw * 0.62f);
+                    g.DrawRectangle(pen, cx - rw / 2f, cy - rh / 2f, rw, rh);
+                }
                 break;
         }
     }
@@ -1801,26 +1910,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     private void AddManualZone()
     {
         PushUndo();
-        var z = new AreaConfig
-        {
-            Name = Loc.T("Зона") + " " + (L.ManualZones.Count + 1),
-            Enabled = true,
-            ShowOutput = true,
-            CaptLeft = 0.4f,
-            CaptTop = 0.4f,
-            CaptWidth = 0.2f,
-            CaptHeight = 0.12f,
-            // Вывод сразу виден отдельно от кропа — правее/ниже, чтобы две сущности
-            // не слипались и их можно было двигать по отдельности.
-            X = 0.62f,
-            Y = 0.5f,
-            Scale = 1f,
-            AnimShow = AnimKind.Slide,
-            AnimHide = AnimKind.Fade,
-            // Рамка по умолчанию ВЫКЛЮЧЕНА: у зоны уже есть обычный контур,
-            // лишняя белая обводка не нужна; подложка у новых зон тоже выключена.
-            Frame = new FrameStyle { BackdropEnabled = false },
-        };
+        // Зона принадлежит режиму, в котором её создали: «Панели» не смешиваются с «Фигурами».
+        // Вывод сразу виден отдельно от кропа — правее/ниже, чтобы две сущности не слипались
+        // и их можно было двигать по отдельности; рамка по умолчанию выключена.
+        var z = LayoutSettings.NewManualZone(L.ManualZones.Count + 1, L.ZoneMode != 1);
         L.ManualZones.Add(z);
         RebuildManualZonesPanel();
         SelectItem(ManualBase + (L.ManualZones.Count - 1));
@@ -1838,7 +1931,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
         // Берём ПОСЛЕДНИЙ выставленный ряд (до 9 фигур): именно его позиции «ввода» и «вывода»
         // пользователь настроил вручную, и новый ряд должен повторять их с одним шагом смещения.
-        var shaped = L.ManualZones.Where(z => z.Shape != AreaShape.Rectangle).ToList();
+        // Только зоны «Фигур» — доп. зоны «Панелей» в ряды не входят.
+        var shaped = L.ManualZones.Where(z => z.Shape != AreaShape.Rectangle && !z.PanelMode).ToList();
         int rowsDone = shaped.Count / 9;
         int tail = shaped.Count % 9;
         var template = tail >= 3
@@ -1850,7 +1944,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             var from777 = LayoutProfiles.Load("777");
             if (from777 != null)
-                template = from777.ManualZones.Where(z => z.Shape != AreaShape.Rectangle).Take(9).ToList();
+                template = from777.ManualZones.Where(z => z.Shape != AreaShape.Rectangle && !z.PanelMode).Take(9).ToList();
         }
         if (template.Count >= 3)
         {
@@ -1910,7 +2004,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
             (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
             (Loc.T("Ромб"), AreaShape.Rhombus, capW, capH, 90, 90),
-            (Loc.T("Шестиугольник"), AreaShape.Hexagon, capW, capH, (int)Math.Round(90 * hexRatio), 90),
+            (Loc.T("Шестиугольник"), AreaShape.Hexagon, capW * hexRatio, capH, (int)Math.Round(90 * hexRatio), 90),
             (Loc.T("Квадрат"), AreaShape.Square, capW, capH, 90, 90),
             (Loc.T("Квадрат"), AreaShape.Square, capW, capH, 90, 90),
             (Loc.T("Квадрат"), AreaShape.Square, capW, capH, 90, 90),
@@ -2057,7 +2151,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             AutoSize = false,
             Height = 42,
-            Width = ContentW,
+            Width = CardInner,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 2, 0, 0),
@@ -2078,7 +2172,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
     private static void StyleZoneButton(Button b, Color accent)
     {
-        b.Width = ContentW;
         b.Height = 38;
         b.FlatStyle = FlatStyle.Flat;
         b.BackColor = Theme.InputBg;
@@ -2088,6 +2181,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         b.TextAlign = ContentAlignment.MiddleLeft;
         b.Padding = new Padding(14, 0, 0, 0);
         b.Font = Theme.Font;
+        // Тонкая рамка своего цвета (как заливка при нажатии), чтобы кнопки зон различались в режиме «Панели».
+        if (b is NeonButton nb) nb.BorderColor = accent;
     }
 
     // ------------------------------------------------------------------ выбор и детали
@@ -2247,10 +2342,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 _hideSpd.Value = z.HideSpeed;
                 _posX.Value = Math.Clamp((int)(z.X * _imgW), 0, (int)_posX.Maximum);
                 _posY.Value = Math.Clamp((int)(z.Y * _imgH), 0, (int)_posY.Maximum);
-                // Форма зоны: ромб/прямоугольник. Поле «В ряду» больше не используется
-                // (ряд теперь — N отдельных зон-ромбов), оставлено скрытым.
-                _rowCount.Enabled = false;
-                _rowCount.Value = Math.Clamp(z.RowCount < 1 ? 4 : z.RowCount, 1, 16);
                 // Обновляем подсветку кнопки в списке ручных зон (кроп-индекс).
                 RefreshManualZoneButtons(ManualBase + zIdx);
                 // Заполняем поля «Захват» (кроп) — только при выборе захвата (не вывода).
@@ -2605,7 +2696,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             UpdateStatus(Loc.T("Секция скопирована."));
             return;
         }
-        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy) and not (>= ManualBase))
+        if (_selection is not (>= 0 and < 4) and not (SelKiller or SelMy or SelMap) and not (>= ManualBase))
         {
             _copiedInfo.Text = Loc.T("Копировать можно только настройки игрока или подношения.");
             return;
@@ -2634,42 +2725,61 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             _copiedInfo.Text = Loc.T("Выберите объект для вставки настроек.");
             return;
         }
+        // Проверяем, что секция скопирована, ДО PushUndo: иначе пустая вставка клала
+        // в историю снимок без изменений и зажигала кнопку «Отменить».
+        bool has = which switch
+        {
+            "pos" => _copiedPos != null,
+            "show" => _copiedShow != null,
+            "hide" => _copiedHide != null,
+            "frame" => _copiedFrame != null && FrameOf() != null,
+            _ => false,
+        };
+        if (!has)
+        {
+            _copiedInfo.Text = Loc.T("Сначала скопируйте секцию.");
+            return;
+        }
         var o = CurrentTarget();
         // Снимок состояния ДО вставки — чтобы Ctrl+Z вернул прежние позицию/анимации.
         PushUndo();
         switch (which)
         {
             case "pos":
-                if (_copiedPos is not { } pos) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
-                // «Позиция и масштаб» применяем ко всем выделенным (мультивыбор) либо к одному объекту.
-                foreach (var t in _multiSel.Count > 0 ? new List<int>(_multiSel) : new List<int> { _selection })
+                if (_copiedPos is { } pos)
                 {
-                    if (t >= 0 && t < 4)
+                    // «Позиция и масштаб» применяем ко всем выделенным (мультивыбор) либо к одному объекту.
+                    foreach (var t in _multiSel.Count > 0 ? new List<int>(_multiSel) : new List<int> { _selection })
                     {
-                        var pp = L.Panels[t];
-                        pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.SetOutPixels(pos.OutW, pos.OutH, _imgW, _imgH);
-                    }
-                    else if (t is SelKiller or SelMy or SelMap or >= ManualBase)
-                    {
-                        var aa = AreaItem(t);
-                        aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.SetOutPixels(pos.OutW, pos.OutH, _imgW, _imgH);
+                        if (t >= 0 && t < 4)
+                        {
+                            var pp = L.Panels[t];
+                            pp.X = pos.X; pp.Y = pos.Y; pp.Scale = pos.Scale; pp.SetOutPixels(pos.OutW, pos.OutH, _imgW, _imgH);
+                        }
+                        else if (t is SelKiller or SelMy or SelMap or >= ManualBase)
+                        {
+                            var aa = AreaItem(t);
+                            aa.X = pos.X; aa.Y = pos.Y; aa.Scale = pos.Scale; aa.SetOutPixels(pos.OutW, pos.OutH, _imgW, _imgH);
+                        }
                     }
                 }
                 break;
             case "show":
-                if (_copiedShow is not { } sh) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
-                if (o is PanelConfig p2) { p2.AnimShow = sh.AnimShow; p2.ShowDurationMs = sh.ShowDur; p2.ShowSpeed = sh.ShowSpd; p2.SlideFrom = sh.SlideFrom; CopyExtras(sh.Extras, p2.ShowExtras); }
-                if (o is AreaConfig a2) { a2.AnimShow = sh.AnimShow; a2.ShowDurationMs = sh.ShowDur; a2.ShowSpeed = sh.ShowSpd; a2.SlideFrom = sh.SlideFrom; CopyExtras(sh.Extras, a2.ShowExtras); }
+                if (_copiedShow is { } sh)
+                {
+                    if (o is PanelConfig p2) { p2.AnimShow = sh.AnimShow; p2.ShowDurationMs = sh.ShowDur; p2.ShowSpeed = sh.ShowSpd; p2.SlideFrom = sh.SlideFrom; CopyExtras(sh.Extras, p2.ShowExtras); }
+                    if (o is AreaConfig a2) { a2.AnimShow = sh.AnimShow; a2.ShowDurationMs = sh.ShowDur; a2.ShowSpeed = sh.ShowSpd; a2.SlideFrom = sh.SlideFrom; CopyExtras(sh.Extras, a2.ShowExtras); }
+                }
                 break;
             case "hide":
-                if (_copiedHide is not { } hd) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
-                if (o is PanelConfig p3) { p3.AnimHide = hd.AnimHide; p3.HideDurationMs = hd.HideDur; p3.HideSpeed = hd.HideSpd; p3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, p3.HideExtras); }
-                if (o is AreaConfig a3) { a3.AnimHide = hd.AnimHide; a3.HideDurationMs = hd.HideDur; a3.HideSpeed = hd.HideSpd; a3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, a3.HideExtras); }
+                if (_copiedHide is { } hd)
+                {
+                    if (o is PanelConfig p3) { p3.AnimHide = hd.AnimHide; p3.HideDurationMs = hd.HideDur; p3.HideSpeed = hd.HideSpd; p3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, p3.HideExtras); }
+                    if (o is AreaConfig a3) { a3.AnimHide = hd.AnimHide; a3.HideDurationMs = hd.HideDur; a3.HideSpeed = hd.HideSpd; a3.HideSlideFrom = hd.HideSlideFrom; CopyExtras(hd.Extras, a3.HideExtras); }
+                }
                 break;
             case "frame":
-                if (_copiedFrame is not { } fr) { _copiedInfo.Text = Loc.T("Сначала скопируйте секцию."); return; }
-                var ff = FrameOf();
-                if (ff != null)
+                if (_copiedFrame is { } fr && FrameOf() is { } ff)
                     ApplyFrameStyle(ff, fr.Clone());
                 break;
         }
@@ -2681,13 +2791,16 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     }
 
     /// <summary>Заголовок секции с маленькими квадратными кнопками «копировать/вставить» справа.</summary>
-    private Control SectionHeader(string title, string which)
+    private Control SectionHeader(string title, string which, int width = ContentW)
     {
-        var row = new TableLayoutPanel { AutoSize = false, Width = ContentW, Height = 34, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 8, 0, 2) };
+        // Колонок под кнопки ровно столько, сколько их есть: у «Рамки» 3 (⧉, ⇪, применить всем),
+        // у остальных 2. Раньше у «Позиции и масштаба» была лишняя пустая колонка 32 px —
+        // иконки не прижимались к правому краю и не совпадали с «Рамкой».
+        int btnCols = which == "frame" ? 3 : 2;
+        var row = new TableLayoutPanel { AutoSize = false, Width = width, Height = 34, ColumnCount = 1 + btnCols, RowCount = 1, Margin = new Padding(0, 8, 0, 2) };
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
+        for (int i = 0; i < btnCols; i++)
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 32));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(new Label
         {
@@ -2718,10 +2831,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             _tooltip.SetToolTip(applyAll, Loc.T("Применить рамку ко всем элементам профиля"));
             applyAll.Click += (_, _) =>
             {
-                PushUndo();
                 var src = FrameOf()?.Clone();
                 if (src == null)
                     return;
+                PushUndo();
                 foreach (var p in L.Panels)
                     ApplyFrameStyle(p.Frame, src.Clone());
                 ApplyFrameStyle(L.KillerOffering.Frame, src.Clone());
@@ -2848,8 +2961,6 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                     a.HideSpeed = hideSpd;
                     a.ShowExtras = _detailShowExtras.Select(e => e.Clone()).ToList();
                     a.HideExtras = _detailHideExtras.Select(e => e.Clone()).ToList();
-                    if (a.Shape != AreaShape.Rectangle)
-                        a.RowCount = Math.Clamp((int)_rowCount.Value, 1, 16);
                 }
                 else if (o is PanelConfig p)
                 {
@@ -2987,7 +3098,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             {
                 var a = AreaItem(_selection);
                 _outW.Value = Math.Clamp(a.OutPixelsW(_imgW) > 0 ? a.OutPixelsW(_imgW) : (int)(a.CaptWidth * _imgW), 1, 4000);
-                _outH.Value = Math.Clamp(a.OutH > 0 ? a.OutH : (int)(a.CaptHeight * _imgH), 1, 4000);
+                _outH.Value = Math.Clamp(a.OutPixelsH(_imgH) > 0 ? a.OutPixelsH(_imgH) : (int)(a.CaptHeight * _imgH), 1, 4000);
             }
             SyncDetailFields();
         }
@@ -3364,18 +3475,123 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         }
     }
 
-    /// <summary>Меняет форму выбранной зоны (ромб/круг/шестиугольник/квадрат/прямоугольник).</summary>
+    /// <summary>Меняет форму выбранной зоны (ромб/круг/шестиугольник/квадрат/прямоугольник).
+    /// Захват и вывод подгоняются под правильные пропорции формы (центр сохраняется),
+    /// иначе форма искажалась бы исходным прямоугольником зоны. При возврате в «Прямоугольник»
+    /// восстанавливается прежний свободный прямоугольник зоны (а если его не было —
+    /// область раскрывается в прямоугольник пропорций стандартной зоны). Ресайз после этого
+    /// снова свободный, Shift сохраняет пропорции.</summary>
     private void SetZoneShape(int shape)
     {
         if (_selection is < ManualBase)
             return;
         var a = AreaItem(_selection);
         if (a == null) return;
+        if (a.Shape == shape)
+            return;
         PushUndo();
+        int oldShape = a.Shape;
+        if (oldShape == AreaShape.Rectangle && _imgW > 0 && _imgH > 0)
+        {
+            // Запоминаем свободную геометрию прямоугольника, чтобы вернуть её обратно.
+            int ow0 = a.OutPixelsW(_imgW), oh0 = a.OutPixelsH(_imgH);
+            _freeZoneGeom[a] = (a.CaptLeft, a.CaptTop, a.CaptWidth, a.CaptHeight,
+                ow0 > 0 || oh0 > 0, ow0, oh0);
+        }
         a.Shape = shape;
+        if (shape == AreaShape.Rectangle)
+        {
+            if (_freeZoneGeom.TryGetValue(a, out var free))
+            {
+                a.CaptLeft = free.L;
+                a.CaptTop = free.T;
+                a.CaptWidth = free.W;
+                a.CaptHeight = free.H;
+                if (free.OutExplicit)
+                    a.SetOutPixels(free.OutW, free.OutH, _imgW, _imgH);
+            }
+            else
+            {
+                WidenToRectangle(a);
+            }
+            _freeZoneGeom.Remove(a);
+            ClearZoneCropCache();
+        }
+        else if (_imgW > 0 && _imgH > 0)
+        {
+            FitAreaToShape(a, shape);
+        }
         PopShapePickHighlight();
+        if (_selection is >= ManualBase)
+            SyncDetailFields();
         Touch();
         _canvas.Invalidate();
+    }
+
+    /// <summary>Раскрывает область формы (круг/квадрат/ромб/гекс) в прямоугольник, когда
+    /// прежний прямоугольник зоны не запомнен: высота сохраняется, ширина — пропорций
+    /// стандартной зоны «Создать зону» (0.2×0.12 кадра, т.е. заметно шире высоты; в пределах
+    /// снимка). Вывод (если задан явно) тоже расширяется до этих пропорций.</summary>
+    private void WidenToRectangle(AreaConfig a)
+    {
+        if (_imgW <= 0 || _imgH <= 0)
+            return;
+        // Пропорции прямоугольника новой зоны (AddManualZone: 0.2×0.12 в долях кадра).
+        float aspect = (0.20f * _imgW) / Math.Max(1f, 0.12f * _imgH);
+        float px = a.CaptLeft * _imgW;
+        float py = a.CaptTop * _imgH;
+        float pw = Math.Max(2f, a.CaptWidth * _imgW);
+        float ph = Math.Max(2f, a.CaptHeight * _imgH);
+        float w = Math.Min(_imgW, ph * aspect);
+        float h = ph;
+        float x = Math.Clamp(px + (pw - w) / 2f, 0f, Math.Max(0f, _imgW - w));
+        float y = Math.Clamp(py, 0f, Math.Max(0f, _imgH - h));
+        a.CaptLeft = x / _imgW;
+        a.CaptTop = y / _imgH;
+        a.CaptWidth = w / _imgW;
+        a.CaptHeight = h / _imgH;
+
+        int ow = a.OutPixelsW(_imgW), oh = a.OutPixelsH(_imgH);
+        if (ow > 0 || oh > 0)
+        {
+            float sc = a.Scale <= 0 ? 1f : a.Scale;
+            float bw = Math.Max(6f, a.CaptWidth * _imgW);
+            float bh = Math.Max(6f, a.CaptHeight * _imgH);
+            int nh = oh > 0 ? oh : (int)Math.Round(bh * sc);
+            int nw = (int)Math.Round(Math.Max(1, nh) * aspect);
+            if (ow <= 0 && oh <= 0)
+                nw = (int)Math.Round(bw * sc);
+            a.SetOutPixels(Math.Max(1, nw), Math.Max(1, nh), _imgW, _imgH);
+        }
+        ClearZoneCropCache();
+    }
+
+    /// <summary>Подгоняет захват и явно заданный вывод ручной зоны под правильные пропорции
+    /// формы (AreaShape.Fit: центр сохраняется, размер вписывается в прежний прямоугольник).</summary>
+    private void FitAreaToShape(AreaConfig a, int shape)
+    {
+        var capPx = new RectangleF(a.CaptLeft * _imgW, a.CaptTop * _imgH,
+            a.CaptWidth * _imgW, a.CaptHeight * _imgH);
+        var fitCap = AreaShape.Fit(shape, capPx);
+        a.CaptLeft = Math.Clamp(fitCap.X / _imgW, 0f, 1f);
+        a.CaptTop = Math.Clamp(fitCap.Y / _imgH, 0f, 1f);
+        a.CaptWidth = Math.Min(1f - a.CaptLeft, Math.Max(0.002f, fitCap.Width / _imgW));
+        a.CaptHeight = Math.Min(1f - a.CaptTop, Math.Max(0.002f, fitCap.Height / _imgH));
+
+        // Явный размер вывода (OutW/OutH/OutFrac) тоже приводим к пропорциям формы.
+        int ow = a.OutPixelsW(_imgW), oh = a.OutPixelsH(_imgH);
+        if (ow > 0 || oh > 0)
+        {
+            float sc = a.Scale <= 0 ? 1f : a.Scale;
+            float bw = Math.Max(6f, a.CaptWidth * _imgW);
+            float bh = Math.Max(6f, a.CaptHeight * _imgH);
+            float w = ow > 0 ? ow : bw * sc;
+            float h = oh > 0 ? oh : bh * sc;
+            var fitOut = AreaShape.Fit(shape, new RectangleF(0, 0, w, h));
+            a.SetOutPixels(Math.Max(1, (int)Math.Round(fitOut.Width)),
+                Math.Max(1, (int)Math.Round(fitOut.Height)), _imgW, _imgH);
+        }
+        ClearZoneCropCache();
     }
 
     /// <summary>Подсветка активной кнопки-формы в секции «Выбранный объект».</summary>
@@ -3444,6 +3660,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         else if (_selection >= ManualBase && _selection < ManualOutBase)
         {
             // Кроп ручной зоны: поля «Ширина/Высота» меняют РАЗМЕР ЗАХВАТА у всех выделенных зон.
+            // Размеры свободные (форма следует за зоной); идеальные пропорции даёт Shift-ресайз.
             _sync = true;
             try
             {
@@ -3462,7 +3679,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         }
         else
         {
-            // Панели и зоны вывода: размер вывода у всех выделенных.
+            // Панели и зоны вывода: размер вывода у всех выделенных (свободно, без блокировки
+            // пропорций — Shift применяется только при ресайзе мышью).
             _sync = true;
             try
             {
@@ -3629,7 +3847,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _opacityValue.Height = 28;
         _opacityValue.ForeColor = Theme.Dim;
         _opacityValue.Font = Theme.Small;
-        _opacityValue.TextAlign = ContentAlignment.MiddleLeft;
+        // Правое выравнивание: «100%» упирается в правый край колонки полей (как числовые поля ниже).
+        _opacityValue.TextAlign = ContentAlignment.MiddleRight;
 
         _duration.Minimum = 0;
         _duration.Maximum = 600;
@@ -3697,7 +3916,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
         _btnPlay.Text = Loc.T("▶ Воспроизвести");
         // На всю ширину блока (как строки настроек выше).
-        _btnPlay.Width = ContentW;
+        _btnPlay.Width = CardInner;
         _btnPlay.Height = 38;
         _btnPlay.Margin = new Padding(0, 4, 0, 0);
         _btnPlay.FlatStyle = FlatStyle.Flat;
@@ -3714,9 +3933,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             WrapContents = false,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Width = ContentW,
             BackColor = Theme.Card,
-            Padding = new Padding(10, 8, 10, 8),
             Margin = new Padding(0, 0, 0, 4),
         };
         stack.Controls.Add(DisplayRow(Loc.T("Непрозрачность (0 = прозрачно):"), SliderPair(_opacity, _opacityValue)));
@@ -3728,11 +3945,28 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         return stack;
     }
 
-    private static FlowLayoutPanel SliderPair(Control bar, Label value)
+    /// <summary>Строка «слайдер + значение»: слайдер тянется на всю колонку поля, значение
+    /// прижато к её правому краю — правый край совпадает с числовыми полями ниже.</summary>
+    private static Control SliderPair(Control bar, Label value)
     {
-        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        row.Controls.Add(bar);
-        row.Controls.Add(value);
+        var row = new TableLayoutPanel
+        {
+            AutoSize = false,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0),
+            BackColor = Theme.Card,
+            Tag = "sliderPair",
+        };
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+        row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        bar.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        bar.Margin = new Padding(0);
+        row.Controls.Add(bar, 0, 0);
+        value.Anchor = AnchorStyles.Left;
+        value.Margin = new Padding(0);
+        row.Controls.Add(value, 1, 0);
         return row;
     }
 
@@ -3742,7 +3976,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         {
             AutoSize = false,
             Height = 40,
-            Width = ContentW,
+            Width = CardInner,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, 6),
@@ -3761,16 +3995,40 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Margin = new Padding(0),
         }, 0, 0);
         input.Dock = DockStyle.Fill;
-        input.Margin = new Padding(8, 0, 0, 0);
         input.Width = 1;
-        row.Controls.Add(input is NumericUpDown ? (Control)FieldSkin.Wrap(input) : input, 1, 0);
+        if (input is NumericUpDown)
+        {
+            input.Margin = new Padding(8, 0, 0, 0);
+            row.Controls.Add(FieldSkin.Wrap(input), 1, 0);
+        }
+        else if (input is NeonCombo)
+        {
+            // Список (NeonCombo) — ровно в колонке числовых полей: отступ 12 и высота 34
+            // (как у FieldSkin.Wrap), иначе он был на 4 px левее и выше соседних полей.
+            input.Margin = new Padding(12, 3, 0, 3);
+            row.Controls.Add(input, 1, 0);
+        }
+        else if (ReferenceEquals(input.Tag, "sliderPair"))
+        {
+            // Слайдер: свой отступ 4 + внутренние 8 px трека = 12 px, как у полей;
+            // правый край подписи значения — по правому краю колонки полей.
+            input.Margin = new Padding(4, 0, 0, 0);
+            row.Controls.Add(input, 1, 0);
+        }
+        else
+        {
+            input.Margin = new Padding(8, 0, 0, 0);
+            row.Controls.Add(input, 1, 0);
+        }
         return row;
     }
 
     private void RefreshKillerInfo()
     {
-        // Текст зоны с % размера экрана убран по требованию — подпись остаётся пустой.
+        // Текст зоны с % размера экрана убран по требованию — подпись остаётся пустой
+        // и скрыта, чтобы не занимать строку в карточке «Области и объекты».
         _killerInfo.Text = "";
+        _killerInfo.Visible = false;
     }
 
     /// <summary>
@@ -3805,11 +4063,15 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             WrapContents = false,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Margin = new Padding(0, 0, 8, 2),
+            // Без правого отступа: кнопка и блоки эффектов идут ровно по внутренней ширине карточки.
+            Margin = new Padding(0, 0, 0, 2),
             BackColor = Theme.Card,
         };
         var btn = SmallButton("+ " + Loc.T("Эффект"), primary: false);
-        btn.Width = 168;
+        btn.Width = HalfCardInner;
+        // SmallButton несёт правый отступ 8 px — без него кнопка ровно по внутренней ширине
+        // карточки (272), иначе коробка AutoSize раздувалась до 280 и карточка вылезала на 308.
+        btn.Margin = new Padding(0, 0, 0, Theme.Sp2);
         _tooltip.SetToolTip(btn, Loc.T("Добавить дополнительный эффект (затем блок под кнопкой)"));
         btn.Click += (_, _) =>
         {
@@ -3864,6 +4126,13 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     {
         var effect = list[index];
 
+        // Внутренняя ширина блока = внутренняя ширина карточки-колонки (272) − padding 8+8.
+        // Ряды эффекта — таблицы фиксированной ширины 256: подпись 96 + поле; раньше
+        // поля-обёртки FieldSkin.Wrap имели ширину панели по умолчанию (200), блок
+        // расползался до 301 и выталкивал соседнюю колонку за край карточки.
+        const int blockInner = HalfCardInner - 16; // 256
+        const int fxLabelW = 96;
+
         var box = new FlowLayoutPanel
         {
             FlowDirection = FlowDirection.TopDown,
@@ -3874,6 +4143,36 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             Margin = new Padding(0, 0, 0, Theme.Sp2),
             BackColor = Color.FromArgb(52, 52, 70),
         };
+
+        TableLayoutPanel MakeRow(string label, Control input)
+        {
+            var row = new TableLayoutPanel
+            {
+                AutoSize = false,
+                Width = blockInner,
+                Height = 30,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = new Padding(0, 2, 0, 0),
+                BackColor = Color.FromArgb(52, 52, 70),
+            };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, fxLabelW));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            row.Controls.Add(new Label
+            {
+                Text = label,
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Theme.Text,
+                Margin = new Padding(0),
+            }, 0, 0);
+            input.Dock = DockStyle.Fill;
+            input.Margin = new Padding(0, 2, 0, 2);
+            row.Controls.Add(input, 1, 0);
+            return row;
+        }
 
         var head = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
         head.Controls.Add(new Label
@@ -3910,22 +4209,12 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         box.Controls.Add(head);
 
         // Ряд «направление Slide» — постоянный, скрывается для не-Slide типов.
-        var dirRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
-        var lblDir = new Label
-        {
-            Text = Loc.T("Направление:"),
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 6, 8, 0),
-        };
-        dirRow.Controls.Add(lblDir);
         var dir = new WheelBox();
         dir.Items.AddRange(new object[] { Loc.T("сверху"), Loc.T("снизу"), Loc.T("слева"), Loc.T("справа") });
         dir.SelectedIndex = effect.SlideFrom switch
         {
             "bottom" => 1, "left" => 2, "right" => 3, _ => 0,
         };
-        dir.Width = 120;
         dir.BackColor = Theme.InputBg;
         dir.ForeColor = Theme.Text;
         dir.FlatStyle = FlatStyle.Flat;
@@ -3937,18 +4226,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             };
             ApplyDetails();
         };
-        dirRow.Controls.Add(dir);
+        var dirRow = MakeRow(Loc.T("Направление:"), dir);
 
         // Ряд «сила» (0..100) — настраиваемый параметр эффекта; для None/частиц скрыт.
-        var intensityRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
-        var lblIntensity = new Label
-        {
-            Text = Loc.T("Сила, %:"),
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 6, 8, 0),
-        };
-        intensityRow.Controls.Add(lblIntensity);
         var intensity = new FocusWheel { Minimum = 0, Maximum = 100, Width = 90, Height = 28 };
         intensity.Value = Math.Clamp(effect.Intensity, 0, 100);
         intensity.ValueChanged += (_, _) =>
@@ -3956,18 +4236,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             effect.Intensity = (int)intensity.Value;
             ApplyDetails();
         };
-        intensityRow.Controls.Add(FieldSkin.Wrap(intensity));
+        var intensityRow = MakeRow(Loc.T("Сила, %:"), FieldSkin.Wrap(intensity));
 
         // Ряд «длительность, мс» (0 = по умолчанию как у панели).
-        var durRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
-        var lblDur = new Label
-        {
-            Text = Loc.T("Длит., мс:"),
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 6, 8, 0),
-        };
-        durRow.Controls.Add(lblDur);
         var dur = new FocusWheel { Minimum = 0, Maximum = 5000, Increment = 100, Width = 90, Height = 28 };
         dur.Value = Math.Clamp(effect.ShowDurationMs, 0, 5000);
         dur.ValueChanged += (_, _) =>
@@ -3975,18 +4246,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             effect.ShowDurationMs = (int)dur.Value;
             ApplyDetails();
         };
-        durRow.Controls.Add(FieldSkin.Wrap(dur));
+        var durRow = MakeRow(Loc.T("Длит., мс:"), FieldSkin.Wrap(dur));
 
         // Ряд «скорость, %» (0 = по умолчанию как у панели).
-        var speedRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 0) };
-        var lblSpeed = new Label
-        {
-            Text = Loc.T("Скорость:"),
-            AutoSize = true,
-            ForeColor = Theme.Text,
-            Margin = new Padding(0, 6, 8, 0),
-        };
-        speedRow.Controls.Add(lblSpeed);
         var speed = new FocusWheel { Minimum = 0, Maximum = 100, Width = 90, Height = 28 };
         speed.Value = Math.Clamp(effect.ShowSpeed, 0, 100);
         speed.ValueChanged += (_, _) =>
@@ -3994,14 +4256,14 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             effect.ShowSpeed = (int)speed.Value;
             ApplyDetails();
         };
-        speedRow.Controls.Add(FieldSkin.Wrap(speed));
+        var speedRow = MakeRow(Loc.T("Скорость:"), FieldSkin.Wrap(speed));
 
         // Ряд «тип»: при переключении поля направление Slide показываем/скрываем
         // без пересоздания всего блока (нет дерганья и потери фокуса).
         var kind = new WheelBox();
         kind.Items.AddRange(AnimKind.Names.Select(n => (object)Loc.T(n)).ToArray());
         kind.SelectedIndex = Math.Clamp(effect.Kind, 0, AnimKind.Names.Length - 1);
-        kind.Width = 160;
+        kind.Width = blockInner; // по ширине блока, как и ряды ниже
         kind.BackColor = Theme.InputBg;
         kind.ForeColor = Theme.Text;
         kind.FlatStyle = FlatStyle.Flat;
@@ -4080,16 +4342,20 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _settings.Layout = layout;
         _settings.Layout.Normalize();
         _settings.ActiveLayout = name;
-        // Базовый профиль не перезаписывается: режим областей берём из конфига,
-        // иначе выбор «Панели/Фигуры» терялся после перезапуска.
-        if (LayoutProfiles.IsBase(name))
-            _settings.Layout.ZoneMode = _settings.ZoneModePreference;
+        // Профиль в «Фигурах» без зон не должен выглядеть пустым: даём заготовку зоны
+        // (как при переключении на «Фигуры») и сохраняем её в профиль.
+        if (_settings.Layout.EnsureFigureZone() && !LayoutProfiles.IsBase(name))
+            LayoutProfiles.Save(name, layout.Clone());
+        // Режим областей — часть профиля: берём его из загруженной раскладки как есть.
         _savedLayout = layout.Clone();
         // Смена профиля — загрузка: несохранённых правок больше нет.
         _dirty = false;
         // Непрозрачность/время показа — часть профиля: применяем к настройкам приложения.
         _settings.Opacity = L.Opacity;
         _settings.ShowDurationMs = L.ShowDurationMs;
+        // Активный профиль запоминаем сразу — чтобы выбор пережил закрытие редактора.
+        _settings.Save();
+        _apply();
         RefreshDirty();
 
         _sync = true;
@@ -4185,8 +4451,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             return;
 
         name = name.Trim();
-        // Новый профиль — ПУСТОЙ: ручной режим без зон и правок текущей раскладки.
+        // Новый профиль не наследует зоны текущей раскладки, но и пустым не остаётся:
+        // в ручном режиме сразу лежит заготовка зоны — как при первом переключении
+        // на «Фигуры». Иначе холст и воспроизведение пустые, и это выглядит как поломка.
         var empty = EmptyLayout();
+        empty.EnsureFigureZone();
         LayoutProfiles.Save(name, empty);
         _settings.ActiveLayout = name;
         _settings.Layout = empty;
@@ -4196,10 +4465,10 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         _dirty = false; // новый профиль уже сохранён на диске — кнопка «Сохранить» гаснет
         RefreshDirty();
         SelectItem(SelNone);
-        RebuildManualZonesPanel();
-        Touch();
+        SyncZoneModeUi();
         _canvas.Invalidate();
         ReloadProfiles();
+        _settings.Save();
         UpdateStatus(Loc.F("Профиль «{0}» создан.", name));
     }
 
@@ -4261,6 +4530,8 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             _settings.Layout.Normalize();
             _savedLayout = _settings.Layout.Clone();
         }
+        SyncZoneModeUi();
+        _settings.Save();
         RefreshDirty();
         ReloadProfiles();
         RestoreZoneFromLayout();
@@ -4289,6 +4560,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         if (_dragging || _undoPushed)
         {
             _undoPushed = true;
+            _gestureChanged = true;
         }
         else
         {
@@ -4796,14 +5068,7 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         int outH = item is SelKiller or SelMy or SelMap or >= ManualBase ? AreaItem(item).OutPixelsH(_imgH) : L.Panels[item].OutPixelsH(_imgH);
         float w = outW > 0 ? outW : bw * scale;
         float h = outH > 0 ? outH : bh * scale;
-        // Круг вывода всегда квадратный: при неквадратном OutW/OutH (старые профили)
-        // рисуем кругом по большей стороне, а не эллипсом.
-        if (item >= ManualOutBase && AreaItem(item)?.Shape == AreaShape.Circle)
-        {
-            float side = Math.Max(w, h);
-            w = side;
-            h = side;
-        }
+        // Размеры вывода свободные (Shift при ресайзе — идеальные пропорции формы).
         return new RectangleF(x * _imgW - w / 2f, y * _imgH - h / 2f, w, h);
     }
 
@@ -4839,14 +5104,13 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
 
     /// <summary>Вершины вертикального (стоячего) шестиугольника, вписанного в прямоугольник
     /// (острые вершины сверху и снизу, боковые стороны вертикальные; канвас-координаты).
-    /// Полуширина всегда 0.866 × полувысоты (правильный гекс под 30°), независимо от ширины
-    /// прямоугольника: вывод гекса задаётся с W = 0.866×H, захват может быть и квадратным.</summary>
+    /// Ширина = ширина прямоугольника (при 0.866×H — правильный гекс; свободный ресайз
+    /// растягивает его вместе с зоной), высота — его высота.</summary>
     private static PointF[] HexagonPoints(RectangleF r)
     {
         float cx = r.X + r.Width / 2f;
-        float cy = r.Y + r.Height / 2f;
         float ry = r.Height / 2f;
-        float nrx = 0.866f * ry;
+        float nrx = r.Width / 2f;
         return new[]
         {
             new PointF(cx, r.Y),
@@ -4858,7 +5122,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
         };
     }
 
-    /// <summary>Точки полигона для зоны заданной формы (в канвас-координатах).</summary>
+    /// <summary>Точки полигона для зоны заданной формы (в канвас-координатах).
+    /// Все формы следуют прямоугольнику зоны (свободный ресайз: круг — эллипс, ромб и гекс
+    /// тянутся вместе с прямоугольником; Shift сохраняет идеальные пропорции).</summary>
     private static PointF[] ShapePoints(int shape, RectangleF r)
     {
         switch (shape)
@@ -4867,15 +5133,13 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 return RhombusPoints(r);
             case AreaShape.Hexagon:
                 return HexagonPoints(r);
-            case AreaShape.Square:
-                return new[] { new PointF(r.X, r.Y), new PointF(r.Right, r.Y), new PointF(r.Right, r.Bottom), new PointF(r.X, r.Bottom) };
             default:
                 return new[] { new PointF(r.X, r.Y), new PointF(r.Right, r.Y), new PointF(r.Right, r.Bottom), new PointF(r.X, r.Bottom) };
         }
     }
 
-    /// <summary>True, если точка лежит в пределах фигуры (полигон/круг). Для прямоугольника
-    /// и квадрата — обычный Contains; для круга — внутри эллипса.</summary>
+    /// <summary>True, если точка лежит в пределах фигуры (полигон/эллипс). Для прямоугольника
+    /// и квадрата — Contains по прямоугольнику зоны; для круга — внутри эллипса bbox.</summary>
     internal static bool ShapeContains(int shape, RectangleF r, PointF p)
     {
         switch (shape)
@@ -4914,60 +5178,57 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
     }
 
     /// <summary>
-    /// Кандидаты под курсором строго по режиму: в ручном — только ручные зоны,
-    /// в авто — только авто-объекты. Это гарантирует, что в ручном режиме клик
-    /// никогда не «проваливается» в авто-зону и наоборот.
-    /// Порядок z: сверху вниз (ручные зоны — от последней к первой; авто — панели 3..0,
-    /// подношения, зоны-области).
+    /// Кандидаты под курсором. В ручном режиме — только ручные зоны; в авто — авто-объекты
+    /// и доп. ручные зоны (они видны/выводятся и в «Панелях»). В ручном клик не «проваливается»
+    /// в авто-зону. Порядок z: сверху вниз, затем сортировка «меньшая площадь — выше».
     /// </summary>
     private List<int> BuildCandidates(Point canvasPoint)
     {
         var candidates = new List<int>();
-        if (L.ZoneMode == 1)
+
+        // Ручные зоны — только своего режима: в «Фигурах» свои, в «Панелях» — только доп. зоны
+        // «Панелей» (зоны «Фигур» в «Панелях» не выбираются и не выводятся).
+        for (int i = L.ManualZones.Count - 1; i >= 0; i--)
         {
-            for (int i = L.ManualZones.Count - 1; i >= 0; i--)
-            {
-                var z = L.ManualZones[i];
-                if (!z.Enabled) continue;
-                var zr = ManualZoneImage(i);
-                // Кроп — отдельный кандидат; для формы (ромб/круг/шестиугольник/квадрат)
-                // проверяем попадание внутри фигуры, а не её ограничивающего прямоугольника.
-                var zrCanvas = ToCanvas(zr);
-                bool insideCrop = ShapeContains(z.Shape, zrCanvas, canvasPoint);
-                if (insideCrop)
-                    candidates.Add(ManualBase + i);
-                // Вывод — отдельный кандидат (свой индекс, чтобы выделялся независимо).
-                if (z.ShowOutput && ToCanvas(PanelRectImage(ManualOutBase + i)).Contains(canvasPoint))
-                    candidates.Add(ManualOutBase + i);
-            }
-            // Клик должен попадать в ВЕРХНИЙ (визуально ближайший) объект: меньшая
-            // (вложенная) область — поверх большей. Сортируем по площади: меньшая в начало.
-            if (candidates.Count > 1)
-                candidates.Sort((a, b) => CandidateArea(a).CompareTo(CandidateArea(b)));
-            return candidates;
+            var z = L.ManualZones[i];
+            if (!ZoneInMode(z) || !z.Enabled) continue;
+            var zr = ManualZoneImage(i);
+            // Кроп — отдельный кандидат; для формы (ромб/круг/шестиугольник/квадрат)
+            // проверяем попадание внутри фигуры, а не её ограничивающего прямоугольника.
+            var zrCanvas = ToCanvas(zr);
+            bool insideCrop = ShapeContains(z.Shape, zrCanvas, canvasPoint);
+            if (insideCrop)
+                candidates.Add(ManualBase + i);
+            // Вывод — отдельный кандидат (свой индекс, чтобы выделялся независимо).
+            if (z.ShowOutput && ToCanvas(PanelRectImage(ManualOutBase + i)).Contains(canvasPoint))
+                candidates.Add(ManualOutBase + i);
         }
 
-        // Авто-режим: панели игроков, подношения, зоны-области.
-        for (int i = 3; i >= 0; i--)
+        if (L.ZoneMode != 1)
         {
-            if (L.Panels[i].Hidden) continue;
-            if (ToCanvas(PanelRectImage(i)).Contains(canvasPoint))
-                candidates.Add(i);
+            // Авто-режим: панели игроков, подношения, зоны-области.
+            for (int i = 3; i >= 0; i--)
+            {
+                if (L.Panels[i].Hidden) continue;
+                if (ToCanvas(PanelRectImage(i)).Contains(canvasPoint))
+                    candidates.Add(i);
+            }
+            if (L.KillerOffering.Enabled && ToCanvas(PanelRectImage(SelKiller)).Contains(canvasPoint))
+                candidates.Add(SelKiller);
+            if (L.MyOffering.Enabled && ToCanvas(PanelRectImage(SelMy)).Contains(canvasPoint))
+                candidates.Add(SelMy);
+            if (L.MapZone.Enabled && ToCanvas(PanelRectImage(SelMap)).Contains(canvasPoint))
+                candidates.Add(SelMap);
+            if (L.ShowSurvivorsZone && ToCanvas(SurvivorsZoneImage()).Contains(canvasPoint))
+                candidates.Add(SelSurvivorsZone);
+            if (L.ShowKillerZone && ToCanvas(KillerZoneImage()).Contains(canvasPoint))
+                candidates.Add(SelKillerZone);
+            if (L.ShowMyZone && ToCanvas(MyZoneImage()).Contains(canvasPoint))
+                candidates.Add(SelMyZone);
+            if (L.ShowMapZone && ToCanvas(MapZoneImage()).Contains(canvasPoint))
+                candidates.Add(SelMapZone);
         }
-        if (L.KillerOffering.Enabled && ToCanvas(PanelRectImage(SelKiller)).Contains(canvasPoint))
-            candidates.Add(SelKiller);
-        if (L.MyOffering.Enabled && ToCanvas(PanelRectImage(SelMy)).Contains(canvasPoint))
-            candidates.Add(SelMy);
-        if (L.MapZone.Enabled && ToCanvas(PanelRectImage(SelMap)).Contains(canvasPoint))
-            candidates.Add(SelMap);
-        if (L.ShowSurvivorsZone && ToCanvas(SurvivorsZoneImage()).Contains(canvasPoint))
-            candidates.Add(SelSurvivorsZone);
-        if (L.ShowKillerZone && ToCanvas(KillerZoneImage()).Contains(canvasPoint))
-            candidates.Add(SelKillerZone);
-        if (L.ShowMyZone && ToCanvas(MyZoneImage()).Contains(canvasPoint))
-            candidates.Add(SelMyZone);
-        if (L.ShowMapZone && ToCanvas(MapZoneImage()).Contains(canvasPoint))
-            candidates.Add(SelMapZone);
+
         // Клик должен попадать в ВЕРХНИЙ (визуально ближайший) объект: меньшая
         // (вложенная) область — поверх большей. Сортируем по площади: меньшая в начало.
         if (candidates.Count > 1)
@@ -5054,24 +5315,9 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
             DrawPixelGrid(g);
 
         // Области (рамки скрываются чекбоксами «рамка» рядом с кнопками зон).
-        if (L.ZoneMode == 1)
+        if (L.ZoneMode != 1)
         {
-            // Ручной режим: авто-зоны и их панели на канвасе не рисуются совсем.
-            // Кнопки «Выделить область…», чекбоксы и сетка объектов скрыты,
-            // пользователь создаёт свои зоны с нуля.
-            for (int i = 0; i < L.ManualZones.Count; i++)
-            {
-                var z = L.ManualZones[i];
-                // Выключенный захват не рисуем на канвасе — область скрывается.
-                if (!z.Enabled)
-                    continue;
-                var rect = ManualZoneImage(i);
-                string zname = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (i + 1) : LocalizedName(z.Name);
-                DrawZone(g, rect, Theme.Warn, zname, IsSelected(ManualBase + i), z.Shape);
-            }
-        }
-        else
-        {
+            // Авто-режим («Панели»): стандартные зоны и панели.
             if (L.ShowSurvivorsZone)
                 DrawZone(g, SurvivorsZoneImage(), Theme.Warn, Loc.T("Область всех выживших"), IsSelected(SelSurvivorsZone));
             if (L.ShowKillerZone && (L.KillerOffering.Enabled || L.KillerOffering.CaptWidth > 0.001f))
@@ -5098,14 +5344,24 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 DrawPanel(g, SelMap);
         }
 
-        // Ручные зоны как объекты вывода (видна панель, которую тащит пользователь).
-        if (L.ZoneMode == 1)
+        // Ручные зоны текущего режима: в «Фигурах» — свои, в «Панелях» — только доп. зоны,
+        // созданные в «Панелях» (зоны «Фигур» там не рисуются и не выводятся).
+        for (int i = 0; i < L.ManualZones.Count; i++)
         {
-            for (int i = 0; i < L.ManualZones.Count; i++)
-            {
-                if (L.ManualZones[i].ShowOutput)
-                    DrawPanel(g, ManualOutBase + i);
-            }
+            var z = L.ManualZones[i];
+            if (!ZoneInMode(z) || !z.Enabled)
+                continue;
+            var rect = ManualZoneImage(i);
+            string zname = string.IsNullOrWhiteSpace(z.Name) ? Loc.T("Зона") + " " + (i + 1) : LocalizedName(z.Name);
+            DrawZone(g, rect, Theme.Warn, zname, IsSelected(ManualBase + i), z.Shape);
+        }
+
+        // Ручные зоны как объекты вывода (видна панель, которую тащит пользователь) — своего режима.
+        for (int i = 0; i < L.ManualZones.Count; i++)
+        {
+            var z = L.ManualZones[i];
+            if (ZoneInMode(z) && z.ShowOutput)
+                DrawPanel(g, ManualOutBase + i);
         }
 
         // HELP-подсказка поверх картинки — слева сверху.
@@ -5160,8 +5416,11 @@ private readonly Button[] _captureButtons = new Button[SlotCount];
                 g.FillRectangle(brush, r);
                 break;
         }
-        using var font = new Font("Segoe UI", 9f);
-        g.DrawString(title, font, new SolidBrush(color), r.X + 4, Math.Max(0, r.Y - 18));
+        if (selected || CanvasLabelsFit)
+        {
+            using var font = new Font("Segoe UI", 9f);
+            g.DrawString(title, font, new SolidBrush(color), r.X + 4, Math.Max(0, r.Y - 18));
+        }
         if (selected)
         {
             // Маркер: у ромба — правый верхний, у других — правый нижний угол (кроме круга — угол).
@@ -5212,9 +5471,12 @@ if (hidden)
                 return;
             using var penH = new Pen(Color.FromArgb(110, 110, 130), 1f) { DashStyle = DashStyle.Dot };
             g.DrawRectangle(penH, sr.X, sr.Y, sr.Width, sr.Height);
-            using var fontH = new Font("Segoe UI", 8.5f);
-            g.DrawString($"{name} · {Loc.T("скрыт")}", fontH,
-                new SolidBrush(Color.FromArgb(150, 150, 170)), sr.X + 4, sr.Y + 2);
+            if (CanvasLabelsFit)
+            {
+                using var fontH = new Font("Segoe UI", 8.5f);
+                g.DrawString($"{name} · {Loc.T("скрыт")}", fontH,
+                    new SolidBrush(Color.FromArgb(150, 150, 170)), sr.X + 4, sr.Y + 2);
+            }
             return;
         }
 
@@ -5248,6 +5510,9 @@ if (hidden)
         if (item >= ManualBase)
         {
             var zz = L.ManualZoneAt(item >= ManualOutBase ? item - ManualOutBase : item - ManualBase);
+            // Форма занимает весь прямоугольник зоны (свободный ресайз меняет её пропорции;
+            // Shift сохраняет идеальные): кроп и эллипс рисуем по sr.
+            var srShape = sr;
             if (zz != null && zz.Shape != AreaShape.Rectangle)
             {
                 using (crop)
@@ -5261,15 +5526,15 @@ if (hidden)
                             var prevClip = g.Clip;
                             using (var path = new System.Drawing.Drawing2D.GraphicsPath())
                             {
-                                path.AddEllipse(sr);
+                                path.AddEllipse(srShape);
                                 g.SetClip(path);
-                                g.DrawImage(crop, sr);
+                                g.DrawImage(crop, srShape);
                             }
                             g.Clip = prevClip;
                         }
                         else
-                            g.FillEllipse(brush2, sr);
-                        g.DrawEllipse(pen2, sr);
+                            g.FillEllipse(brush2, srShape);
+                        g.DrawEllipse(pen2, srShape);
                     }
                     else
                     {
@@ -5280,7 +5545,7 @@ if (hidden)
                             using (var path = new System.Drawing.Drawing2D.GraphicsPath(pts, Array.ConvertAll(pts, _ => (byte)1)))
                             {
                                 g.SetClip(path);
-                                g.DrawImage(crop, sr);
+                                g.DrawImage(crop, srShape);
                             }
                             g.Clip = prevClip;
                         }
@@ -5297,7 +5562,7 @@ if (hidden)
             {
                 using var fpen2 = new Pen(fr2.BorderColor, Math.Max(1.2f, fr2.BorderWidth));
                 if (zz.Shape == AreaShape.Circle)
-                    g.DrawEllipse(fpen2, sr);
+                    g.DrawEllipse(fpen2, srShape);
                 else if (zz.Shape == AreaShape.Rectangle)
                     g.DrawRectangle(fpen2, sr.X, sr.Y, sr.Width, sr.Height);
                 else
@@ -5324,9 +5589,12 @@ if (hidden)
                 else
                     g.DrawPolygon(penOut, ShapePoints(zz.Shape, sr));
             }
-                using var font2 = new Font("Segoe UI", 8.5f);
-                g.DrawString($"{LocalizedName(name)} · {Loc.T(AnimKind.Name(animShow))}",
-                    font2, Brushes.White, sr.X + 4, sr.Y + 2);
+                if (sel || CanvasLabelsFit)
+                {
+                    using var font2 = new Font("Segoe UI", 8.5f);
+                    g.DrawString($"{LocalizedName(name)} · {Loc.T(AnimKind.Name(animShow))}",
+                        font2, Brushes.White, sr.X + 4, sr.Y + 2);
+                }
 return;
             }
 
@@ -5340,9 +5608,12 @@ return;
             g.FillRectangle(hb, h);
         }
 
-        using var font = new Font("Segoe UI", 8.5f);
-        g.DrawString($"{LocalizedName(name)} · {Loc.T(AnimKind.Name(animShow))}",
-            font, Brushes.White, sr.X + 4, sr.Y + 2);
+        if (sel || CanvasLabelsFit)
+        {
+            using var font = new Font("Segoe UI", 8.5f);
+            g.DrawString($"{LocalizedName(name)} · {Loc.T(AnimKind.Name(animShow))}",
+                font, Brushes.White, sr.X + 4, sr.Y + 2);
+        }
     }
 
     private Bitmap? TryCrop(int item)
@@ -5415,56 +5686,43 @@ return;
             && cached.Gen == _imageGen)
             return (Bitmap)cached.Bmp.Clone();
 
-        int zx = (int)(z.CaptLeft * _imgW);
-        int zy = (int)(z.CaptTop * _imgH);
-        int zw = Math.Max(1, (int)(z.CaptWidth * _imgW));
-        int zh = Math.Max(1, (int)(z.CaptHeight * _imgH));
+        // Вырезаем весь прямоугольник зоны: форма свободно следует за его пропорциями
+        // (Shift при ресайзе сохраняет идеальные), маска — ShapeContains в этих же размерах.
+        var capBox = new RectangleF(z.CaptLeft * _imgW, z.CaptTop * _imgH,
+            z.CaptWidth * _imgW, z.CaptHeight * _imgH);
+        int zx = (int)Math.Round(capBox.X);
+        int zy = (int)Math.Round(capBox.Y);
+        int zw = Math.Max(1, (int)Math.Round(capBox.Width));
+        int zh = Math.Max(1, (int)Math.Round(capBox.Height));
 
-        // Вырезаем прямоугольный кроп, затем маскируем по форме (ромб/круг/шестиугольник/квадрат).
+        // Вырезаем прямоугольный кроп формы и маскируем по форме (ромб/круг/гекс/квадрат).
         var baseCrop = TryCropZoneImage(new RectangleF(zx, zy, zw, zh));
         if (baseCrop == null)
             return null;
         try
         {
-            using var bmp = new Bitmap(zw, zh, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            var srcData = baseCrop.LockBits(new Rectangle(0, 0, zw, zh),
+            int bw = baseCrop.Width;
+            int bh = baseCrop.Height;
+            using var bmp = new Bitmap(bw, bh, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var srcData = baseCrop.LockBits(new Rectangle(0, 0, bw, bh),
                 System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            var dstData = bmp.LockBits(new Rectangle(0, 0, zw, zh),
+            var dstData = bmp.LockBits(new Rectangle(0, 0, bw, bh),
                 System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
             try
             {
                 int stride = dstData.Stride;
                 // Прозрачный фон.
                 IntPtr pDst0 = dstData.Scan0;
-                for (int yy = 0; yy < zh; yy++)
-                    System.Runtime.InteropServices.Marshal.Copy(new byte[zw * 4], 0,
-                        IntPtr.Add(pDst0, yy * stride), zw * 4);
+                for (int yy = 0; yy < bh; yy++)
+                    System.Runtime.InteropServices.Marshal.Copy(new byte[bw * 4], 0,
+                        IntPtr.Add(pDst0, yy * stride), bw * 4);
 
-                // Для круга — КРУГ (вписан в квадрат стороны max(zw,zh)), а не эллипс:
-                // вывод круга имеет OutW==OutH и должен оставаться кругом при любом кропе.
-                bool circle = z.Shape == AreaShape.Circle;
-                int side = circle ? Math.Max(zw, zh) : 0;
-                float ccx = circle ? zw / 2f : 0f;
-                float ccy = circle ? zh / 2f : 0f;
-                float rad = circle ? side / 2f : 0f;
-                var shapeRect = new RectangleF(0, 0, zw, zh);
-
-                for (int yy = 0; yy < zh; yy++)
+                var shapeRect = new RectangleF(0, 0, bw, bh);
+                for (int yy = 0; yy < bh; yy++)
                 {
-                    for (int xx = 0; xx < zw; xx++)
+                    for (int xx = 0; xx < bw; xx++)
                     {
-                        bool inside;
-                        if (circle)
-                        {
-                            float dx = xx + 0.5f - ccx;
-                            float dy = yy + 0.5f - ccy;
-                            inside = dx * dx + dy * dy <= rad * rad;
-                        }
-                        else
-                        {
-                            inside = ShapeContains(z.Shape, shapeRect, new PointF(xx + 0.5f, yy + 0.5f));
-                        }
-                        if (!inside)
+                        if (!ShapeContains(z.Shape, shapeRect, new PointF(xx + 0.5f, yy + 0.5f)))
                             continue;
                         int si = yy * srcData.Stride + xx * 4;
                         int di = yy * stride + xx * 4;
@@ -5535,19 +5793,22 @@ return;
         _drawingZone = false;
         _zoneTarget = -1;
 
+        // Подписи возвращаем ровно те же, что ставит AddZoneVisibilityRow при сборке UI:
+        // раньше после отмены кнопки переименовывались («Подношение киллера» →
+        // «Выделить область подношения убийцы» и т.п.) и не совпадали с исходными.
         _btnZoneSurvivors.Text = Loc.T("Выделить область выживших");
         _btnZoneSurvivors.BackColor = Theme.InputBg;
         _btnZoneSurvivors.ForeColor = Theme.Text;
 
-        _btnZoneKiller.Text = Loc.T("Выделить область подношения убийцы");
+        _btnZoneKiller.Text = Loc.T("Подношение киллера");
         _btnZoneKiller.BackColor = Theme.InputBg;
         _btnZoneKiller.ForeColor = Theme.Text;
 
-        _btnZoneMy.Text = Loc.T("Выделить область вашего подношения");
+        _btnZoneMy.Text = Loc.T("Ваше подношение");
         _btnZoneMy.BackColor = Theme.InputBg;
         _btnZoneMy.ForeColor = Theme.Text;
 
-        _btnZoneMap.Text = Loc.T("Выделить область карты");
+        _btnZoneMap.Text = Loc.T("Карта");
         _btnZoneMap.BackColor = Theme.InputBg;
         _btnZoneMap.ForeColor = Theme.Text;
 
@@ -5713,6 +5974,11 @@ return;
         if (_image == null || e.Button != MouseButtons.Left)
             return;
 
+        // Новый жест: сбрасываем признаки прошлого (иначе «висящий» флаг от
+        // незавершённого жеста портил историю отмены на следующем клике).
+        _gestureChanged = false;
+        _undoPendingOnMouseUp = false;
+
         // Фиксируем Shift на момент нажатия: в MouseUp/MouseMove пользователь мог
         // уже отпустить Shift, а жест всё равно должен быть shift-жестом.
         _shiftDown = (ModifierKeys & Keys.Shift) != 0;
@@ -5728,9 +5994,8 @@ return;
                 PushUndo();
             }
             _dragging = true;
-            var p = ToImage(e.Location);
-            var rect = new Rectangle((int)p.X, (int)p.Y, 1, 1);
-            SetZone(_zoneTarget, rect, touch: false); // клик-старт рисования — не помечает dirty
+            // Снимок «до» уже сделан; саму область до реального растягивания НЕ трогаем:
+            // одиночный клик в режиме области раньше схлопывал зону в 1×1 без dirty.
             return;
         }
 
@@ -6001,8 +6266,10 @@ return;
             int x = Math.Min(lx, (int)cur.X);
             int y = Math.Min(ty, (int)cur.Y);
             var rect = new Rectangle(x, y, Math.Abs(lx - (int)cur.X), Math.Abs(ty - (int)cur.Y));
-            // Клик без реального растягивания (рамка < 3 px) не считается правкой.
-            SetZone(_zoneTarget, rect, touch: rect.Width > 3 && rect.Height > 3);
+            // Клик/дрожание без реального растягивания (рамка < 3 px) не считается правкой:
+            // модель не трогаем вовсе, иначе зона «схлопывалась» бы в 1×1 без dirty.
+            if (rect.Width > 3 && rect.Height > 3)
+                SetZone(_zoneTarget, rect, touch: true);
             _canvas.Invalidate();
             return;
         }
@@ -6269,17 +6536,18 @@ else if (mi is >= 0 and < 4)
                 int w = Math.Max(2, (int)cur.X - baseRect.X);
                 int h = Math.Max(2, (int)cur.Y - baseRect.Y);
 
-                // Shift при ресайзе ромба/квадрата — сохраняем пропорции 1:1 (правильный ромб/квадрат).
+                // Shift при ресайзе формы сохраняет пропорции (ромб/квадрат/круг — 1:1,
+                // гекс — 0.866×H, прямоугольник — текущее соотношение сторон зоны);
+                // без Shift форма меняется свободно вместе с зоной.
                 // Проверяем ЖИВОЕ состояние Shift в момент движения: пользователь может нажать
-                // Shift уже во время перетаскивания угла (а не только до MouseDown), и жест
-                // должен сразу стать пропорциональным. _shiftDown (из MouseDown) тоже учитывается.
+                // Shift уже во время перетаскивания угла.
                 bool shiftNow = (_shiftDown || (ModifierKeys & Keys.Shift) != 0) && _selection >= ManualBase;
                 if (shiftNow)
                 {
                     var szn = L.ManualZoneAt(_selection - ManualBase);
                     if (szn != null)
                     {
-                        var sq = ApplyShiftSquareResize(szn.Shape, w, h);
+                        var sq = ApplyShiftResize(szn.Shape, baseRect.Width, baseRect.Height, w, h);
                         w = sq.W;
                         h = sq.H;
                     }
@@ -6323,19 +6591,14 @@ else if (mi is >= 0 and < 4)
                 var cur2 = ToImage(e.Location);
                 int ow = Math.Max(2, (int)(cur2.X - baseRect.X));
                 int oh = Math.Max(2, (int)(cur2.Y - baseRect.Y));
+                // Без Shift — свободный ресайз вывода; с Shift — пропорции сохраняются
+                // (круг/ромб/квадрат 1:1, гекс 0.866×H, прямоугольник — текущее соотношение).
                 bool shiftOut = (_shiftDown || (ModifierKeys & Keys.Shift) != 0);
                 if (shiftOut)
                 {
-                    var sq = ApplyShiftSquareResize(a.Shape, ow, oh);
+                    var sq = ApplyShiftResize(a.Shape, baseRect.Width, baseRect.Height, ow, oh);
                     ow = sq.W;
                     oh = sq.H;
-                }
-                else if (a.Shape == AreaShape.Circle)
-                {
-                    // Круг всегда квадратный: вывод не должен превращаться в эллипс.
-                    int side = Math.Max(ow, oh);
-                    ow = side;
-                    oh = side;
                 }
                 a.SetOutPixels(ow, oh, _imgW, _imgH);
             }
@@ -6384,15 +6647,16 @@ else if (mi is >= 0 and < 4)
                 if (L.Panels[i].Hidden) continue;
                 if (ToCanvas(PanelRectImage(i)).Contains(e.Location)) { want = Cursors.SizeAll; break; }
             }
-            if (want == Cursors.Default && L.ZoneMode == 1)
+            if (want == Cursors.Default)
             {
+                // Ручные зоны — только своего режима (в «Панелях» — доп. зоны «Панелей»).
                 for (int i = L.ManualZones.Count - 1; i >= 0; i--)
                 {
                     var z = L.ManualZones[i];
-                    if (!z.Enabled) continue;
+                    if (!ZoneInMode(z) || !z.Enabled) continue;
                     if (ToCanvas(ManualZoneImage(i)).Contains(e.Location))
                     { want = Cursors.SizeAll; break; }
-                    if (z.ShowOutput && ToCanvas(PanelRectImage(ManualBase + i)).Contains(e.Location))
+                    if (z.ShowOutput && ToCanvas(PanelRectImage(ManualOutBase + i)).Contains(e.Location))
                     { want = Cursors.SizeAll; break; }
                 }
             }
@@ -6475,6 +6739,17 @@ else if (mi is >= 0 and < 4)
         {
             _drawingZone = false;
             var target = _zoneTarget;
+            bool zoneChanged = _gestureChanged;
+            // Клик без растягивания (рамка < 3 px) область не менял — снимаем снимок «до»
+            // и гасим кнопку «Отменить», чтобы она не горела на пустой истории.
+            if (!zoneChanged && _undoPendingOnMouseUp)
+            {
+                if (_undoStack.Count > 0)
+                    _undoStack.RemoveAt(_undoStack.Count - 1);
+                RefreshUndoButtons();
+            }
+            _undoPendingOnMouseUp = false;
+            _gestureChanged = false;
             CancelZoneMode(silent: true);
             if (target >= 0)
             {
@@ -6490,9 +6765,11 @@ else if (mi is >= 0 and < 4)
                     SelMapZone => MapZoneImage(),
                     _ => SurvivorsZoneImage(),
                 };
-                UpdateStatus(r.Width > 10 && r.Height > 10
-                    ? Loc.T("Область задана.")
-                    : Loc.T("Слишком маленькая область — обведите ещё раз."));
+                UpdateStatus(!zoneChanged
+                    ? Loc.T("Область не изменена.")
+                    : r.Width > 10 && r.Height > 10
+                        ? Loc.T("Область задана.")
+                        : Loc.T("Слишком маленькая область — обведите ещё раз."));
             }
             _canvas.Invalidate();
             ResetDragState();
@@ -6504,15 +6781,21 @@ else if (mi is >= 0 and < 4)
         bool wasDrag = _dragging || dist > RepeatClickRadius;
         int grabbed = _pendingDragItem;
 
-        // Простой клик (без движения) не должен оставлять запись в истории отмены:
-        // старт драга положил снимок «до», но реального изменения не было — снимаем его.
-        // При реальном перетаскивании запись остаётся, чтобы Undo вернул к началу движения.
-        if (!wasDrag && _undoPendingOnMouseUp)
+        // Если снимок «до» был положен на старте жеста (MouseDown), но реального изменения
+        // не произошло (клик по маркеру ресайза/зоне без перемещения) — снимаем запись
+        // и сразу гасим кнопку «Отменить», чтобы она не горела на пустой истории.
+        // Решаем по фактическому изменению (_gestureChanged), а не по wasDrag:
+        // клик по маркеру ставит _dragging=true ещё в MouseDown.
+        if (_undoPendingOnMouseUp && !_gestureChanged)
         {
-            _undoPendingOnMouseUp = false;
             if (_undoStack.Count > 0)
                 _undoStack.RemoveAt(_undoStack.Count - 1);
+            RefreshUndoButtons();
         }
+        // Флаг снимаем всегда (при реальном драге тоже) — иначе следующий простой клик
+        // «съедал» бы запись истории от предыдущего перемещения.
+        _undoPendingOnMouseUp = false;
+        _gestureChanged = false;
 
         ResetDragState();
 
@@ -6627,6 +6910,22 @@ else if (mi is >= 0 and < 4)
             default:
                 return (w, h);
         }
+    }
+
+    /// <summary>Shift-ресайз: у фигур — идеальные пропорции (ApplyShiftSquareResize:
+    /// круг/ромб/квадрат 1:1, гекс 0.866×H), у прямоугольника — текущее соотношение сторон
+    /// зоны (baseW×baseH до жеста), т.е. обычное пропорциональное масштабирование.</summary>
+    internal static (int W, int H) ApplyShiftResize(int shape, int baseW, int baseH, int w, int h)
+    {
+        if (shape != AreaShape.Rectangle)
+            return ApplyShiftSquareResize(shape, w, h);
+        if (baseW <= 0 || baseH <= 0)
+            return (w, h);
+        float kx = w / (float)baseW;
+        float ky = h / (float)baseH;
+        if (kx >= ky)
+            return (w, Math.Max(2, (int)Math.Round(w * baseH / (float)baseW)));
+        return (Math.Max(2, (int)Math.Round(h * baseW / (float)baseH)), h);
     }
 
     private void UpdateStatus(string text) => _status.Text = text;
@@ -6795,7 +7094,7 @@ else if (mi is >= 0 and < 4)
         Margin = new Padding(0, Theme.Sp1, 0, 0),
     };
 
-    private static TableLayoutPanel FieldRow(string label, Control input, int width = CardInner)
+    private static TableLayoutPanel FieldRow(string label, Control input, int width = CardInner, int labelW = FieldLabelW)
     {
         if (input is NumericUpDown nud) FieldSkin.ApplyNumeric(nud);
         if (input is NeonCombo combo)
@@ -6810,7 +7109,7 @@ else if (mi is >= 0 and < 4)
                 RowCount = 1,
                 Margin = new Padding(0, 0, 0, Theme.Sp2),
             };
-            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, FieldLabelW));
+            quick.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelW));
             quick.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             quick.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             quick.Controls.Add(new Label
@@ -6822,9 +7121,12 @@ else if (mi is >= 0 and < 4)
                 ForeColor = Theme.Text,
                 Margin = new Padding(0),
             }, 0, 0);
-            combo.Dock = DockStyle.None;
-            combo.Anchor = AnchorStyles.Left;
-            combo.Margin = new Padding(0, 3, 0, 3);
+            // Поле списка занимает ровно ту же колонку, что и числовые поля:
+            // отступ 12 (как у FieldSkin.Wrap) и растяжение на всю ширину ячейки.
+            // Раньше combo стоял Dock=None со своей шириной (150/100) — левый край
+            // был смещён на 12 px, а «Slide из:» был вдвое короче соседних полей.
+            combo.Dock = DockStyle.Fill;
+            combo.Margin = new Padding(12, 3, 0, 3);
             quick.Controls.Add(combo, 1, 0);
             return quick;
         }
@@ -6837,7 +7139,7 @@ else if (mi is >= 0 and < 4)
             RowCount = 1,
             Margin = new Padding(0, 0, 0, Theme.Sp2),
         };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, FieldLabelW));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, labelW));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(new Label
@@ -6890,8 +7192,7 @@ else if (mi is >= 0 and < 4)
             if (c.Width <= 0 || c.Height <= 0) return;
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var back = new SolidBrush(c.Parent?.BackColor ?? Theme.Bg))
-                g.FillRectangle(back, c.ClientRectangle);
+            Theme.FillRectExact(g, c.Parent?.BackColor ?? Theme.Bg, c.ClientRectangle);
             using var path = NeonButton.RoundPath(c.Width - 1, c.Height - 1, radius);
             using (var fill = new SolidBrush(Theme.Card))
                 g.FillPath(fill, path);

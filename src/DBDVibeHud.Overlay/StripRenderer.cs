@@ -348,43 +348,44 @@ public static class StripRenderer
         path?.Dispose();
     }
 
-    /// <summary>GraphicsPath формы (ромб/круг/шестиугольник/квадрат), вписанной в прямоугольник.</summary>
+    /// <summary>GraphicsPath формы (ромб/круг/шестиугольник/квадрат) внутри прямоугольника.
+    /// Все формы следуют за прямоугольником (круг — эллипс bbox, ромб — по серединам сторон,
+    /// гекс — по ширине и высоте bbox). Та же геометрия, что ShapePoints в редакторе.</summary>
     private static System.Drawing.Drawing2D.GraphicsPath ShapePath(int shape, Rectangle r)
     {
         var p = new System.Drawing.Drawing2D.GraphicsPath();
-        float cx = r.X + r.Width / 2f;
-        float cy = r.Y + r.Height / 2f;
-        float hw = r.Width / 2f;
-        float hh = r.Height / 2f;
+        RectangleF fr = r;
+        float cx = fr.X + fr.Width / 2f;
+        float cy = fr.Y + fr.Height / 2f;
+        float hh = fr.Height / 2f;
         switch (shape)
         {
-            case 1: // Rhombus
+            case 1: // Rhombus — вершины в серединах сторон bbox
                 p.AddPolygon(new[]
                 {
-                    new PointF(r.X, cy), new PointF(cx, r.Y),
-                    new PointF(r.Right, cy), new PointF(cx, r.Bottom),
+                    new PointF(fr.X, cy), new PointF(cx, fr.Y),
+                    new PointF(fr.Right, cy), new PointF(cx, fr.Bottom),
                 });
                 break;
-            case 2: // Circle
-                p.AddEllipse(r);
+            case 2: // Circle — эллипс bbox
+                p.AddEllipse(fr);
                 break;
-            case 3: // Hexagon (vertical): полуширина от полувысоты — правильный гекс 0.866×H,
-                   // согласовано с HexagonPoints в редакторе (иначе при W≠H гекс искажается).
+            case 3: // Hexagon (vertical)
                 {
-                    float nrx = hh * 0.866f;
+                    float nrx = fr.Width / 2f;
                     p.AddPolygon(new[]
                     {
-                        new PointF(cx, r.Y),
-                        new PointF(cx + nrx, r.Y + hh * 0.5f),
-                        new PointF(cx + nrx, r.Bottom - hh * 0.5f),
-                        new PointF(cx, r.Bottom),
-                        new PointF(cx - nrx, r.Bottom - hh * 0.5f),
-                        new PointF(cx - nrx, r.Y + hh * 0.5f),
+                        new PointF(cx, fr.Y),
+                        new PointF(fr.Right, fr.Y + hh * 0.5f),
+                        new PointF(fr.Right, fr.Bottom - hh * 0.5f),
+                        new PointF(cx, fr.Bottom),
+                        new PointF(fr.X, fr.Bottom - hh * 0.5f),
+                        new PointF(fr.X, fr.Y + hh * 0.5f),
                     });
                 }
                 break;
-            default: // Square
-                p.AddRectangle(r);
+            default: // Square / Rectangle — весь bbox
+                p.AddRectangle(fr);
                 break;
         }
         return p;

@@ -14,6 +14,12 @@
     <AssemblyName>DBDVibeHud</AssemblyName>
     <RootNamespace>DBDVibeHud.App</RootNamespace>
     <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+    <Version>1.0.1</Version>
+    <AssemblyTitle>DBDVibe HUD</AssemblyTitle>
+    <Company>DBD Vibe</Company>
+    <Product>DBDVibe HUD</Product>
+    <Copyright>Copyright (c) 2026 DBD Vibe</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <ItemGroup>

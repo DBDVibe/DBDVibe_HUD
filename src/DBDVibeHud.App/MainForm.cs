@@ -81,6 +81,7 @@ public partial class MainForm : Form
     private readonly ContextMenuStrip _trayMenu = new();
     private readonly HotKeyManager _hotKeys;
     private LowLevelKeyboardHook? _llHook;
+    private LowLevelMouseHook? _llMouseHook;
     private readonly OverlayWindow _overlay = new();
     private readonly System.Windows.Forms.Timer _showTimeout = new();
     private readonly System.Windows.Forms.Timer _animTimer = new();
@@ -124,6 +125,11 @@ public partial class MainForm : Form
     // Готовые панели игроков, собранные на F4. Player — индекс в Layout.Panels (0 = Пользователь).
     private readonly List<(byte[] Bgra, int W, int H, int Player)> _panels = new();
 
+    // Последний снятый полный кадр (BGRA) и его размеры: из него панели нарезаются
+    // при показе под текущий режим «Панели/Фигуры» и раскладку.
+    private byte[]? _snapshotFrame;
+    private int _snapshotFrameW, _snapshotFrameH;
+
     // Панели текущей анимации: демо-показ из снимка не затирает буфер, собранный по F4.
     private List<(byte[] Bgra, int W, int H, int Player)>? _animPanels;
 
@@ -148,6 +154,16 @@ public partial class MainForm : Form
     public MainForm(EventWaitHandle showSignal)
     {
         InitializeComponent();
+        // Профиль в «Фигурах» без зон выглядит пустым при показе — даём заготовку зоны
+        // (как координатор при переключении на «Фигуры»), чтобы показ не был пустым.
+        EnsureFigureZone();
+        // Невозможная пара «Глобальная + Зажатие»: удержание клавиши меню работает только в игре.
+        // Нормализуем сохранённые настройки при загрузке — регистрация остаётся «Только в игре».
+        if (!IsGameMode && IsAutoCapture)
+        {
+            _settings.HotkeyMode = "game";
+            _settings.Save();
+        }
         _binds = new ActiveBinds(_settings);
         Font = Theme.Font;
         // Иконка окна: заголовок, панель задач, ALT+Tab, а также аудио-микшер Windows
@@ -210,10 +226,10 @@ public partial class MainForm : Form
         _animTimer.Interval = 16; // ~60 FPS
         _animTimer.Tick += (_, _) => AnimTimerTick();
 
-        // Автоочистка снимка через 20 минут после захвата (если включена настройка).
-        _autoClearTimer.Interval = 20 * 60 * 1000;
+        // Автоочистка снимка через заданное число минут после захвата (0 — без таймера).
         _autoClearTimer.Tick += (_, _) =>
         {
+            _autoClearTimer.Stop();
             if (_settings.AutoClearBuffer && _hasSnapshot)
                 ClearSnapshot(deleteFile: true);
         };
@@ -381,6 +397,25 @@ public partial class MainForm : Form
         Activate();
     }
 
+    /// <summary>Исходная ширина клиентской области главного окна (как в Designer при запуске).</summary>
+    private const int DefaultClientWidth = 520;
+
+    /// <summary>Показывает окно и возвращает его исходные пропорции: ширину по умолчанию
+    /// и высоту по содержимому (с учётом экрана и двухколоночной сетки).</summary>
+    public void NormalizeWindow()
+    {
+        if (IsDisposed)
+            return;
+        Show();
+        if (WindowState != FormWindowState.Normal)
+            WindowState = FormWindowState.Normal;
+        ClientSize = new Size(DefaultClientWidth, ClientSize.Height);
+        RelayoutMain();
+        FitLayoutToScreen();
+        ResizeToContent();
+        Activate();
+    }
+
     private bool _sizedOnce;
 
     protected override void OnShown(EventArgs e)
@@ -398,6 +433,7 @@ public partial class MainForm : Form
         {
             _sizedOnce = true;
             RelayoutMain();
+            FitLayoutToScreen();
             ResizeToContent();
         }
     }
@@ -451,7 +487,7 @@ public partial class MainForm : Form
         _trayMenu.Items.Add(Loc.F("Показать панель ({0})", _binds.Show), null, (_, _) => ShowSnapshot());
         _trayMenu.Items.Add(Loc.T("Скрыть панель"), null, (_, _) => _overlay.SetVisible(false));
         _trayMenu.Items.Add(Loc.T("Координатор…"), null, (_, _) => OpenLayoutEditor());
-        _trayMenu.Items.Add(Loc.T("Открыть окно программы"), null, (_, _) => ShowFromTray());
+        _trayMenu.Items.Add(Loc.T("Нормализовать окно программы"), null, (_, _) => NormalizeWindow());
         _trayMenu.Items.Add(new ToolStripSeparator());
         _trayMenu.Items.Add(Loc.T("Выход"), null, (_, _) => { _tray.Visible = false; Application.Exit(); });
     }
@@ -466,6 +502,9 @@ public partial class MainForm : Form
         _overlay.Start();
     }
 
+    private static bool IsMouseCombo(string combo) =>
+        HotKeyManager.Parse(combo) is { } p && HotKeyManager.IsMouseVk(p.Vk);
+
     private void RegisterAllHotKeys(bool includeCapture = true)
     {
         var results = new List<string>();
@@ -473,13 +512,21 @@ public partial class MainForm : Form
         // Если её всё же зарегистрировать и она совпадёт с клавишей меню — будет двойной захват.
         if (includeCapture)
         {
-            AppendHotKeyResult(results, Loc.F("Фиксация ({0})", _binds.Capture), _settings.HotkeyCapture,
-                _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
+            if (IsMouseCombo(_settings.HotkeyCapture))
+                results.Add(Loc.F("Клавиша снимка ({0}) — мышь работает только при регистрации «Только в игре»; выберите её или смените клавишу.",
+                    _binds.Capture));
+            else
+                AppendHotKeyResult(results, Loc.F("Фиксация ({0})", _binds.Capture), _settings.HotkeyCapture,
+                    _hotKeys.TryRegister("capture", HotkeyIdCapture, _settings.HotkeyCapture));
         }
         // Клавиша «Показать» срабатывает даже при удержанном Shift (бег в игре) — регистрируем
         // все комбинации модификаторов, сопоставляя по virtual key.
-        AppendHotKeyResult(results, Loc.F("Показать ({0})", _binds.Show), _settings.HotkeyShow,
-            _hotKeys.TryRegisterIgnoringMods("show", HotkeyIdShow, _settings.HotkeyShow));
+        if (IsMouseCombo(_settings.HotkeyShow))
+            results.Add(Loc.F("Клавиша показа ({0}) — мышь работает только при регистрации «Только в игре»; выберите её или смените клавишу.",
+                _binds.Show));
+        else
+            AppendHotKeyResult(results, Loc.F("Показать ({0})", _binds.Show), _settings.HotkeyShow,
+                _hotKeys.TryRegisterIgnoringMods("show", HotkeyIdShow, _settings.HotkeyShow));
         if (results.Count > 0)
             Notify(NotifyTitle(), string.Join("\n", results), ToolTipIcon.Warning);
     }
@@ -489,7 +536,7 @@ public partial class MainForm : Form
     {
         if (info.IsRegistered)
             return;
-        string pretty = string.IsNullOrWhiteSpace(combo) ? Loc.T("(пустая)") : combo.ToUpperInvariant();
+        string pretty = string.IsNullOrWhiteSpace(combo) ? Loc.T("(пустая)") : BindText.Pretty(combo);
         list.Add(Loc.F("Хоткей {0} ({1}) занят другой программой — откройте Настройки и смените.", label, pretty));
     }
 
@@ -543,6 +590,8 @@ public partial class MainForm : Form
         _hotKeys.UnregisterAll();
         _llHook?.Dispose();
         _llHook = null;
+        _llMouseHook?.Dispose();
+        _llMouseHook = null;
         _autoCaptureTimer.Stop();
         _menuHeld = false;
 
@@ -574,6 +623,16 @@ public partial class MainForm : Form
                 };
                 _llHook.KeyPressed += OnLowLevelKeyPressed;
                 _llHook.KeyReleased += OnLowLevelKeyReleased;
+                // Мышь (кнопки, колесо, наклон) ловится только в «Только в игре»: RegisterHotKey
+                // её не поддерживает, а в «Глобальной» крючок без фильтра мешал бы всем программам.
+                if (!global)
+                {
+                    _llMouseHook = new LowLevelMouseHook
+                    {
+                        GetAllowedProcesses = GameProcessNames,
+                    };
+                    _llMouseHook.ButtonPressed += OnLowLevelMousePressed;
+                }
             }
             catch (Exception)
             {
@@ -647,6 +706,32 @@ public partial class MainForm : Form
             // Показ: при «Только в игре» его ловит крючок; при «Глобальной» — глобальный
             // RegisterHotKey (в WndProc). Ветка ниже срабатывает только в game-режиме.
             if (!global && vkCode == showVk)
+                BeginInvoke(ShowSnapshot);
+        }
+        catch (Exception)
+        {
+            // не критично
+        }
+    }
+
+    /// <summary>Кнопка/колесо мыши из крючка WH_MOUSE_LL (только «Только в игре»).</summary>
+    private void OnLowLevelMousePressed(uint vkCode)
+    {
+        try
+        {
+            // В «Зажатии» снимок делает удержание клавиши меню — мышь только показывает.
+            if (IsAutoCapture)
+            {
+                if (vkCode == (HotKeyManager.Parse(_settings.HotkeyShow)?.Vk ?? 0))
+                    BeginInvoke(ShowSnapshot);
+                return;
+            }
+            if (vkCode == (HotKeyManager.Parse(_settings.HotkeyCapture)?.Vk ?? 0))
+            {
+                BeginInvoke(CaptureSnapshot);
+                return;
+            }
+            if (vkCode == (HotKeyManager.Parse(_settings.HotkeyShow)?.Vk ?? 0))
                 BeginInvoke(ShowSnapshot);
         }
         catch (Exception)
@@ -741,13 +826,16 @@ public partial class MainForm : Form
                 _panels.AddRange(panels);
                 _hasSnapshot = true;
                 _animPanels = null;
+                // Полный кадр — исходник для пересборки панелей при смене режима/профиля.
+                _snapshotFrame = frame;
+                _snapshotFrameW = w;
+                _snapshotFrameH = h;
             }
             // Новый снимок обнуляет счётчик показов: лимит отсчитывается от свежего захвата.
             _showCount = 0;
-            // Таймер автоочистки: снимок живёт максимум 20 минут после захвата.
+            // Таймер автоочистки: снимок живёт заданное число минут после захвата.
             _captureTime = DateTime.UtcNow;
-            _autoClearTimer.Stop();
-            _autoClearTimer.Start();
+            RestartAutoClearTimer();
             Notify(NotifyTitle(),
                 IsAutoCapture
                     ? Loc.T("Снимок обновлён.")
@@ -769,83 +857,10 @@ public partial class MainForm : Form
     {
         var panels = new List<(byte[] Bgra, int W, int H, int Player)>();
 
-        // Ручной режим: панели — это пользовательские области (ManualZones), каждая своим кропом.
+        // Ручной режим: панели — это пользовательские области (ManualZones) «Фигур», каждая своим кропом.
         if (_settings.Layout.ZoneMode == 1)
         {
-            var zones = _settings.Layout.ManualZones;
-            for (int i = 0; i < zones.Count; i++)
-            {
-                var z = zones[i];
-                // «Захват» — читать кроп; «Вывод» — показывать панель в оверлее.
-                if (!z.Enabled || !z.ShowOutput || z.CaptWidth <= 0.001f || z.CaptHeight <= 0.001f)
-                    continue;
-                int zx = (int)(z.CaptLeft * w);
-                int zy = (int)(z.CaptTop * h);
-                int zw = Math.Max(1, (int)(z.CaptWidth * w));
-                int zh = Math.Max(1, (int)(z.CaptHeight * h));
-
-                // Зона с формой (ромб/круг/шестиугольник/квадрат): кроп режется формой —
-                // пиксели вне фигуры прозрачные, вывод повторяет фигуру зоны.
-                if (z.Shape != AreaShape.Rectangle)
-                {
-                    var crop = CropArea(frame, w, h, zx, zy, zw, zh);
-                    if (crop == null)
-                        continue;
-                    crop = ScaleCrop(crop, zw, zh, z.CaptScale, _settings.Layout.Resampler);
-                    int cw = crop.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
-                    int ch = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
-
-                    // Фигуру маскируем СРАЗУ в финальном размере вывода: раньше маска
-                    // накладывалась на кроп (90×90), а потом весь кадр неравномерно
-                    // растягивался до OutW×OutH (гекс 78×90) — контур сжимался по X,
-                    // и шестиугольник выглядел «другой фигурой».
-                    int fw, fh;
-                    int ow = z.OutPixelsW(w);
-                    int oh = z.OutPixelsH(h);
-                    if (ow > 0 && oh > 0)
-                    {
-                        fw = ow;
-                        fh = oh;
-                    }
-                    else
-                    {
-                        float sc = z.Scale <= 0 ? 1f : z.Scale;
-                        fw = Math.Max(1, (int)Math.Round(cw * sc));
-                        fh = Math.Max(1, (int)Math.Round(ch * sc));
-                    }
-                    if (z.Shape == AreaShape.Circle)
-                    {
-                        int side = Math.Max(fw, fh);
-                        fw = side;
-                        fh = side;
-                    }
-
-                    crop = ScaleCropTo(crop, cw, ch, fw, fh, _settings.Layout.Resampler);
-                    if (crop == null)
-                        continue;
-                    var shaped = CropShapeMask(crop, fw, fh, z.Shape);
-                    if (shaped == null)
-                        continue;
-                    var cutRow = new TabStripCut.RowCut(shaped, fw, fh);
-                    // scale=1: размер уже финальный, ComposeAt только добавит рамку/подложку.
-                    var compRow = StripRenderer.ComposeAt(cutRow, 1f, frame: ShapeFrameSpec(z.Shape, z.Frame));
-                    if (compRow != null)
-                        panels.Add((compRow.Bgra, compRow.Width, compRow.Height, ManualBase + i));
-                    continue;
-                }
-
-                var crop2 = CropArea(frame, w, h, zx, zy, zw, zh);
-                if (crop2 == null)
-                    continue;
-                crop2 = ScaleCrop(crop2, zw, zh, z.CaptScale, _settings.Layout.Resampler);
-                int cw2 = crop2.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
-                int ch2 = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
-                var cut = new TabStripCut.RowCut(crop2, cw2, ch2);
-                var composed = StripRenderer.ComposeAt(cut, z.Scale <= 0 ? 1f : z.Scale, frame: ToFrameSpec(z.Frame));
-                composed = ApplyOutputSize(composed, z.OutPixelsW(w), z.OutPixelsH(h));
-                if (composed != null)
-                    panels.Add((composed.Bgra, composed.Width, composed.Height, ManualBase + i));
-            }
+            AppendManualZonePanels(panels, frame, w, h, panelMode: false);
             SharpenPanels(panels, _settings.Layout.Sharpness, _settings.Layout.SharpMode);
             return panels;
         }
@@ -927,8 +942,97 @@ public partial class MainForm : Form
             }
         }
 
+        // Доп. зоны, созданные в «Панелях» (кнопка «+ Создать зону»), выводятся в «Панелях» вместе
+        // с авто-панелями. Зоны «Фигур» сюда не попадают — у каждого режима свои зоны (PanelMode).
+        AppendManualZonePanels(panels, frame, w, h, panelMode: true);
+
         SharpenPanels(panels, _settings.Layout.Sharpness, _settings.Layout.SharpMode);
         return panels;
+    }
+
+    /// <summary>Добавляет в набор панели ручных зон (ManualZones) ТОЛЬКО своего режима
+    /// (panelMode: false — «Фигуры», true — «Панели»): прямоугольные и с формой.</summary>
+    private void AppendManualZonePanels(List<(byte[] Bgra, int W, int H, int Player)> panels,
+        byte[] frame, int w, int h, bool panelMode)
+    {
+        var zones = _settings.Layout.ManualZones;
+        for (int i = 0; i < zones.Count; i++)
+        {
+            var z = zones[i];
+            // Зоны другого режима в этот набор не входят.
+            if (z.PanelMode != panelMode)
+                continue;
+            // «Захват» — читать кроп; «Вывод» — показывать панель в оверлее.
+            if (!z.Enabled || !z.ShowOutput || z.CaptWidth <= 0.001f || z.CaptHeight <= 0.001f)
+                continue;
+            int zx = (int)(z.CaptLeft * w);
+            int zy = (int)(z.CaptTop * h);
+            int zw = Math.Max(1, (int)(z.CaptWidth * w));
+            int zh = Math.Max(1, (int)(z.CaptHeight * h));
+
+            // Зона с формой (ромб/круг/шестиугольник/квадрат): вырезаем весь прямоугольник
+            // зоны (форма свободно следует за его пропорциями; Shift в редакторе даёт идеальные),
+            // масштабируем и маскируем уже в финальном размере вывода.
+            if (z.Shape != AreaShape.Rectangle)
+            {
+                var shape = z.Shape;
+                var capPx = new RectangleF(z.CaptLeft * w, z.CaptTop * h,
+                    z.CaptWidth * w, z.CaptHeight * h);
+                int sx = (int)Math.Round(capPx.X);
+                int sy = (int)Math.Round(capPx.Y);
+                int sw = Math.Max(1, (int)Math.Round(capPx.Width));
+                int sh = Math.Max(1, (int)Math.Round(capPx.Height));
+                var crop = CropArea(frame, w, h, sx, sy, sw, sh);
+                if (crop == null)
+                    continue;
+                float captScale = z.CaptScale <= 0 ? 1f : z.CaptScale;
+                crop = ScaleCrop(crop, sw, sh, captScale, _settings.Layout.Resampler);
+                if (crop == null)
+                    continue;
+                int cw = Math.Max(1, (int)Math.Round(sw * captScale));
+                int ch = Math.Max(1, (int)Math.Round(sh * captScale));
+
+                int fw, fh;
+                int ow = z.OutPixelsW(w);
+                int oh = z.OutPixelsH(h);
+                if (ow > 0 && oh > 0)
+                {
+                    fw = ow;
+                    fh = oh;
+                }
+                else
+                {
+                    float scOut = z.Scale <= 0 ? 1f : z.Scale;
+                    fw = Math.Max(1, (int)Math.Round(cw * scOut));
+                    fh = Math.Max(1, (int)Math.Round(ch * scOut));
+                }
+
+                crop = ScaleCropTo(crop, cw, ch, fw, fh, _settings.Layout.Resampler);
+                if (crop == null)
+                    continue;
+                var shaped = CropShapeMask(crop, fw, fh, shape);
+                if (shaped == null)
+                    continue;
+                var cutRow = new TabStripCut.RowCut(shaped, fw, fh);
+                // scale=1: размер уже финальный, ComposeAt только добавит рамку/подложку.
+                var compRow = StripRenderer.ComposeAt(cutRow, 1f, frame: ShapeFrameSpec(shape, z.Frame));
+                if (compRow != null)
+                    panels.Add((compRow.Bgra, compRow.Width, compRow.Height, ManualBase + i));
+                continue;
+            }
+
+            var crop2 = CropArea(frame, w, h, zx, zy, zw, zh);
+            if (crop2 == null)
+                continue;
+            crop2 = ScaleCrop(crop2, zw, zh, z.CaptScale, _settings.Layout.Resampler);
+            int cw2 = crop2.Length / 4 / Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
+            int ch2 = Math.Max(1, (int)Math.Round(zh * (z.CaptScale <= 0 ? 1f : z.CaptScale)));
+            var cut = new TabStripCut.RowCut(crop2, cw2, ch2);
+            var composed = StripRenderer.ComposeAt(cut, z.Scale <= 0 ? 1f : z.Scale, frame: ToFrameSpec(z.Frame));
+            composed = ApplyOutputSize(composed, z.OutPixelsW(w), z.OutPixelsH(h));
+            if (composed != null)
+                panels.Add((composed.Bgra, composed.Width, composed.Height, ManualBase + i));
+        }
     }
 
     /// <summary>Применяет явный размер вывода (px), заданный в редакторе (0 — авто).
@@ -1134,31 +1238,8 @@ public partial class MainForm : Form
 
         byte[] mask = new byte[bgra.Length];
         var rect = new RectangleF(0, 0, cw, ch);
-        // Круг всегда вписываем в КВАДРАТ (сторона = max(cw,ch)), иначе при некратных
-        // OutW/OutH маска была эллипсом и вокруг круга оставался «квадрат».
-        if (shape == AreaShape.Circle)
-        {
-            int side = Math.Max(cw, ch);
-            float ccx = cw / 2f;
-            float ccy = ch / 2f;
-            float rad = side / 2f;
-            for (int yy = 0; yy < ch; yy++)
-            {
-                for (int xx = 0; xx < cw; xx++)
-                {
-                    float dx = (xx + 0.5f - ccx);
-                    float dy = (yy + 0.5f - ccy);
-                    if (dx * dx + dy * dy > rad * rad)
-                        continue;
-                    int dst = (yy * cw + xx) * 4;
-                    mask[dst] = bgra[dst];
-                    mask[dst + 1] = bgra[dst + 1];
-                    mask[dst + 2] = bgra[dst + 2];
-                    mask[dst + 3] = bgra[dst + 3];
-                }
-            }
-            return mask;
-        }
+        // ShapeContains: круг — эллипс bbox, ромб — по углам середины сторон, гекс — ширина
+        // ≤ 0.866×H, квадрат/прямоугольник — весь bbox (формы следуют за пропорциями зоны).
         for (int yy = 0; yy < ch; yy++)
         {
             for (int xx = 0; xx < cw; xx++)
@@ -1166,30 +1247,50 @@ public partial class MainForm : Form
                 if (!LayoutEditorForm.ShapeContains(shape, rect, new PointF(xx + 0.5f, yy + 0.5f)))
                     continue; // вне фигуры — оставляем прозрачным
                 int dst = (yy * cw + xx) * 4;
-                int src = dst;
-                mask[dst] = bgra[src];
-                mask[dst + 1] = bgra[src + 1];
-                mask[dst + 2] = bgra[src + 2];
-                mask[dst + 3] = bgra[src + 3];
+                mask[dst] = bgra[dst];
+                mask[dst + 1] = bgra[dst + 1];
+                mask[dst + 2] = bgra[dst + 2];
+                mask[dst + 3] = bgra[dst + 3];
             }
         }
         return mask;
     }
 
-    /// <summary>F2: показывает запомненные панели в позициях из раскладки, с анимацией.</summary>
+    /// <summary>F2/F13: показывает панели в позициях из раскладки, с анимацией.</summary>
     private void ShowSnapshot()
     {
         List<(byte[] Bgra, int W, int H, int Player)> panels;
         lock (this)
         {
-            if (!_hasSnapshot || _panels.Count == 0)
+            if (!_hasSnapshot || _snapshotFrame == null)
             {
                 Notify(NotifyTitle(),
                     Loc.F("Сначала захватите снимок ({0}) с открытым Tab в игре.", CaptureKeyText()),
                     ToolTipIcon.Warning);
                 return;
             }
-            panels = new List<(byte[] Bgra, int W, int H, int Player)>(_panels);
+            // «Фигуры» без зон — пустой показ: даём заготовку зоны (как в координаторе).
+            EnsureFigureZone();
+            // Нарезаем панели из последнего кадра заново — под ТЕКУЩИЙ режим и раскладку,
+            // поэтому после смены «Панели/Фигуры» или профиля повторный захват не нужен.
+            var built = BuildPanelsFromFrame(_snapshotFrame, _snapshotFrameW, _snapshotFrameH);
+            if (built == null)
+            {
+                Notify(NotifyTitle(),
+                    Loc.T("Не удалось вырезать строки по шаблону. Откройте Tab в игре и повторите F4."),
+                    ToolTipIcon.Warning);
+                return;
+            }
+            if (built.Count == 0)
+            {
+                Notify(NotifyTitle(),
+                    Loc.T("Все панели скрыты. Включите хотя бы одного игрока или подношение в редакторе раскладки."),
+                    ToolTipIcon.Warning);
+                return;
+            }
+            _panels.Clear();
+            _panels.AddRange(built);
+            panels = built;
         }
 
         ShowPanels(panels, demo: false);
@@ -1205,10 +1306,11 @@ public partial class MainForm : Form
         ApplyShowLimit();
     }
 
-    /// <summary>Если достигнут лимит показов (ShowLimit > 0) — очищаем снимок после показа.</summary>
+    /// <summary>Если автоочистка включена и достигнут лимит показов (ShowLimit > 0) —
+    /// очищаем снимок после показа. При «Показов» = 0 (без лимита) не очищаем.</summary>
     private void ApplyShowLimit()
     {
-        if (_settings.ShowLimit <= 0)
+        if (!_settings.AutoClearBuffer || _settings.ShowLimit <= 0)
             return;
         if (_showCount >= _settings.ShowLimit)
         {
@@ -1257,9 +1359,10 @@ public partial class MainForm : Form
         _animPanels = null;
         _overlay.SetVisible(false);
 
-        // Автоочистка по чекбоксу «Очищать снимок после показа» — прежнее поведение.
-        if (_settings.AutoClearBuffer)
-            ClearSnapshot();
+        // Скрытие панели само по себе снимок не очищает: очистка — только по лимиту
+        // «Показов» (N > 0) и по «Таймеру» в минутах, при включённой «Очищать снимок
+        // после показа». Иначе при «Показов» = 0 (без лимита) снимок пропадал бы сразу
+        // после первого показа.
     }
 
     /// <summary>Плей в редакторе: демонстрация анимации по сохранённому снимку и областям.</summary>
@@ -1285,6 +1388,8 @@ public partial class MainForm : Form
             return;
         }
 
+        // «Фигуры» без зон — пустой показ: даём заготовку зоны (как в координаторе).
+        EnsureFigureZone();
         var panels = BuildPanelsFromFrame(bgra, w, h);
         if (panels == null)
         {
@@ -1844,8 +1949,6 @@ public partial class MainForm : Form
         {
             _animPanels = null;
             _overlay.SetVisible(false);
-            if (_settings.AutoClearBuffer)
-                ClearSnapshot();
             return;
         }
 
@@ -1861,12 +1964,27 @@ public partial class MainForm : Form
         _animTimer.Start();
     }
 
+    /// <summary>Перезапускает таймер автоочистки снимка с актуальным числом минут (0 — без таймера).
+    /// Таймер работает только при включённой «Очищать снимок после показа».</summary>
+    private void RestartAutoClearTimer()
+    {
+        _autoClearTimer.Stop();
+        int minutes = _settings.AutoClearMinutes;
+        if (!_settings.AutoClearBuffer || minutes <= 0 || !_hasSnapshot)
+            return;
+        _autoClearTimer.Interval = Math.Max(1, minutes) * 60 * 1000;
+        _autoClearTimer.Start();
+    }
+
     private void ClearSnapshot(bool deleteFile = false)
     {
         lock (this)
         {
             _panels.Clear();
             _hasSnapshot = false;
+            _snapshotFrame = null;
+            _snapshotFrameW = 0;
+            _snapshotFrameH = 0;
         }
         if (deleteFile)
         {

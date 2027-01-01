@@ -15,6 +15,21 @@ public sealed class HotKeyManager : IDisposable
     private const uint MOD_SHIFT = 0x0004;
     private const uint MOD_NOREPEAT = 0x4000;
 
+    // Псевдо-VK для кнопок мыши: RegisterHotKey их не поддерживает, их ловит только
+    // крючок мыши в режиме «Только в игре». Диапазон не пересекается с клавиатурными VK.
+    public const uint VkMouseLeft = 0x2001;
+    public const uint VkMouseRight = 0x2002;
+    public const uint VkMouseMiddle = 0x2003;
+    public const uint VkMouseX1 = 0x2004; // боковая «назад»
+    public const uint VkMouseX2 = 0x2005; // боковая «вперёд»
+    public const uint VkWheelUp = 0x2006;
+    public const uint VkWheelDown = 0x2007;
+    public const uint VkTiltLeft = 0x2008;
+    public const uint VkTiltRight = 0x2009;
+
+    /// <summary>Псевдо-VK кнопки или прокрутки мыши (не клавиатура).</summary>
+    public static bool IsMouseVk(uint vk) => vk >= VkMouseLeft && vk <= VkTiltRight;
+
     private readonly IntPtr _hwnd;
     private readonly Dictionary<int, HotKeyInfo> _registered = new();
     // Каждая успешно зарегистрированная комбинация: физический id (тот, что отдают WM_HOTKEY),
@@ -130,6 +145,14 @@ public sealed class HotKeyManager : IDisposable
             "pageup" => 0x21, "pagedown" => 0x22, "end" => 0x23, "home" => 0x24,
             "insert" => 0x2D, "delete" => 0x2E, "del" => 0x2E,
             "scrolllock" => 0x91, "pause" => 0x13,
+            "numlock" => 0x90, "capslock" => 0x14,
+            "mediaplaypause" => 0xB3, "mediastop" => 0xB2,
+            "medianext" => 0xB0, "mediaprev" => 0xB1,
+            "volumeup" => 0xAF, "volumedown" => 0xAE, "volumemute" => 0xAD,
+            "mouse1" => VkMouseLeft, "mouse2" => VkMouseRight, "mouse3" => VkMouseMiddle,
+            "mouse4" => VkMouseX1, "mouse5" => VkMouseX2,
+            "wheelup" => VkWheelUp, "wheeldown" => VkWheelDown,
+            "tiltleft" => VkTiltLeft, "tiltright" => VkTiltRight,
             _ => 0,
         };
     }
@@ -147,6 +170,9 @@ public sealed class HotKeyManager : IDisposable
     {
         var parsed = Parse(combo);
         if (parsed is null)
+            return new HotKeyInfo(-1, name, 0, 0);
+        // Мышь глобальной регистрации не подлежит: её ловит только крючок «Только в игре».
+        if (IsMouseVk(parsed.Value.Vk))
             return new HotKeyInfo(-1, name, 0, 0);
         bool ok = Native.RegisterHotKey(_hwnd, id, parsed.Value.Mods, parsed.Value.Vk);
         var info = new HotKeyInfo(id, name, parsed.Value.Mods, parsed.Value.Vk) { IsRegistered = ok };
@@ -171,6 +197,8 @@ public sealed class HotKeyManager : IDisposable
     {
         var parsed = Parse(combo);
         if (parsed is null)
+            return new HotKeyInfo(-1, name, 0, 0);
+        if (IsMouseVk(parsed.Value.Vk))
             return new HotKeyInfo(-1, name, 0, 0);
 
         uint baseMods = parsed.Value.Mods & ~(MOD_SHIFT | MOD_CONTROL | MOD_ALT); // без Shift/Ctrl/Alt

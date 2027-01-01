@@ -90,6 +90,19 @@ public static class LayoutProfiles
         }
     }
 
+    /// <summary>Записывает в файл профиля ТОЛЬКО режим зон («Панели»/«Фигуры»), не трогая
+    /// остальную раскладку. Режим — часть профиля и применяется сразу (в отличие от правок
+    /// в координаторе, которые ждут «Сохранить»), поэтому его сохраняют отдельно.
+    /// Рядом могут быть несохранённые правки редактора — они не должны попасть в файл.</summary>
+    public static bool SaveZoneMode(string name, int zoneMode)
+    {
+        var layout = Load(name);
+        if (layout == null)
+            return false;
+        layout.ZoneMode = zoneMode == 1 ? 1 : 0;
+        return Save(name, layout);
+    }
+
     public static bool Delete(string name)
     {
         if (IsBase(name))

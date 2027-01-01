@@ -50,6 +50,11 @@ public sealed class UiButton : Control
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public int IconSize { get; set; } = 18;
 
+    /// <summary>Центрировать одиночный текстовый значок (например «▶») точно по центру кнопки
+    /// по его реальной метрике — обычный DrawText с VerticalCenter задирает фигуру вверх-влево.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool CenterGlyph { get; set; }
+
     protected override void OnMouseEnter(EventArgs e)
     {
         _hover = true;
@@ -199,26 +204,48 @@ public sealed class UiButton : Control
 
         if (Icon != null)
         {
-            int x = LeftAlign ? padding : (Width - IconSize - TextRenderer.MeasureText(Text, Font).Width - 10) / 2;
+            // Кнопка только с иконкой (текст пуст) — иконка ровно по центру.
+            int textW = string.IsNullOrEmpty(Text) ? 0 : TextRenderer.MeasureText(Text, Font).Width + 10;
+            int x = LeftAlign ? padding : (Width - IconSize - textW) / 2;
             int y = (Height - IconSize) / 2;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(Icon, new Rectangle(x, y, IconSize, IconSize));
         }
 
-        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
-        flags |= LeftAlign ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
-        TextRenderer.DrawText(g, Text, Font, textRect, text, flags);
+        if (CenterGlyph && !string.IsNullOrEmpty(Text) && Icon == null)
+        {
+            // Одиночный значок («▶»): центрируем по его фактическим размерам без паддингов,
+            // иначе обычный DrawText (VerticalCenter) поднимает фигуру вверх и смещает влево.
+            var sz = TextRenderer.MeasureText(g, Text, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Text, Font,
+                new Point((Width - sz.Width) / 2, (Height - sz.Height) / 2), text,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+        }
+        else
+        {
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            flags |= LeftAlign ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
+            TextRenderer.DrawText(g, Text, Font, textRect, text, flags);
+        }
     }
+}
+
+/// <summary>Вид кнопки-подсказки: «?» (справка) или предупреждающий треугольник (запрет/блокировка).</summary>
+public enum UiInfoKind
+{
+    Question,
+    Warning,
 }
 
 /// <summary>
 /// Компактная круглая кнопка «?» — по НАЖАТИЮ показывает подробную подсказку (Info)
 /// у кнопки. Текст всплывает рядом и висит долго (пока не уведёте мышь/не пройдёт время),
-/// в отличие от обычного hover-тултипа.
+/// в отличие от обычного hover-тултипа. С видом Warning рисуется красный треугольник.
 /// </summary>
 public sealed class UiInfo : Control
 {
     private bool _hover;
+    private UiInfoKind _kind = UiInfoKind.Question;
     private readonly ToolTip _clickTip = new()
     {
         ShowAlways = true,
@@ -244,11 +271,26 @@ public sealed class UiInfo : Control
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string? Info { get; set; }
 
+    /// <summary>Вид кнопки: «?» (справка) или предупреждающий треугольник (поле заблокировано).</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public UiInfoKind Kind
+    {
+        get => _kind;
+        set
+        {
+            if (_kind == value)
+                return;
+            _kind = value;
+            Cursor = _kind == UiInfoKind.Warning ? Cursors.Hand : Cursors.Help;
+            Invalidate();
+        }
+    }
+
     protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnPaintBackground(PaintEventArgs e) { }
 
-    /// <summary>Клик по «?» — подробная подсказка рядом с кнопкой (долго висит).</summary>
+    /// <summary>Клик по «?»/треугольнику — подробная подсказка рядом с кнопкой (долго висит).</summary>
     protected override void OnMouseClick(MouseEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(Info))
@@ -264,15 +306,42 @@ public sealed class UiInfo : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         Theme.ClearToParentBg(g, this);
         var rect = new RectangleF(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
-        using (var path = Theme.Round(rect, Math.Min(Width, Height) / 2f))
+        float radius = Math.Min(Width, Height) / 2f;
+        if (_kind == UiInfoKind.Warning)
+        {
+            // Значок предупреждения — эмодзи-картинка (Resources/Emoji/warning.png), как остальные
+            // иконки приложения; при наведении — лёгкая подложка.
+            if (_hover)
+            {
+                using var path = Theme.Round(rect, radius);
+                using var brush = new SolidBrush(Theme.Alpha(Theme.Danger, 34));
+                g.FillPath(brush, path);
+            }
+            var emoji = Emoji.Get("warning", Math.Max(12, Math.Min(Width, Height)));
+            if (emoji != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(emoji, (Width - emoji.Width) / 2, (Height - emoji.Height) / 2, emoji.Width, emoji.Height);
+            }
+            else
+            {
+                TextRenderer.DrawText(g, "⚠", Theme.SmallBold, Rectangle.Round(rect), Theme.Danger,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            return;
+        }
+
+        using (var path = Theme.Round(rect, radius))
         using (var brush = new SolidBrush(_hover ? Theme.Hover(Theme.InputBg) : Theme.InputBg))
             g.FillPath(brush, path);
-        using (var ring = Theme.Ring(rect, Math.Min(Width, Height) / 2f))
+        using (var ring = Theme.Ring(rect, radius))
         using (var brush = new SolidBrush(Theme.LineHi))
             g.FillPath(brush, ring);
+        // «?» — точно по центру кружка по фактической метрике (без смещения влево от DrawText).
+        var qSize = TextRenderer.MeasureText(g, "?", Theme.SmallBold, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
         TextRenderer.DrawText(g, "?", Theme.SmallBold,
-            Rectangle.Round(rect), Theme.Dim,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            new Point((Width - qSize.Width) / 2, (Height - qSize.Height) / 2), Theme.Dim,
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
     }
 }
 
@@ -968,8 +1037,18 @@ public sealed class UiCard : Panel
         int w = Body.ClientSize.Width;
         if (w <= 0)
             return;
-        foreach (Control child in Body.Controls)
-            child.Width = w;
+        // SuspendLayout: иначе каждая установка width ребёнка запускает перерасчёт
+        // FlowLayoutPanel (и так по числу детей) — один layout в конце дешевле.
+        Body.SuspendLayout();
+        try
+        {
+            foreach (Control child in Body.Controls)
+                child.Width = w;
+        }
+        finally
+        {
+            Body.ResumeLayout(true);
+        }
     }
 
     private void UpdateHeight()
@@ -1040,7 +1119,7 @@ public sealed class UiSection : Panel
         Card = new UiCard
         {
             Dock = DockStyle.None,
-            Padding = new Padding(18, 16, 18, 12),
+            Padding = new Padding(14, 12, 14, 10),
             Title = null,
         };
         Controls.Add(Card);
@@ -1081,8 +1160,9 @@ public sealed class UiSection : Panel
         // прямо на фоне окна.
         const int textH = 13; // Theme.Section (8pt bold) примерно 13 px высотой
         int textY = CaptionBandH - 5 - textH;
+        int captionX = Card.Padding.Left; // выровнен с левым краем содержимого карточки
         TextRenderer.DrawText(g, _caption, Theme.Section,
-            new Rectangle(Theme.Sp4 + 2, textY, Math.Max(0, Width - Theme.Sp4 - 4), textH),
+            new Rectangle(captionX, textY, Math.Max(0, Width - captionX - Card.Padding.Right), textH),
             Theme.Text,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
     }
@@ -1227,6 +1307,26 @@ public static class Fields
     }
 
     /// <summary>
+    /// Поле + кнопка-треугольник предупреждения справа. Треугольник появляется, только когда
+    /// поле заблокировано (Visible задаёт UpdateCaptureModeUi); ширину хост-панели не меняет.
+    /// </summary>
+    public static Control WithWarn(Control field, UiInfo warn, int gap = 4)
+    {
+        var host = new Control
+        {
+            Width = field.Width + gap + warn.Width,
+            Height = field.Height,
+            BackColor = Theme.Card,
+            Margin = new Padding(0),
+        };
+        field.Location = new Point(0, 0);
+        warn.Location = new Point(field.Width + gap, (field.Height - warn.Height) / 2);
+        host.Controls.Add(field);
+        host.Controls.Add(warn);
+        return host;
+    }
+
+    /// <summary>
     /// Пара «подпись над полем» слева и справа в одной строке карточки. Оба поля всегда
     /// видны и не меняют высоту ряда при переключении режима — только гаснут (Enabled).
     /// </summary>
@@ -1273,5 +1373,19 @@ public static class Fields
         host.Controls.Add(l2);
         host.Controls.Add(c2);
         return host;
+    }
+}
+
+/// <summary>Панель с двойной буферизацией и полной перерисовкой при изменении размера.
+/// Нужна панелям с содержимым, зависящим от размера (баннер-шапка, строки с переносом):
+/// без ResizeRedraw+буфера при растяжении окна WinForms дорисовывает только новый кусок,
+/// и старые кадры остаются «лестницей».</summary>
+public sealed class BufferedPanel : Panel
+{
+    public BufferedPanel()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.AllPaintingInWmPaint, true);
     }
 }

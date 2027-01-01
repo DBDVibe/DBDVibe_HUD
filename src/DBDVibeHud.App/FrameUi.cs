@@ -22,13 +22,14 @@ public sealed class FrameUi
         RowCount = 0,
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        Width = 548,
+        // Два столбца по 290 (ячейка 286 + отступы 2+2): 580 = внутренняя ширина карточки.
+        Width = 580,
         Margin = new Padding(0, 2, 0, 2),
     };
 
     // Подложка.
     public readonly CheckBox BackdropEnabled = new NeonCheckBox();
-    public readonly Button BackdropColorBtn = SmallButton("", primary: false);
+    public readonly Button BackdropColorBtn = new NeonButton();
     public readonly FocusWheel BackdropAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel Padding = NewWheel(0, 200, 1);
     public readonly FocusWheel CornerRadius = NewWheel(0, 300, 1);
@@ -37,13 +38,13 @@ public sealed class FrameUi
     public readonly CheckBox BorderEnabled = new NeonCheckBox();
     public readonly WheelBox BorderStyle = new();
     public readonly FocusWheel BorderWidth = NewWheel(1, 60, 1);
-    public readonly Button BorderColorBtn = SmallButton("", primary: false);
+    public readonly Button BorderColorBtn = new NeonButton();
     public readonly FocusWheel BorderAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel BorderOutset = NewWheel(0, 200, 1);
 
     // Тень.
     public readonly CheckBox ShadowEnabled = new NeonCheckBox();
-    public readonly Button ShadowColorBtn = SmallButton("", primary: false);
+    public readonly Button ShadowColorBtn = new NeonButton();
     public readonly FocusWheel ShadowAlpha = NewWheel(0, 100, 1);
     public readonly FocusWheel ShadowOffsetX = NewWheel(-300, 300, 1);
     public readonly FocusWheel ShadowOffsetY = NewWheel(-300, 300, 1);
@@ -103,7 +104,10 @@ public sealed class FrameUi
     private static int PercentToAlpha(int p) => Math.Clamp((int)Math.Round(p * 255f / 100f), 0, 255);
 
     /// <summary>Строит секцию (панель) в переданный родительский контейнер. Вызывается один раз.
-    /// Параметры раскладываются в 2 столбца (по два поля в ряду), а не единым списком.</summary>
+    /// Настройки сгруппированы по смыслу: каждый блок («Подложка», «Обводка», «Тень»,
+    /// «Наложение») начинается заголовком на всю ширину, а его поля идут парами по столбцам
+    /// (включение + цвет, размеры, прозрачность и т.д.). Раньше 18 ячеек шли одним потоком
+    /// на два столбца, и поля разных блоков перемешивались — непонятно, что к чему относится.</summary>
     public void Build()
     {
         Root.Controls.Clear();
@@ -112,38 +116,70 @@ public sealed class FrameUi
         Root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         Root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
 
-        AddCell(0, FieldRow(Loc.T("Подложка:"), Toggle(BackdropEnabled)));
-        AddCell(1, ColorRow(Loc.T("Цвет подложки:"), BackdropColorBtn, BackdropEnabled));
-        AddCell(2, FieldRow(Loc.T("Непрозрачность, %:"), BackdropAlpha));
-        AddCell(3, FieldRow(Loc.T("Отступ:"), Padding));
-        AddCell(4, FieldRow(Loc.T("Скругление:"), CornerRadius));
+        int row = 0;
+        void Group(string title)
+        {
+            var lbl = new Label
+            {
+                Text = title,
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.BottomLeft,
+                ForeColor = TAccent,
+                Font = new Font("Segoe UI Semibold", 9.75f),
+                Margin = new Padding(2, row == 0 ? 0 : 10, 2, 2),
+            };
+            AddRow(row, row == 0 ? 26 : 36);
+            Root.Controls.Add(lbl, 0, row);
+            Root.SetColumnSpan(lbl, 2);
+            row++;
+        }
+        void Pair(Control? left, Control? right)
+        {
+            AddRow(row, 38);
+            if (left != null) Root.Controls.Add(left, 0, row);
+            if (right != null) Root.Controls.Add(right, 1, row);
+            row++;
+        }
 
-        AddCell(5, FieldRow(Loc.T("Обводка:"), Toggle(BorderEnabled)));
-        AddCell(6, ColorRow(Loc.T("Цвет обводки:"), BorderColorBtn, BorderEnabled));
-        AddCell(7, FieldRow(Loc.T("Стиль:"), BorderStyle));
-        AddCell(8, FieldRow(Loc.T("Толщина:"), BorderWidth));
-        AddCell(9, FieldRow(Loc.T("Непрозрачность, %:"), BorderAlpha));
-        AddCell(10, FieldRow(Loc.T("Отступ рамки:"), BorderOutset));
+        // --- Подложка
+        Group(Loc.T("Подложка"));
+        Pair(FieldRow(Loc.T("Включить:"), Toggle(BackdropEnabled)),
+             ColorRow(Loc.T("Цвет:"), BackdropColorBtn, BackdropEnabled));
+        Pair(FieldRow(Loc.T("Непрозрачность, %:"), BackdropAlpha),
+             FieldRow(Loc.T("Отступ:"), Padding));
+        Pair(FieldRow(Loc.T("Скругление:"), CornerRadius), null);
 
-        AddCell(11, FieldRow(Loc.T("Тень:"), Toggle(ShadowEnabled)));
-        AddCell(12, ColorRow(Loc.T("Цвет тени:"), ShadowColorBtn, ShadowEnabled));
-        AddCell(13, FieldRow(Loc.T("Непрозрачность, %:"), ShadowAlpha));
-        AddCell(14, FieldRow(Loc.T("Смещение X:"), ShadowOffsetX));
-        AddCell(15, FieldRow(Loc.T("Смещение Y:"), ShadowOffsetY));
-        AddCell(16, FieldRow(Loc.T("Размытие:"), ShadowBlur));
+        // --- Обводка
+        Group(Loc.T("Обводка"));
+        Pair(FieldRow(Loc.T("Включить:"), Toggle(BorderEnabled)),
+             ColorRow(Loc.T("Цвет:"), BorderColorBtn, BorderEnabled));
+        Pair(FieldRow(Loc.T("Стиль:"), BorderStyle),
+             FieldRow(Loc.T("Толщина:"), BorderWidth));
+        Pair(FieldRow(Loc.T("Непрозрачность, %:"), BorderAlpha),
+             FieldRow(Loc.T("Отступ рамки:"), BorderOutset));
 
-        AddCell(17, FieldRow(Loc.T("Наложение:"), Blend));
+        // --- Тень
+        Group(Loc.T("Тень"));
+        Pair(FieldRow(Loc.T("Включить:"), Toggle(ShadowEnabled)),
+             ColorRow(Loc.T("Цвет:"), ShadowColorBtn, ShadowEnabled));
+        Pair(FieldRow(Loc.T("Непрозрачность, %:"), ShadowAlpha),
+             FieldRow(Loc.T("Размытие:"), ShadowBlur));
+        Pair(FieldRow(Loc.T("Смещение X:"), ShadowOffsetX),
+             FieldRow(Loc.T("Смещение Y:"), ShadowOffsetY));
+
+        // --- Наложение
+        Group(Loc.T("Наложение"));
+        Pair(FieldRow(Loc.T("Режим:"), Blend), null);
     }
 
-    /// <summary>Кладёт ячейку в таблицу по порядковому индексу (колонка = i % 2, строка = i / 2).</summary>
-    private void AddCell(int index, Control cell)
+    /// <summary>Строка таблицы заданной высоты (индекс = строка Root).</summary>
+    private void AddRow(int row, int height)
     {
-        int r = index / 2;
-        int c = index % 2;
-        while (Root.RowStyles.Count <= r)
+        while (Root.RowStyles.Count <= row)
             Root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
-        Root.RowCount = Math.Max(Root.RowCount, r + 1);
-        Root.Controls.Add(cell, c, r);
+        Root.RowStyles[row] = new RowStyle(SizeType.Absolute, height);
+        Root.RowCount = Math.Max(Root.RowCount, row + 1);
     }
 
     /// <summary>Заполняет контролы из стиля.</summary>
@@ -208,26 +244,34 @@ public sealed class FrameUi
 
     private static CheckBox Toggle(CheckBox c)
     {
+        // Настоящий чекбокс (квадрат 16×16 у левого края колонки полей), без обёртки-поля:
+        // раньше он попадал в FieldSkin.Wrap и выглядел как пустое поле ввода с крошечной галочкой.
         c.Text = "";
-        c.Width = 40;
+        c.AutoSize = false;
+        c.Width = 44;
+        c.Height = 30;
         c.CheckAlign = ContentAlignment.MiddleLeft;
+        c.Anchor = AnchorStyles.Left;
+        c.Margin = new Padding(12, 2, 0, 2);
         return c;
     }
 
+    /// <summary>Строка цвета: подпись + цветной образец (кнопка 60×28). Отдельной точки-индикатора
+    /// ●/○ больше нет — состояние группы показывает чекбокс «Включить:» в её первой строке;
+    /// выключенная группа приглушает образец полупрозрачным затемнением.</summary>
     private Control ColorRow(string label, Button btn, CheckBox enable)
     {
         var row = new TableLayoutPanel
         {
             AutoSize = false,
             Height = 34,
-            Width = 264,
-            ColumnCount = 3,
+            Width = 286,
+            ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(2, 2, 2, 2),
             Dock = DockStyle.Fill,
         };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(new Label
@@ -244,8 +288,21 @@ public sealed class FrameUi
         btn.Text = "";
         btn.Cursor = Cursors.Hand;
         btn.FlatStyle = FlatStyle.Flat;
-        btn.Margin = new Padding(0, 1, 4, 0);
-        btn.Dock = DockStyle.Fill;
+        // Цветной образец выровнен по левому краю полей ввода (FieldSkin.Wrap даёт margin 12).
+        btn.Margin = new Padding(12, 3, 0, 3);
+        btn.Dock = DockStyle.None;
+        btn.Anchor = AnchorStyles.Left;
+        if (btn is NeonButton nb)
+        {
+            // Видимая рамка образца независимо от цвета заливки.
+            nb.BorderColor = Color.FromArgb(70, 70, 90);
+            nb.PaintOverlay = g =>
+            {
+                if (enable is { Checked: false })
+                    using (var dim = new SolidBrush(Color.FromArgb(150, 20, 20, 28)))
+                        g.FillRectangle(dim, 0, 0, nb.Width, nb.Height);
+            };
+        }
         btn.Click += (_, _) =>
         {
             using var dlg = new ColorDialog { Color = btn.BackColor, FullOpen = true };
@@ -255,20 +312,9 @@ public sealed class FrameUi
                 OnChanged?.Invoke();
             }
         };
-        row.Controls.Add(btn, 1, 0);
-        var lbl = new Label
-        {
-            Text = enable?.Checked == true ? "●" : "○",
-            AutoSize = true,
-            ForeColor = TDim,
-            Margin = new Padding(0, 6, 0, 0),
-            Anchor = AnchorStyles.Left,
-        };
         if (enable != null)
-        {
-            enable.CheckedChanged += (_, _) => lbl.Text = enable.Checked ? "●" : "○";
-        }
-        row.Controls.Add(lbl, 2, 0);
+            enable.CheckedChanged += (_, _) => btn.Invalidate();
+        row.Controls.Add(btn, 1, 0);
         return row;
     }
 
@@ -278,13 +324,13 @@ public sealed class FrameUi
         {
             AutoSize = false,
             Height = 34,
-            Width = 264,
+            Width = 286,
             ColumnCount = 2,
             RowCount = 1,
             Margin = new Padding(2, 2, 2, 2),
             Dock = DockStyle.Fill,
         };
-        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136));
         row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         row.Controls.Add(new Label
@@ -296,7 +342,8 @@ public sealed class FrameUi
             ForeColor = TText,
             Margin = new Padding(0),
         }, 0, 0);
-        row.Controls.Add(FieldSkin.Wrap(input), 1, 0);
+        // Чекбокс-переключатель рисуем как есть (без скруглённой обёртки поля ввода).
+        row.Controls.Add(input is CheckBox ? input : FieldSkin.Wrap(input), 1, 0);
         return row;
     }
 
